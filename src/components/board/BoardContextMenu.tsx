@@ -3,7 +3,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
-import type { CanvasWidget } from "@/types/memo";
+import {
+  canUsePlanFeature,
+  formatCategoryToPlanFeature,
+} from "@/lib/plans-and-templates";
+import type { CanvasWidget, PlanTier } from "@/types/memo";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -187,6 +191,7 @@ export interface BoardContextMenuProps {
   isVisitor: boolean;
   hasCopiedItems: boolean;
   backgroundStyle: string;
+  teamPlan?: PlanTier;
   onClose: () => void;
   // Clipboard & Quick Creation at (worldX, worldY)
   onPasteAt: (worldX: number, worldY: number) => void;
@@ -242,8 +247,15 @@ export interface BoardContextMenuProps {
   ) => void;
   onUpdateFrameStyle?: (
     frameId: string,
-    patch: { padding?: number; borderRadius?: number }
+    patch: {
+      padding?: number;
+      borderRadius?: number;
+      autoHug?: boolean;
+      clipContent?: boolean;
+    }
   ) => void;
+  onUnframeSelected?: () => void;
+  onOpenLayersPanel?: () => void;
 }
 
 export default function BoardContextMenu({
@@ -260,6 +272,7 @@ export default function BoardContextMenu({
   isVisitor,
   hasCopiedItems,
   backgroundStyle,
+  teamPlan = "free",
   onClose,
   onPasteAt,
   onCreateStickyAt,
@@ -301,6 +314,8 @@ export default function BoardContextMenu({
   onWrapInFrame,
   onCreateCustomFrameAt,
   onUpdateFrameStyle,
+  onUnframeSelected,
+  onOpenLayersPanel,
 }: BoardContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{
@@ -377,7 +392,7 @@ export default function BoardContextMenu({
           <div className="px-3 py-1.5 flex items-center justify-between border-b border-slate-100">
             <span className="text-[11px] font-bold text-slate-800 truncate">
               {selectedCount > 1
-                ? `${selectedCount} Objek Dipilih`
+                ? `${selectedCount} dipilih`
                 : formatWidgetTypeName(targetWidget.type)}
             </span>
             {isLocked && (
@@ -388,10 +403,11 @@ export default function BoardContextMenu({
             )}
           </div>
 
-          {/* Quick Color Swatches for Sticky / Shape */}
+          {/* Quick + Custom Color Swatches for Sticky / Shape / Frame */}
           {canMutateTarget &&
             (targetWidget.type === "sticky" ||
-              targetWidget.type === "shape") && (
+              targetWidget.type === "shape" ||
+              targetWidget.type === "frame") && (
               <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1">
                 {(targetWidget.type === "sticky"
                   ? QUICK_STICKY_COLORS
@@ -412,6 +428,32 @@ export default function BoardContextMenu({
                     style={{ backgroundColor: color }}
                   />
                 ))}
+                {/* Custom Color Wheel Picker */}
+                <label
+                  title="Pilih warna custom bebas"
+                  style={{
+                    background:
+                      "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+                  }}
+                  className="relative w-5 h-5 rounded-full p-[2px] cursor-pointer hover:scale-115 transition shadow-2xs shrink-0"
+                >
+                  <span
+                    className="block w-full h-full rounded-full border border-white"
+                    style={{
+                      backgroundColor: targetWidget.style.fill || "#ffffff",
+                    }}
+                  />
+                  <input
+                    type="color"
+                    value={
+                      /^#[0-9a-fA-F]{6}$/.test(targetWidget.style.fill || "")
+                        ? targetWidget.style.fill!
+                        : "#ffffff"
+                    }
+                    onChange={(e) => onQuickColorChange(e.target.value)}
+                    className="sr-only"
+                  />
+                </label>
               </div>
             )}
 
@@ -420,7 +462,7 @@ export default function BoardContextMenu({
             <div className="py-1 border-b border-slate-100">
               <MenuRow
                 icon={<Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600" />}
-                label="Presentasikan Slide Ini"
+                label="Present"
                 accent
                 onClick={() =>
                   runAndClose(() => onPresentFrame(targetWidget.id))
@@ -431,14 +473,15 @@ export default function BoardContextMenu({
                 <>
                   <MenuRow
                     icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
-                    label="Export Slide ke PDF"
+                    label="Export PDF"
+                    locked={!canUsePlanFeature(teamPlan, "export_pro")}
                     onClick={() =>
                       runAndClose(() => onExportSingleFrame(targetWidget, "pdf"))
                     }
                   />
                   <MenuRow
                     icon={<Download className="w-3.5 h-3.5 text-emerald-600" />}
-                    label="Export Slide ke HD PNG"
+                    label="Export PNG"
                     onClick={() =>
                       runAndClose(() => onExportSingleFrame(targetWidget, "png"))
                     }
@@ -466,11 +509,11 @@ export default function BoardContextMenu({
                       >
                         <span className="flex items-center gap-2.5">
                           <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
-                          <span>Padding &amp; Rounded</span>
+                          <span>Frame Style</span>
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-slate-400">
                           <span>
-                            {targetWidget.style.framePadding ?? 32}px • R
+                            {targetWidget.style.framePadding ?? 32} • R
                             {targetWidget.style.borderRadius ?? 8}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -570,14 +613,58 @@ export default function BoardContextMenu({
                               className="w-full accent-[#4262ff] cursor-pointer"
                             />
                           </div>
+
+                          <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                            <label className="flex items-center justify-between cursor-pointer">
+                              <span className="font-semibold text-slate-700">
+                                Auto-Hug Isi (Figma)
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(targetWidget.style.autoHug)}
+                                onChange={(e) =>
+                                  onUpdateFrameStyle(targetWidget.id, {
+                                    autoHug: e.target.checked,
+                                  })
+                                }
+                                className="accent-[#4262ff] cursor-pointer"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between cursor-pointer">
+                              <span className="font-semibold text-slate-700">
+                                Clip Content
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(
+                                  targetWidget.style.clipContent
+                                )}
+                                onChange={(e) =>
+                                  onUpdateFrameStyle(targetWidget.id, {
+                                    clipContent: e.target.checked,
+                                  })
+                                }
+                                className="accent-[#4262ff] cursor-pointer"
+                              />
+                            </label>
+                          </div>
                         </div>
                       )}
                     </div>
                   )}
 
+                  {!isLocked && onUnframeSelected && (
+                    <MenuRow
+                      icon={<Ungroup className="w-3.5 h-3.5 text-amber-600" />}
+                      label="Unframe"
+                      shortcut="Ctrl+⇧+G"
+                      onClick={() => runAndClose(onUnframeSelected)}
+                    />
+                  )}
+
                   <MenuRow
                     icon={<ClipboardPaste className="w-3.5 h-3.5 text-slate-500" />}
-                    label="Paste di Slide Ini"
+                    label="Paste"
                     shortcut="Ctrl+V"
                     onClick={() =>
                       runAndClose(() => onPasteAt(worldX, worldY))
@@ -600,7 +687,7 @@ export default function BoardContextMenu({
                     >
                       <span className="flex items-center gap-2.5">
                         <StickyNote className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Tambah ke Slide Ini</span>
+                        <span>Insert</span>
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                     </button>
@@ -644,11 +731,15 @@ export default function BoardContextMenu({
                         <div className="my-1 border-t border-slate-100" />
                         {QUICK_FORMATS.slice(0, 4).map((fmt) => {
                           const Icon = fmt.icon;
+                          const gated = formatCategoryToPlanFeature(fmt.category);
+                          const isFmtLocked =
+                            gated !== null && !canUsePlanFeature(teamPlan, gated);
                           return (
                             <MenuRow
                               key={fmt.category}
                               icon={<Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />}
                               label={fmt.label}
+                              locked={isFmtLocked}
                               onClick={() =>
                                 runAndClose(() =>
                                   onCreateFormatAt(
@@ -676,7 +767,7 @@ export default function BoardContextMenu({
               {selectedCount >= 2 && onTidyUpSelected && (
                 <MenuRow
                   icon={<LayoutGrid className="w-3.5 h-3.5 text-[#4262ff]" />}
-                  label="Tidy Up Grid Rapi"
+                  label="Tidy up"
                   accent
                   onClick={() => runAndClose(onTidyUpSelected)}
                 />
@@ -684,7 +775,7 @@ export default function BoardContextMenu({
               {selectedCount >= 2 && onGroupSelected && (
                 <MenuRow
                   icon={<Group className="w-3.5 h-3.5 text-slate-700" />}
-                  label="Group Objek"
+                  label="Group"
                   shortcut="Ctrl+G"
                   onClick={() => runAndClose(onGroupSelected)}
                 />
@@ -692,7 +783,7 @@ export default function BoardContextMenu({
               {hasGroupedInSelection && onUngroupSelected && (
                 <MenuRow
                   icon={<Ungroup className="w-3.5 h-3.5 text-slate-700" />}
-                  label="Ungroup Objek"
+                  label="Ungroup"
                   shortcut="Ctrl+⇧+G"
                   onClick={() => runAndClose(onUngroupSelected)}
                 />
@@ -824,9 +915,17 @@ export default function BoardContextMenu({
               </div>
             )}
 
+            {onOpenLayersPanel && (
+              <MenuRow
+                icon={<LayoutGrid className="w-3.5 h-3.5 text-[#4262ff]" />}
+                label="Layers"
+                shortcut="Alt+1"
+                onClick={() => runAndClose(onOpenLayersPanel)}
+              />
+            )}
             <MenuRow
               icon={<Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />}
-              label="Tanya Sidekick AI..."
+              label="Sidekick AI"
               shortcut="Ctrl+J"
               accent
               onClick={() => runAndClose(onOpenAiSidekick)}
@@ -842,13 +941,7 @@ export default function BoardContextMenu({
                 targetWidget.type === "image") && (
                 <MenuRow
                   icon={<Pencil className="w-3.5 h-3.5 text-indigo-600" />}
-                  label={
-                    targetWidget.type === "image"
-                      ? "Edit Caption Gambar"
-                      : targetWidget.type === "frame"
-                        ? "Ubah Judul Slide / Frame"
-                        : "Edit Teks"
-                  }
+                  label={targetWidget.type === "frame" ? "Rename" : "Edit"}
                   shortcut="Enter"
                   onClick={() =>
                     runAndClose(() => onEditWidget(targetWidget.id))
@@ -863,14 +956,14 @@ export default function BoardContextMenu({
                   Boolean(targetWidget.style.naturalHeight) && (
                     <MenuRow
                       icon={<Maximize2 className="w-3.5 h-3.5 text-slate-500" />}
-                      label="Kembalikan Rasio Asli"
+                      label="Fit ratio"
                       onClick={() => runAndClose(onFitImageRatio)}
                     />
                   )}
                 {targetWidget.style.imageUrl && (
                   <MenuRow
                     icon={<ExternalLink className="w-3.5 h-3.5 text-slate-500" />}
-                    label="Buka Gambar Ukuran Penuh"
+                    label="Open image"
                     onClick={() =>
                       runAndClose(() => {
                         window.open(
@@ -888,7 +981,8 @@ export default function BoardContextMenu({
             {canEdit && targetWidget.type === "sticky" && (
               <MenuRow
                 icon={<ThumbsUp className="w-3.5 h-3.5 text-amber-600" />}
-                label={`Tambah Vote (${(targetWidget.style.votes ?? 0) + 1})`}
+                label={`Vote (${(targetWidget.style.votes ?? 0) + 1})`}
+                locked={!canUsePlanFeature(teamPlan, "engage")}
                 onClick={() => runAndClose(() => onVoteSticky(targetWidget))}
               />
             )}
@@ -896,7 +990,7 @@ export default function BoardContextMenu({
             {targetWidget.type === "talktrack" && (
               <MenuRow
                 icon={<Play className="w-3.5 h-3.5 text-teal-600" />}
-                label="Putar / Hentikan Talktrack"
+                label="Play Talktrack"
                 onClick={() =>
                   runAndClose(() => onTogglePlayTalktrack(targetWidget))
                 }
@@ -906,7 +1000,8 @@ export default function BoardContextMenu({
             {canMutateTarget && targetWidget.type === "flow" && (
               <MenuRow
                 icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />}
-                label="Jalankan AI Flow"
+                label="Run Flow"
+                locked={!canUsePlanFeature(teamPlan, "flows")}
                 onClick={() => runAndClose(() => onRunFlowNode(targetWidget))}
               />
             )}
@@ -939,7 +1034,7 @@ export default function BoardContextMenu({
 
             <MenuRow
               icon={<Link2 className="w-3.5 h-3.5 text-slate-500" />}
-              label="Copy Link ke Objek"
+              label="Copy link"
               onClick={() =>
                 runAndClose(() => onCopyWidgetLink(targetWidget.id))
               }
@@ -951,12 +1046,12 @@ export default function BoardContextMenu({
             <div className="py-1 border-b border-slate-100">
               <MenuRow
                 icon={<ArrowUpToLine className="w-3.5 h-3.5 text-slate-500" />}
-                label="Bawa ke Paling Depan"
+                label="Bring to front"
                 onClick={() => runAndClose(onBringToFront)}
               />
               <MenuRow
                 icon={<ArrowDownToLine className="w-3.5 h-3.5 text-slate-500" />}
-                label="Kirim ke Paling Belakang"
+                label="Send to back"
                 onClick={() => runAndClose(onSendToBack)}
               />
             </div>
@@ -967,7 +1062,7 @@ export default function BoardContextMenu({
             {canComment && (
               <MenuRow
                 icon={<MessageSquarePlus className="w-3.5 h-3.5 text-slate-500" />}
-                label="Pin Komentar di Sini"
+                label="Comment"
                 onClick={() =>
                   runAndClose(() => onCreateCommentAt(worldX, worldY))
                 }
@@ -983,7 +1078,7 @@ export default function BoardContextMenu({
                     <Lock className="w-3.5 h-3.5 text-slate-500" />
                   )
                 }
-                label={isLocked ? "Buka Kunci (Unlock)" : "Kunci Objek (Lock)"}
+                label={isLocked ? "Unlock" : "Lock"}
                 disabled={isLocked && isVisitor}
                 onClick={() => runAndClose(onToggleLock)}
               />
@@ -992,7 +1087,7 @@ export default function BoardContextMenu({
             {canMutateTarget && (
               <MenuRow
                 icon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
-                label="Hapus"
+                label="Delete"
                 shortcut="Del"
                 danger
                 onClick={() => runAndClose(onDelete)}
@@ -1008,11 +1103,19 @@ export default function BoardContextMenu({
           <div className="py-1 border-b border-slate-100">
             <MenuRow
               icon={<Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />}
-              label="Buka Sidekick AI Chat"
+              label="Sidekick AI"
               shortcut="Ctrl+J"
               accent
               onClick={() => runAndClose(onOpenAiSidekick)}
             />
+            {onOpenLayersPanel && (
+              <MenuRow
+                icon={<LayoutGrid className="w-3.5 h-3.5 text-[#4262ff]" />}
+                label="Layers"
+                shortcut="Alt+1"
+                onClick={() => runAndClose(onOpenLayersPanel)}
+              />
+            )}
             {canEdit && (
               <MenuRow
                 icon={
@@ -1022,7 +1125,7 @@ export default function BoardContextMenu({
                     }`}
                   />
                 }
-                label="Paste di Sini"
+                label="Paste"
                 shortcut="Ctrl+V"
                 accent={hasCopiedItems}
                 onClick={() => runAndClose(() => onPasteAt(worldX, worldY))}
@@ -1032,9 +1135,6 @@ export default function BoardContextMenu({
 
           {canEdit && (
             <div className="py-1 border-b border-slate-100">
-              <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Tambah di Sini
-              </p>
               <MenuRow
                 icon={<StickyNote className="w-3.5 h-3.5 text-amber-500" />}
                 label="Sticky Note"
@@ -1045,7 +1145,7 @@ export default function BoardContextMenu({
               />
               <MenuRow
                 icon={<TypeIcon className="w-3.5 h-3.5 text-slate-600" />}
-                label="Teks Baru"
+                label="Text"
                 shortcut="T"
                 onClick={() =>
                   runAndClose(() => onCreateTextAt(worldX, worldY))
@@ -1173,7 +1273,7 @@ export default function BoardContextMenu({
 
               <MenuRow
                 icon={<ImagePlus className="w-3.5 h-3.5 text-sky-600" />}
-                label="Upload Gambar..."
+                label="Image..."
                 onClick={() =>
                   runAndClose(() => onUploadImageAt(worldX, worldY))
                 }
@@ -1181,7 +1281,7 @@ export default function BoardContextMenu({
               {onCreateMindMapAt && (
                 <MenuRow
                   icon={<Network className="w-3.5 h-3.5 text-[#4262ff]" />}
-                  label="Mind Map (Tab/Enter)"
+                  label="Mind Map"
                   onClick={() =>
                     runAndClose(() => onCreateMindMapAt(worldX, worldY))
                   }
@@ -1190,7 +1290,7 @@ export default function BoardContextMenu({
               {onOpenEmbedModal && (
                 <MenuRow
                   icon={<Code2 className="w-3.5 h-3.5 text-rose-500" />}
-                  label="Embed (YouTube, Figma, PDF)..."
+                  label="Embed..."
                   onClick={() => runAndClose(onOpenEmbedModal)}
                 />
               )}
@@ -1210,7 +1310,7 @@ export default function BoardContextMenu({
                 >
                   <span className="flex items-center gap-2.5">
                     <Table2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Tambah Format Miro</span>
+                    <span>Formats</span>
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                 </button>
@@ -1225,6 +1325,9 @@ export default function BoardContextMenu({
                   >
                     {QUICK_FORMATS.map((fmt) => {
                       const Icon = fmt.icon;
+                      const gated = formatCategoryToPlanFeature(fmt.category);
+                      const isFmtLocked =
+                        gated !== null && !canUsePlanFeature(teamPlan, gated);
                       return (
                         <MenuRow
                           key={fmt.category}
@@ -1232,6 +1335,7 @@ export default function BoardContextMenu({
                             <Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />
                           }
                           label={fmt.label}
+                          locked={isFmtLocked}
                           onClick={() =>
                             runAndClose(() =>
                               onCreateFormatAt(
@@ -1255,7 +1359,7 @@ export default function BoardContextMenu({
             <div className="py-1 border-b border-slate-100">
               <MenuRow
                 icon={<MessageSquarePlus className="w-3.5 h-3.5 text-indigo-600" />}
-                label="Pin Komentar di Sini"
+                label="Comment"
                 shortcut="M"
                 onClick={() =>
                   runAndClose(() => onCreateCommentAt(worldX, worldY))
@@ -1269,7 +1373,7 @@ export default function BoardContextMenu({
             {totalWidgetsCount > 0 && (
               <MenuRow
                 icon={<CheckSquare className="w-3.5 h-3.5 text-slate-500" />}
-                label={`Pilih Semua (${totalWidgetsCount})`}
+                label={`Select all (${totalWidgetsCount})`}
                 shortcut="Ctrl+A"
                 onClick={() => runAndClose(onSelectAll)}
               />
@@ -1278,27 +1382,27 @@ export default function BoardContextMenu({
             {framesCount > 0 && (
               <MenuRow
                 icon={<Presentation className="w-3.5 h-3.5 text-indigo-600" />}
-                label={`Mulai Presentasi (${framesCount} Slide)`}
+                label={`Present (${framesCount})`}
                 onClick={() => runAndClose(() => onPresentFrame())}
               />
             )}
 
             <MenuRow
               icon={<Maximize2 className="w-3.5 h-3.5 text-slate-500" />}
-              label="Fit Board ke Layar"
+              label="Fit to screen"
               onClick={() => runAndClose(onFitToScreen)}
             />
 
             <MenuRow
               icon={<ZoomIn className="w-3.5 h-3.5 text-slate-500" />}
-              label="Reset Zoom 100%"
+              label="Zoom 100%"
               onClick={() => runAndClose(onResetZoom100)}
             />
 
             {canEdit && (
               <MenuRow
                 icon={<Grid3x3 className="w-3.5 h-3.5 text-slate-500" />}
-                label={`Ganti Grid (${backgroundStyle})`}
+                label={`Grid: ${backgroundStyle}`}
                 onClick={() => runAndClose(onCycleBackground)}
               />
             )}
@@ -1306,18 +1410,15 @@ export default function BoardContextMenu({
             {onExportPdf && (
               <MenuRow
                 icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
-                label={
-                  framesCount > 0
-                    ? `Export ${framesCount} Slide ke PDF`
-                    : "Export Board ke PDF"
-                }
+                label="Export PDF"
+                locked={!canUsePlanFeature(teamPlan, "export_pro")}
                 onClick={() => runAndClose(onExportPdf)}
               />
             )}
 
             <MenuRow
               icon={<Download className="w-3.5 h-3.5 text-slate-500" />}
-              label="Export Board ke PNG"
+              label="Export PNG"
               onClick={() => runAndClose(onExportPng)}
             />
           </div>
@@ -1331,6 +1432,7 @@ function MenuRow({
   icon,
   label,
   shortcut,
+  locked,
   danger,
   accent,
   disabled,
@@ -1339,6 +1441,7 @@ function MenuRow({
   icon: React.ReactNode;
   label: string;
   shortcut?: string;
+  locked?: boolean;
   danger?: boolean;
   accent?: boolean;
   disabled?: boolean;
@@ -1361,10 +1464,16 @@ function MenuRow({
         <span className="shrink-0">{icon}</span>
         <span className="truncate">{label}</span>
       </span>
-      {shortcut && (
-        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-          {shortcut}
+      {locked ? (
+        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
+          PRO
         </span>
+      ) : (
+        shortcut && (
+          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+            {shortcut}
+          </span>
+        )
       )}
     </button>
   );

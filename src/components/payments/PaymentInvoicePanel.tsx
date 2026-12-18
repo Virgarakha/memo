@@ -7,14 +7,17 @@ import type { PaymentOrder } from "@/types/memo";
 import {
   Check,
   Copy,
+  CreditCard,
   ExternalLink,
   Info,
   Loader2,
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Terminal,
   Wallet,
+  Zap,
 } from "lucide-react";
 
 interface PaymentInvoicePanelProps {
@@ -166,16 +169,29 @@ export default function PaymentInvoicePanel({
     const origin =
       typeof window !== "undefined" ? window.location.origin : "";
     const path =
-      order.payment_channel === "STRIPE"
+      order.gateway === "stripe" || order.payment_channel === "STRIPE"
         ? "/api/payments/webhook/stripe"
-        : "/api/payments/webhook/midtrans";
+        : order.gateway === "midtrans"
+          ? "/api/payments/webhook/midtrans"
+          : "/api/payments/webhook/xendit";
     void copyTextSafe(`${origin}${path}`);
     setCopiedWebhook(true);
     window.setTimeout(() => setCopiedWebhook(false), 1800);
   }
 
   const isLiveGateway =
-    order.gateway === "midtrans" || order.gateway === "stripe";
+    order.gateway === "xendit" ||
+    order.gateway === "midtrans" ||
+    order.gateway === "stripe";
+
+  const gatewayDisplayName =
+    order.gateway === "xendit"
+      ? "Xendit"
+      : order.gateway === "stripe"
+        ? "Stripe"
+        : order.gateway === "midtrans"
+          ? "Midtrans"
+          : "Xendit Sandbox";
 
   return (
     <div className="rounded-[20px] border border-[#dfe3ef] bg-[#fafbfe] p-5 space-y-4">
@@ -183,8 +199,9 @@ export default function PaymentInvoicePanel({
       <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-[#e5e8f2]">
         <div>
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-full bg-[#eef2ff] text-[#4262ff] text-[10.5px] font-bold uppercase">
-              {order.payment_channel.replace("_", " ")}
+            <span className="px-2 py-0.5 rounded-full bg-[#e6f4ff] text-[#0070ba] text-[10.5px] font-bold uppercase inline-flex items-center gap-1">
+              <Zap className="w-3 h-3" />
+              <span>{order.payment_channel.replace(/_/g, " ")}</span>
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
@@ -193,11 +210,13 @@ export default function PaymentInvoicePanel({
                   : "bg-amber-100 text-amber-800"
               }`}
             >
-              {order.gateway === "midtrans"
-                ? "Midtrans Snap API"
-                : order.gateway === "stripe"
-                  ? "Stripe Checkout API"
-                  : "Sandbox Gateway Ready"}
+              {order.gateway === "xendit"
+                ? "Xendit Invoice API"
+                : order.gateway === "midtrans"
+                  ? "Midtrans Snap API"
+                  : order.gateway === "stripe"
+                    ? "Stripe Checkout API"
+                    : "Xendit Sandbox Mode"}
             </span>
           </div>
           <h4 className="text-sm font-bold text-[#050038] mt-1.5">
@@ -218,31 +237,32 @@ export default function PaymentInvoicePanel({
         </div>
       </div>
 
-      {/* Hosted Redirect CTA when Live Midtrans / Stripe URL is generated */}
+      {/* Hosted Redirect CTA when Live Xendit / Midtrans / Stripe URL is generated */}
       {order.checkout_url && (
-        <div className="p-4 rounded-2xl bg-white border-2 border-[#4262ff] flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-white border-2 border-[#0070ba] flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-xs">
             <p className="font-bold text-[#050038]">
-              Halaman Pembayaran Resmi {order.gateway.toUpperCase()} Siap
+              Invoice Resmi {gatewayDisplayName} Siap Dibayar
             </p>
             <p className="text-[#656b81] mt-0.5">
-              Klik tombol di samping untuk menyelesaikan pembayaran aman. Status akan terdeteksi otomatis.
+              Klik tombol di samping untuk membuka halaman pembayaran {gatewayDisplayName}. Paket otomatis aktif begitu pembayaran terkonfirmasi.
             </p>
           </div>
           <a
             href={order.checkout_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-4 py-2.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+            className="px-4 py-2.5 rounded-xl bg-[#0070ba] hover:bg-[#005ea0] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
           >
-            <span>Bayar di {order.gateway === "stripe" ? "Stripe" : "Midtrans"}</span>
+            <span>Bayar di {gatewayDisplayName}</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
       )}
 
-      {/* Channel-Specific Payment Instrument (QRIS SVG or Virtual Account Number) */}
-      {order.payment_channel === "QRIS" && (
+      {/* Channel-Specific Payment Instrument (QRIS SVG, Virtual Account, E-Wallet, or Card) */}
+      {(order.payment_channel === "QRIS" ||
+        (order.payment_channel === "XENDIT_INVOICE" && !order.checkout_url)) && (
         <div className="p-4 rounded-2xl bg-white border border-[#e5e8f2] flex flex-col sm:flex-row items-center gap-4">
           <div className="p-3 rounded-2xl bg-white border-2 border-[#050038] shadow-xs shrink-0">
             <svg
@@ -347,6 +367,32 @@ export default function PaymentInvoicePanel({
           </div>
         )}
 
+      {!order.checkout_url &&
+        (order.payment_channel === "EWALLET" ||
+          order.payment_channel === "CARD") && (
+          <div className="p-4 rounded-2xl bg-white border border-[#e5e8f2] flex items-center gap-3.5 text-xs">
+            <div className="w-10 h-10 rounded-xl bg-[#e6f4ff] text-[#0070ba] flex items-center justify-center shrink-0">
+              {order.payment_channel === "EWALLET" ? (
+                <Smartphone className="w-5 h-5" />
+              ) : (
+                <CreditCard className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <p className="font-bold text-[#050038]">
+                {order.payment_channel === "EWALLET"
+                  ? "Xendit E-Wallet Checkout (OVO, DANA, ShopeePay, LinkAja)"
+                  : "Xendit Credit / Debit Card (3D Secure Visa, Mastercard, JCB)"}
+              </p>
+              <p className="text-[#656b81] mt-0.5">
+                {isLiveGateway
+                  ? "Selesaikan otorisasi pembayaran pada jendela Xendit Checkout."
+                  : "Mode Sandbox Xendit aktif — gunakan tombol simulasi webhook di bawah atau tambahkan XENDIT_SECRET_KEY di .env.local untuk redirect Xendit asli."}
+              </p>
+            </div>
+          </div>
+        )}
+
       {/* Creator Revenue Split Info on Template Purchases */}
       {order.order_type === "template_purchase" && order.creator_net_idr > 0 && (
         <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 flex items-center justify-between text-[11px] text-emerald-900">
@@ -365,7 +411,7 @@ export default function PaymentInvoicePanel({
         </div>
       )}
 
-      {/* Sandbox / Live Production Gateway Setup Helper */}
+      {/* Sandbox / Live Production Xendit Setup Helper */}
       {!isLiveGateway && (
         <div className="rounded-xl border border-[#e3e6f0] bg-white p-3 text-[11px] space-y-2">
           <button
@@ -374,33 +420,34 @@ export default function PaymentInvoicePanel({
             className="w-full flex items-center justify-between text-left font-semibold text-[#4a4d57] cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
-              <Info className="w-3.5 h-3.5 text-[#4262ff]" />
+              <Info className="w-3.5 h-3.5 text-[#0070ba]" />
               <span>
-                Mode Sandbox Aktif — Klik untuk info integrasi API Key Midtrans / Stripe produksi
+                Mode Sandbox Xendit — Klik untuk panduan API Key Xendit Live / Test (<code className="font-mono">xnd_...</code>)
               </span>
             </span>
-            <span className="text-[#4262ff]">{showSetupHint ? "Tutup" : "Lihat"}</span>
+            <span className="text-[#0070ba]">{showSetupHint ? "Tutup" : "Lihat"}</span>
           </button>
 
           {showSetupHint && (
             <div className="pt-2 border-t border-[#eef0f6] space-y-1.5 text-[#656b81]">
               <p>
-                Tambahkan variabel berikut di <code className="text-[#050038] font-mono">.env.local</code> untuk mengalihkan ke transaksi live tanpa mengubah kode:
+                Tambahkan API Key Xendit Anda di <code className="text-[#050038] font-mono">.env.local</code> untuk otomatis membuka halaman pembayaran resmi Xendit (<code className="font-mono">checkout.xendit.co</code>):
               </p>
-              <div className="p-2 rounded-lg bg-[#050038] text-slate-100 font-mono text-[10.5px] space-y-0.5 overflow-x-auto">
-                <div>MIDTRANS_SERVER_KEY=SB-Mid-server-xxxx</div>
-                <div>MIDTRANS_IS_PRODUCTION=false</div>
-                <div>STRIPE_SECRET_KEY=sk_test_xxxx</div>
-                <div>STRIPE_WEBHOOK_SECRET=whsec_xxxx</div>
+              <div className="p-2.5 rounded-lg bg-[#050038] text-slate-100 font-mono text-[10.5px] space-y-0.5 overflow-x-auto">
+                <div>XENDIT_SECRET_KEY=xnd_development_xxxx</div>
+                <div>XENDIT_WEBHOOK_VERIFICATION_TOKEN=xxxx</div>
                 <div>SUPABASE_SERVICE_ROLE_KEY=eyJxxxx</div>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="flex items-center gap-1 font-mono text-[10.5px] truncate">
                   <Terminal className="w-3 h-3 shrink-0" />
-                  Webhook:{" "}
-                  {order.payment_channel === "STRIPE"
+                  Xendit Callback URL:{" "}
+                  {order.gateway === "stripe" ||
+                  order.payment_channel === "STRIPE"
                     ? "/api/payments/webhook/stripe"
-                    : "/api/payments/webhook/midtrans"}
+                    : order.gateway === "midtrans"
+                      ? "/api/payments/webhook/midtrans"
+                      : "/api/payments/webhook/xendit"}
                 </span>
                 <button
                   type="button"

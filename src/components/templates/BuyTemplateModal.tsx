@@ -1,22 +1,13 @@
 "use client";
 
-import { useState } from "react";
 import { motion } from "motion/react";
 import { formatRupiah } from "@/lib/plans-and-templates";
-import PaymentInvoicePanel from "@/components/payments/PaymentInvoicePanel";
-import type { PaymentChannel } from "@/lib/payment-gateway";
-import type { MarketplaceTemplate, PaymentOrder } from "@/types/memo";
+import type { MarketplaceTemplate } from "@/types/memo";
 import {
-  ArrowRight,
-  Check,
-  CreditCard,
   Crown,
-  Globe,
+  Database,
   Layers,
-  Loader2,
-  QrCode,
   Sparkles,
-  Wallet,
   X,
 } from "lucide-react";
 
@@ -28,64 +19,11 @@ interface BuyTemplateModalProps {
   onClose: () => void;
 }
 
-const CHANNELS: Array<{
-  id: PaymentChannel;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: "QRIS", label: "QRIS", icon: QrCode },
-  { id: "BCA_VA", label: "BCA VA", icon: Wallet },
-  { id: "MANDIRI_VA", label: "Mandiri VA", icon: CreditCard },
-  { id: "STRIPE", label: "Stripe Card", icon: Globe },
-];
-
 export default function BuyTemplateModal({
   template,
-  onPurchasedAndUse,
   onOpenUpgradeBusiness,
   onClose,
 }: BuyTemplateModalProps) {
-  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>("QRIS");
-  const [activeOrder, setActiveOrder] = useState<PaymentOrder | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  async function handleCreateTemplateOrder() {
-    if (busy) return;
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const returnPath =
-        typeof window !== "undefined" ? window.location.pathname : "/dashboard";
-      const res = await fetch("/api/payments/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderType: "template_purchase",
-          channel: paymentChannel,
-          templateId: template.id,
-          returnPath,
-        }),
-      });
-      const data = (await res.json()) as {
-        order?: PaymentOrder;
-        error?: string;
-      };
-      if (!res.ok || !data.order) {
-        throw new Error(data.error || "Gagal membuat invoice template.");
-      }
-      setActiveOrder(data.order);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Gagal memproses checkout template."
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -105,7 +43,7 @@ export default function BuyTemplateModal({
         exit={{ opacity: 0, scale: 0.96, y: 8 }}
         transition={{ type: "spring", stiffness: 450, damping: 30 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[580px] max-h-[calc(100vh-32px)] overflow-y-auto rounded-[24px] bg-white border border-[#e6e6e2] shadow-[0_24px_64px_rgba(5,0,56,0.25)]"
+        className="w-full max-w-[540px] max-h-[calc(100vh-32px)] overflow-y-auto rounded-[24px] bg-white border border-[#e6e6e2] shadow-[0_24px_64px_rgba(5,0,56,0.25)]"
       >
         {/* Template Cover Thumbnail */}
         <div
@@ -160,101 +98,47 @@ export default function BuyTemplateModal({
             )}
           </div>
 
-          {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              {errorMsg}
+          <div className="p-3.5 rounded-xl bg-[#f8f9fc] border border-[#dce0ea] flex items-start gap-2.5 text-xs text-[#1c1c1e]">
+            <Database className="w-4 h-4 text-[#4262ff] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-[#050038]">
+                Fitur Pembayaran Sedang Dihentikan Sementara
+              </p>
+              <p className="text-[#656b81] mt-0.5 leading-relaxed">
+                Pembelian satuan melalui payment gateway saat ini dinonaktifkan. Seluruh template berbayar terbuka otomatis apabila paket workspace diatur ke{" "}
+                <code className="font-mono text-[#050038]">business</code> melalui Supabase.
+              </p>
             </div>
-          )}
+          </div>
 
-          {activeOrder ? (
-            <PaymentInvoicePanel
-              order={activeOrder}
-              itemLabel={`Lisensi Template: ${template.title}`}
-              onBack={() => setActiveOrder(null)}
-              onPaid={() => {
-                onPurchasedAndUse(template);
-              }}
-            />
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <p className="text-xs font-bold text-[#050038]">
-                  Pilih Kanal Payment Gateway (90% langsung ke kreator {template.creator_name})
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {CHANNELS.map((m) => {
-                    const Icon = m.icon;
-                    const active = paymentChannel === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setPaymentChannel(m.id)}
-                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                          active
-                            ? "border-[#4262ff] bg-[#eef2ff]/50"
-                            : "border-[#e4e6ee] hover:bg-[#f8f9fb]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <Icon className="w-4 h-4 text-[#4262ff]" />
-                          {active && (
-                            <Check className="w-3.5 h-3.5 text-[#4262ff]" />
-                          )}
-                        </div>
-                        <p className="text-[11px] font-bold text-[#050038]">
-                          {m.label}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          <div className="p-3 rounded-xl bg-[#fffbeb] border border-[#fde68a] flex items-center justify-between gap-3">
+            <div className="text-[11px] text-[#78350f]">
+              <p className="font-bold flex items-center gap-1">
+                <Crown className="w-3.5 h-3.5 text-amber-600" />
+                <span>Lihat Detail Paket Business</span>
+              </p>
+              <p className="opacity-85">
+                Paket Business mencakup akses penuh ke seluruh template berbayar.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenUpgradeBusiness}
+              className="px-3 py-1.5 rounded-lg bg-[#050038] hover:bg-[#19135c] text-[#ffd02f] text-[11px] font-bold shrink-0 cursor-pointer"
+            >
+              Lihat Paket
+            </button>
+          </div>
 
-              {/* All-Access Business Plan Upsell */}
-              <div className="p-3 rounded-xl bg-[#fffbeb] border border-[#fde68a] flex items-center justify-between gap-3">
-                <div className="text-[11px] text-[#78350f]">
-                  <p className="font-bold flex items-center gap-1">
-                    <Crown className="w-3.5 h-3.5 text-amber-600" />
-                    Ingin buka semua template berbayar tanpa beli satuan?
-                  </p>
-                  <p className="opacity-85">
-                    Paket Business sudah termasuk akses penuh ke seluruh template premium.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenUpgradeBusiness}
-                  className="px-3 py-1.5 rounded-lg bg-[#050038] hover:bg-[#19135c] text-[#ffd02f] text-[11px] font-bold shrink-0 cursor-pointer"
-                >
-                  Upgrade
-                </button>
-              </div>
-
-              <div className="pt-1 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl border border-[#dce0ea] text-xs font-semibold text-[#1c1c1e] hover:bg-[#f5f6fa] cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleCreateTemplateOrder()}
-                  className="px-5 py-2.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  {busy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ArrowRight className="w-4 h-4" />
-                  )}
-                  <span>Lanjut Bayar {formatRupiah(template.price_idr)}</span>
-                </button>
-              </div>
-            </>
-          )}
+          <div className="pt-1 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl border border-[#dce0ea] text-xs font-semibold text-[#1c1c1e] hover:bg-[#f5f6fa] cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

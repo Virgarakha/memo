@@ -17,6 +17,151 @@ export interface PlanDefinition {
   accentColor: string;
 }
 
+export const FREE_AI_DAILY_PROMPT_LIMIT = 5;
+export const STARTER_AI_DAILY_PROMPT_LIMIT = 100;
+export const FREE_AI_MAX_STICKIES = 4;
+export const FREE_AI_MAX_CONTEXT_CHARS = 3_500;
+export const FREE_AI_MAX_HISTORY_MESSAGES = 4;
+
+export const FREE_ALLOWED_AI_DROP_KINDS = [
+  "update_selected",
+  "text",
+  "shape",
+  "stickies",
+] as const;
+
+export function getAiDailyPromptLimit(plan: PlanTier): number | null {
+  if (plan === "business") return null;
+  if (plan === "starter") return STARTER_AI_DAILY_PROMPT_LIMIT;
+  return FREE_AI_DAILY_PROMPT_LIMIT;
+}
+
+export function isAiCanvasDropAllowedForPlan(
+  plan: PlanTier,
+  dropKind: string
+): boolean {
+  if (plan === "starter" || plan === "business") return true;
+  return (FREE_ALLOWED_AI_DROP_KINDS as readonly string[]).includes(dropKind);
+}
+
+export type PlanFeatureKey =
+  | "prototype"
+  | "flows"
+  | "matrix"
+  | "journey"
+  | "engage"
+  | "talktrack"
+  | "private_mode"
+  | "timer"
+  | "voice_huddle"
+  | "version_restore"
+  | "export_pro"
+  | "sell_paid_template"
+  | "unlimited_spaces"
+  | "app_connectors"
+  | "ai_structured_generation"
+  | "ai_personas"
+  | "ai_voice_input"
+  | "ai_multi_thread"
+  | "ai_daily_quota";
+
+const FEATURE_MIN_PLAN: Record<PlanFeatureKey, "starter" | "business"> = {
+  prototype: "starter",
+  flows: "starter",
+  matrix: "starter",
+  journey: "starter",
+  engage: "starter",
+  talktrack: "starter",
+  private_mode: "starter",
+  timer: "starter",
+  voice_huddle: "starter",
+  version_restore: "starter",
+  export_pro: "starter",
+  sell_paid_template: "starter",
+  unlimited_spaces: "starter",
+  app_connectors: "starter",
+  ai_structured_generation: "starter",
+  ai_personas: "starter",
+  ai_voice_input: "starter",
+  ai_multi_thread: "starter",
+  ai_daily_quota: "starter",
+};
+
+export function canUsePlanFeature(
+  plan: PlanTier,
+  feature: PlanFeatureKey
+): boolean {
+  const minPlan = FEATURE_MIN_PLAN[feature];
+  if (minPlan === "business") {
+    return plan === "business";
+  }
+  return plan === "starter" || plan === "business";
+}
+
+export function formatCategoryToPlanFeature(
+  category: string
+): PlanFeatureKey | null {
+  switch (category) {
+    case "prototype":
+      return "prototype";
+    case "flows":
+      return "flows";
+    case "matrix":
+      return "matrix";
+    case "journey":
+      return "journey";
+    case "engage":
+      return "engage";
+    case "talktrack":
+      return "talktrack";
+    default:
+      return null;
+  }
+}
+
+export function getPlanUpgradeReason(feature: PlanFeatureKey): string {
+  switch (feature) {
+    case "prototype":
+      return "Fitur Interactive UI Prototype (Mobile & Web Wireframe) terkunci di Paket Free. Aktifkan Paket Starter atau Business untuk membuat & mengedit Prototype.";
+    case "flows":
+      return "Fitur AI Multi-Step Synthesis Flows terkunci di Paket Free. Aktifkan Paket Starter atau Business untuk menjalankan otomatisasi AI Flows.";
+    case "matrix":
+      return "Format 2x2 Matrix, SWOT & Eisenhower tersedia mulai Paket Starter.";
+    case "journey":
+      return "Format Customer Journey Map tersedia mulai Paket Starter.";
+    case "engage":
+      return "Fitur Live Voting Poll & Dot Voting Sticky tersedia mulai Paket Starter.";
+    case "talktrack":
+      return "Fitur rekaman video/audio walkthrough Talktrack tersedia mulai Paket Starter.";
+    case "private_mode":
+      return "Private Brainstorming Mode (sembunyikan sticky note kolaborator) tersedia mulai Paket Starter.";
+    case "timer":
+      return "Fitur Live Facilitation Timer tersedia mulai Paket Starter.";
+    case "voice_huddle":
+      return "Fitur Live Voice Huddle (panggilan suara WebRTC di board) tersedia mulai Paket Starter.";
+    case "version_restore":
+      return "Pemulihan snapshot Version History tersedia mulai Paket Starter.";
+    case "export_pro":
+      return "Paket Free hanya mendukung Export gambar PNG. Aktifkan Paket Starter atau Business untuk Export dokumen PDF, Vector SVG, & Backup JSON.";
+    case "sell_paid_template":
+      return "Penjualan Template Berbayar di Marketplace tersedia mulai Paket Starter (komisi kreator 100%). Di Paket Free Anda tetap dapat mempublikasikan Template Gratis.";
+    case "unlimited_spaces":
+      return "Paket Free dibatasi maksimal 1 Project Space & 3 Editable Boards. Aktifkan Paket Starter atau Business untuk Unlimited Spaces & Boards.";
+    case "app_connectors":
+      return "Integrasi plugin AI Sidekick (/drive, /notion, /slack, /gmail) tersedia mulai Paket Starter.";
+    case "ai_structured_generation":
+      return "AI Sidekick di Paket Free hanya mendukung tanya-jawab, edit teks dasar, & maks. 4 sticky notes. Pembuatan otomatis Flowchart, Slide Deck, PRD/Doc, Table, Kanban, Timeline, Matrix & Prototype tersedia mulai Paket Starter.";
+    case "ai_personas":
+      return "Mode Persona Spesialis AI (Product Leader, UX Researcher, System Architect) tersedia mulai Paket Starter. Paket Free menggunakan General Sidekick.";
+    case "ai_voice_input":
+      return "Fitur dikte suara (Voice-to-Prompt) pada AI Sidekick tersedia mulai Paket Starter.";
+    case "ai_multi_thread":
+      return "Paket Free dibatasi 1 thread percakapan AI aktif. Multi-thread riwayat chat AI tersedia mulai Paket Starter.";
+    case "ai_daily_quota":
+      return `Kuota AI Sidekick Paket Free (${FREE_AI_DAILY_PROMPT_LIMIT} prompt/hari) telah habis untuk hari ini. Paket Starter menyediakan ${STARTER_AI_DAILY_PROMPT_LIMIT} prompt/hari & Business Unlimited.`;
+  }
+}
+
 export const PLAN_CATALOG: PlanDefinition[] = [
   {
     id: "free",
@@ -28,47 +173,47 @@ export const PLAN_CATALOG: PlanDefinition[] = [
     unlocksAllPaidTemplates: false,
     accentColor: "#656b81",
     features: [
-      "3 Active Editable Boards (board lama otomatis View-Only)",
-      "Akses seluruh Template Gratis & Import file .json",
-      "Publikasi & bagikan Template ke komunitas Memoverse",
-      "Kolaborasi real-time & AI Sidekick dasar",
-      "Export board ke gambar PNG",
+      "3 Active Editable Boards & 1 Project Space",
+      "Kanvas dasar: Sticky, Shape, Frame/Slide, Diagram, Table, Kanban, Doc",
+      `AI Sidekick Dasar (${FREE_AI_DAILY_PROMPT_LIMIT} prompt/hari, Q&A, edit teks & maks. ${FREE_AI_MAX_STICKIES} sticky)`,
+      "Akses Template Gratis, Import .json & Publikasi Template Gratis",
+      "Export gambar PNG (Prototype, AI Diagram/Slide, Voice & PDF terkunci)",
     ],
   },
   {
     id: "starter",
     name: "Starter",
     badge: "Populer",
-    tagline: "Board tanpa batas & fitur fasilitasi tim lengkap seperti Miro.",
+    tagline: "Board tanpa batas, AI Sidekick Pro, UI Prototype & fasilitasi lengkap.",
     monthlyPriceIdr: 129_000,
     yearlyMonthlyPriceIdr: 103_000,
     editableBoardsLimit: "unlimited",
     unlocksAllPaidTemplates: false,
     accentColor: "#4262ff",
     features: [
-      "Unlimited Active Editable Boards (bebas kunci View-Only)",
-      "Private Mode (brainstorming anonim), Voting & Timer",
-      "Talktrack rekaman presentasi interaktif & Mode Slide",
-      "Jual Template Berbayar dengan komisi kreator 100%",
-      "Export resolusi tinggi PNG, Vector SVG & Backup JSON",
+      "Unlimited Active Editable Boards & Unlimited Project Spaces",
+      `AI Sidekick Pro (${STARTER_AI_DAILY_PROMPT_LIMIT} prompt/hari, Flowchart, Slide, Doc, Table, Voice & Persona)`,
+      "UI Prototype Interaktif (Mobile & Web), AI Flows, Matrix & Journey Map",
+      "App Connectors (/drive, /notion, /slack), Private Mode, Voting, Timer & Huddle",
+      "Export PDF, Vector SVG, Backup JSON & Jual Template Berbayar (100%)",
     ],
   },
   {
     id: "business",
     name: "Business",
     badge: "All-Access",
-    tagline: "Skala organisasi dengan akses penuh ke seluruh template berbayar.",
+    tagline: "Skala organisasi dengan Unlimited AI & akses penuh template berbayar.",
     monthlyPriceIdr: 259_000,
     yearlyMonthlyPriceIdr: 207_000,
     editableBoardsLimit: "unlimited",
     unlocksAllPaidTemplates: true,
     accentColor: "#050038",
     features: [
-      "Semua fitur Starter + Unlimited Spaces & Guest Editors",
-      "GRATIS akses ke seluruh Template Berbayar di Marketplace",
-      "AI Sidekick Pro + Semua App Connectors (/drive, /notion, /slack)",
-      "Badge Verified Business Creator di setiap template Anda",
-      "Kontrol izin publik & kolaborasi lintas tim prioritas",
+      "Unlimited AI Sidekick Pro + Semua fitur Starter & UI Prototype",
+      "GRATIS All-Access ke seluruh Template Berbayar di Marketplace",
+      "Unlimited Guest Editors & kolaborasi lintas tim prioritas",
+      "Badge Verified Business Creator resmi di setiap template Anda",
+      "Kontrol izin publik & keamanan workspace tingkat lanjut",
     ],
   },
 ];

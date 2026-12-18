@@ -1,9 +1,16 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getSupabaseEnv } from "@/lib/supabase/env";
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const searchParams = request.nextUrl.searchParams;
+  const { url: supabaseUrl, publishableKey, configured } = getSupabaseEnv();
+
+  // Prevent unhandled 500 Internal Server Error on Vercel if Environment Variables are not added yet
+  if (!configured) {
+    return NextResponse.next({ request });
+  }
 
   // If Supabase redirects back to Site URL root (e.g. `/?code=...`) instead of `/auth/callback`,
   // forward the PKCE code or token_hash to `/auth/callback` automatically.
@@ -21,10 +28,7 @@ export async function updateSession(request: NextRequest) {
     request,
   });
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-    {
+  const supabase = createServerClient(supabaseUrl, publishableKey, {
       cookies: {
         getAll() {
           return request.cookies.getAll();

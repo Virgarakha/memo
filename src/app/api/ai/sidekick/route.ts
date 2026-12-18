@@ -1,9 +1,19 @@
 import { type NextRequest } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import {
+  FREE_AI_MAX_CONTEXT_CHARS,
+  FREE_AI_MAX_HISTORY_MESSAGES,
+  FREE_AI_MAX_STICKIES,
+  getAiDailyPromptLimit,
+  getPlanUpgradeReason,
+  isAiCanvasDropAllowedForPlan,
+} from "@/lib/plans-and-templates";
 import type {
   SelectedTargetMeta,
   SidekickCanvasDrop,
   SidekickPersonaId,
 } from "@/lib/ai-sidekick";
+import type { PlanTier } from "@/types/memo";
 
 interface IncomingHistoryItem {
   role: "user" | "assistant";
@@ -11,6 +21,7 @@ interface IncomingHistoryItem {
 }
 
 interface SidekickRequestBody {
+  boardId?: string;
   prompt?: string;
   persona?: SidekickPersonaId;
   boardContext?: string;
@@ -18,6 +29,13 @@ interface SidekickRequestBody {
   selectedTargets?: SelectedTargetMeta[];
   history?: IncomingHistoryItem[];
   forcedFormat?: SidekickCanvasDrop["kind"] | null;
+}
+
+export interface AiQuotaSnapshot {
+  plan: PlanTier;
+  usedToday: number;
+  dailyLimit: number | null;
+  remainingToday: number | null;
 }
 
 const PERSONA_INSTRUCTIONS: Record<SidekickPersonaId, string> = {
@@ -37,7 +55,68 @@ const MODEL_CANDIDATES = [
   "gemini-flash-lite-latest",
 ];
 
+// Matches explicit requests to generate Pro-only structured visual artifacts on the canvas
+const PRO_STRUCTURED_PROMPT_REGEX =
+  /\b(buat(?:kan)?|bikin(?:kan)?|generate|tambahkan|tambah|susun(?:kan)?|rancang(?:kan)?)\b[^.?!]{0,60}\b(flowchart|diagram\s+alur|alur\s+sistem|tabel|table|backlog|kanban|matrix|swot|eisenhower|timeline|roadmap|customer\s+journey|journey\s+map|prototype|prototipe|wireframe|slide|presentasi|pitch\s+deck|prd|dokumen\s+baru|doc\s+baru)\b/i;
+
+function getUtcTodayDateString(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function resolveBoardPlanAndQuota(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  boardId?: string | null
+): Promise<AiQuotaSnapshot> {
+  let plan: PlanTier = "free";
+
+  if (boardId) {
+    const { data: boardRow } = await supabase
+      .from("boards")
+      .select("team_id")
+      .eq("id", boardId)
+      .maybeSingle();
+
+    if (boardRow?.team_id) {
+      const { data: teamRow } = await supabase
+        .from("teams")
+        .select("plan")
+        .eq("id", boardRow.team_id)
+        .maybeSingle();
+
+      if (
+        teamRow?.plan === "starter" ||
+        teamRow?.plan === "business" ||
+        teamRow?.plan === "free"
+      ) {
+        plan = teamRow.plan;
+      }
+    }
+  }
+
+  const today = getUtcTodayDateString();
+  const { data: usageRow } = await supabase
+    .from("ai_usage_daily")
+    .select("prompt_count")
+    .eq("user_id", userId)
+    .eq("usage_date", today)
+    .maybeSingle();
+
+  const usedToday = usageRow?.prompt_count ?? 0;
+  const dailyLimit = getAiDailyPromptLimit(plan);
+  const remainingToday =
+    dailyLimit === null ? null : Math.max(0, dailyLimit - usedToday);
+
+  return {
+    plan,
+    usedToday,
+    dailyLimit,
+    remainingToday,
+  };
+}
+
 function buildSystemInstruction(
+  plan: PlanTier,
   persona: SidekickPersonaId,
   forcedFormat?: SidekickCanvasDrop["kind"] | null,
   selectedTargets: SelectedTargetMeta[] = []
@@ -65,8 +144,30 @@ ${selectedTargets
    -> WAJIB gunakan "canvasDrop" dengan "kind": "update_selected", "autoInsert": true, dan isi "updates": [{ "targetId": "${selectedTargets[0].id}", "mode": "replace" | "append", "text": "Teks lengkap yang rapi..." }].
    -> Gunakan "mode": "replace" apabila isi lama objek masih kosong, berupa teks percobaan/placeholder (misal "apa aja yang bisa diketik disini", "Ketik teks...", "Label..."), atau user meminta mengisi/mengubah; gunakan "mode": "append" hanya jika objek sudah berisi konten nyata yang relevan dan user meminta melanjutkan/menambah di bawahnya.
    -> Jika objek terpilih bertipe "doc", kamu juga boleh mengisi field "doc" di dalam item "updates".
-2. HANYA buat objek baru terpisah ("flowchart", "table", "kanban", "doc", "slides", "stickies", dll.) apabila user SECARA EKSPLISIT meminta dibuatkan komponen/diagram baru yang berbeda jenis (misalnya: "ubah teks ini menjadi diagram flowchart baru", "buatkan 3 slide presentasi dari teks ini", atau "buat tabel baru").`
+2. HANYA buat objek baru terpisah apabila user SECARA EKSPLISIT meminta dibuatkan komponen baru yang berbeda jenis.`
       : "";
+
+  if (plan === "free") {
+    return `${personaRole}
+[MODE AI DASAR — PAKET FREE]
+Workspace ini berada pada PAKET FREE dengan kemampuan AI terbatas:
+1. Berikan jawaban singkat, padat, maksimal 2 paragraf pendek.
+2. Kamu HANYA BOLEH menghasilkan "canvasDrop" dengan "kind" berikut:
+   - "update_selected" (mengedit teks pada objek text/shape/sticky yang sedang dipilih)
+   - "text" (1 blok teks biasa: { "textBlock": { "text": "..." } })
+   - "shape" (1 kotak shape sederhana: { "shapeBlock": { "text": "...", "variant": "rounded" | "pill" | "circle" | "diamond" } })
+   - "stickies" (MAKSIMAL ${FREE_AI_MAX_STICKIES} sticky notes singkat: { "stickies": [{ "text": "..." }] })
+   - atau "canvasDrop": null jika hanya menjawab pertanyaan / merangkum isi board.
+3. DILARANG membuat "flowchart", "table", "kanban", "doc", "matrix", "timeline", "journey", "prototype", atau "slides" pada Paket Free.${forcedRule}${selectionRule}
+
+ATURAN OUTPUT JSON (WAJIB):
+Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence:
+{
+  "reply": "Jawaban ringkas Bahasa Indonesia (maksimal 2 paragraf).",
+  "followUpSuggestions": ["Saran singkat 1", "Saran singkat 2"],
+  "canvasDrop": null ATAU { "autoInsert": true, "summaryTitle": "Judul singkat", "kind": "update_selected" | "text" | "shape" | "stickies", ... }
+}`;
+  }
 
   return `${personaRole}
 Tugasmu membantu user berdiskusi, merangkum isi board, mengedit langsung objek yang dipilih user di kanvas, melakukan brainstorming, dan menghasilkan objek visual ke kanvas board.${forcedRule}${selectionRule}
@@ -96,10 +197,8 @@ SKEMA "canvasDrop" BERDASARKAN "kind":
       "fill": "#hex opsional hanya jika user meminta ganti warna"
     }
   ]
-- Jika kind = "text" (membuat teks biasa baru di kanvas tanpa kotak Doc):
-  tambahkan "textBlock": { "text": "Isi teks..." }
-- Jika kind = "shape" (membuat 1 kotak shape baru berisi teks):
-  tambahkan "shapeBlock": { "text": "Isi teks di dalam shape...", "variant": "rounded" | "pill" | "circle" | "diamond" }
+- Jika kind = "text": tambahkan "textBlock": { "text": "Isi teks..." }
+- Jika kind = "shape": tambahkan "shapeBlock": { "text": "Isi teks di dalam shape...", "variant": "rounded" | "pill" | "circle" | "diamond" }
 - Jika kind = "stickies": tambahkan "stickies": [{ "text": "Isi ide singkat & tajam" }] (buat 4-8 item).
 - Jika kind = "flowchart": tambahkan "flowchart": {
     "title": "Judul Alur Sistem",
@@ -150,11 +249,6 @@ SKEMA "canvasDrop" BERDASARKAN "kind":
   ] (buat 3-5 slide presentasi 16:9).`;
 }
 
-/**
- * Guardrail: If the user currently selected a `text`, `shape`, or `sticky` widget
- * and did NOT explicitly request a separate structured component (e.g. flowchart, table, kanban, PRD/doc baru, slides),
- * convert an accidental `doc` / `text` / `shape` drop into an in-place `update_selected` on the selected widget!
- */
 function normalizeDropForSelectedTarget(
   drop: SidekickCanvasDrop | null,
   prompt: string,
@@ -181,12 +275,8 @@ function normalizeDropForSelectedTarget(
 
   if (drop.kind === "doc" && drop.doc && drop.doc.blocks.length > 0) {
     const formattedLines: string[] = [];
-    if (drop.doc.title) {
-      formattedLines.push(drop.doc.title);
-    }
-    if (drop.doc.subtitle) {
-      formattedLines.push(drop.doc.subtitle);
-    }
+    if (drop.doc.title) formattedLines.push(drop.doc.title);
+    if (drop.doc.subtitle) formattedLines.push(drop.doc.subtitle);
     for (const blk of drop.doc.blocks) {
       if (blk.kind === "heading") {
         formattedLines.push(`\n${blk.text}`);
@@ -289,6 +379,24 @@ function parseGeminiJsonSafe(rawText: string): {
   }
 }
 
+export async function GET(request: NextRequest) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return Response.json(
+      { error: "Sesi login diperlukan untuk melihat kuota AI." },
+      { status: 401 }
+    );
+  }
+
+  const boardId = request.nextUrl.searchParams.get("boardId");
+  const quota = await resolveBoardPlanAndQuota(supabase, user.id, boardId);
+  return Response.json({ quota });
+}
+
 export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -318,15 +426,82 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const persona: SidekickPersonaId = body.persona || "copilot";
-  const boardContext = (body.boardContext || "").slice(0, 14_000);
-  const externalAppContext = (body.externalAppContext || "")
-    .trim()
-    .slice(0, 14_000);
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return Response.json(
+      {
+        error: "Silakan login terlebih dahulu untuk menggunakan AI Sidekick.",
+      },
+      { status: 401 }
+    );
+  }
+
+  const quota = await resolveBoardPlanAndQuota(supabase, user.id, body.boardId);
+  const isFreePlan = quota.plan === "free";
+
+  // 1. Enforce Free Plan capability restrictions BEFORE consuming daily prompt quota
+  if (isFreePlan) {
+    if (
+      body.forcedFormat &&
+      !isAiCanvasDropAllowedForPlan("free", body.forcedFormat)
+    ) {
+      return Response.json(
+        {
+          error: getPlanUpgradeReason("ai_structured_generation"),
+          code: "AI_FEATURE_LOCKED",
+          feature: "ai_structured_generation",
+          quota,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (PRO_STRUCTURED_PROMPT_REGEX.test(prompt)) {
+      return Response.json(
+        {
+          error: getPlanUpgradeReason("ai_structured_generation"),
+          code: "AI_FEATURE_LOCKED",
+          feature: "ai_structured_generation",
+          quota,
+        },
+        { status: 403 }
+      );
+    }
+  }
+
+  // 2. Enforce daily prompt quota (Free: 5/day, Starter: 100/day, Business: Unlimited)
+  if (quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+    return Response.json(
+      {
+        error: getPlanUpgradeReason("ai_daily_quota"),
+        code: "AI_QUOTA_EXCEEDED",
+        feature: "ai_daily_quota",
+        quota,
+      },
+      { status: 429 }
+    );
+  }
+
+  const persona: SidekickPersonaId = isFreePlan
+    ? "copilot"
+    : body.persona || "copilot";
+  const maxContextChars = isFreePlan ? FREE_AI_MAX_CONTEXT_CHARS : 14_000;
+  const maxHistoryItems = isFreePlan ? FREE_AI_MAX_HISTORY_MESSAGES : 10;
+
+  const boardContext = (body.boardContext || "").slice(0, maxContextChars);
+  const externalAppContext = isFreePlan
+    ? ""
+    : (body.externalAppContext || "").trim().slice(0, 14_000);
   const selectedTargets = Array.isArray(body.selectedTargets)
-    ? body.selectedTargets.slice(0, 12)
+    ? body.selectedTargets.slice(0, isFreePlan ? 3 : 12)
     : [];
-  const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+  const history = Array.isArray(body.history)
+    ? body.history.slice(-maxHistoryItems)
+    : [];
 
   const contents: Array<{
     role: "user" | "model";
@@ -337,7 +512,7 @@ export async function POST(request: NextRequest) {
     if (!h.content?.trim()) continue;
     contents.push({
       role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: h.content.slice(0, 3000) }],
+      parts: [{ text: h.content.slice(0, isFreePlan ? 1200 : 3000) }],
     });
   }
 
@@ -362,6 +537,7 @@ export async function POST(request: NextRequest) {
   });
 
   const systemInstruction = buildSystemInstruction(
+    quota.plan,
     persona,
     body.forcedFormat,
     selectedTargets
@@ -381,6 +557,7 @@ export async function POST(request: NextRequest) {
           contents,
           generationConfig: {
             temperature: 0.6,
+            maxOutputTokens: isFreePlan ? 900 : 4096,
             responseMimeType: "application/json",
           },
         }),
@@ -413,18 +590,66 @@ export async function POST(request: NextRequest) {
       }
 
       const structured = parseGeminiJsonSafe(rawText);
-      const normalizedDrop = normalizeDropForSelectedTarget(
+      let finalReply = structured.reply;
+      let normalizedDrop = normalizeDropForSelectedTarget(
         structured.canvasDrop,
         prompt,
         selectedTargets,
         body.forcedFormat
       );
 
+      // Post-generation Free Plan sanitization
+      if (isFreePlan && normalizedDrop) {
+        if (!isAiCanvasDropAllowedForPlan("free", normalizedDrop.kind)) {
+          normalizedDrop = null;
+          finalReply = `${finalReply}\n\n*(Catatan Paket Free: Pembuatan komponen ${structured.canvasDrop?.kind || "diagram"} otomatis di kanvas hanya tersedia pada Paket Starter & Business.)*`;
+        } else if (
+          normalizedDrop.kind === "stickies" &&
+          Array.isArray(normalizedDrop.stickies) &&
+          normalizedDrop.stickies.length > FREE_AI_MAX_STICKIES
+        ) {
+          normalizedDrop = {
+            ...normalizedDrop,
+            stickies: normalizedDrop.stickies.slice(0, FREE_AI_MAX_STICKIES),
+          };
+        }
+      }
+
+      // Increment daily AI prompt counter monotonically in Supabase
+      const today = getUtcTodayDateString();
+      const nextUsed = quota.usedToday + 1;
+      if (quota.usedToday === 0) {
+        await supabase.from("ai_usage_daily").insert({
+          user_id: user.id,
+          usage_date: today,
+          prompt_count: 1,
+        });
+      } else {
+        await supabase
+          .from("ai_usage_daily")
+          .update({ prompt_count: nextUsed })
+          .eq("user_id", user.id)
+          .eq("usage_date", today);
+      }
+
+      const updatedQuota: AiQuotaSnapshot = {
+        plan: quota.plan,
+        usedToday: nextUsed,
+        dailyLimit: quota.dailyLimit,
+        remainingToday:
+          quota.dailyLimit === null
+            ? null
+            : Math.max(0, quota.dailyLimit - nextUsed),
+      };
+
       return Response.json({
-        reply: structured.reply,
-        followUpSuggestions: structured.followUpSuggestions,
+        reply: finalReply,
+        followUpSuggestions: isFreePlan
+          ? structured.followUpSuggestions.slice(0, 2)
+          : structured.followUpSuggestions,
         canvasDrop: normalizedDrop,
         model: data.modelVersion || modelName,
+        quota: updatedQuota,
       });
     } catch (err) {
       lastErrorMsg =

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import { copyTextSafe } from "@/lib/id";
 import {
+  canUsePlanFeature,
   downloadPortableTemplateJson,
   formatRupiah,
   generateBoardThumbnailSnapshot,
@@ -25,6 +26,7 @@ import {
   Camera,
   Check,
   Copy,
+  Crown,
   Download,
   Globe,
   ImagePlus,
@@ -55,6 +57,7 @@ interface PublishTemplateModalProps {
   teamPlan: PlanTier;
   existingTemplate?: MarketplaceTemplate | null;
   onPublished?: (saved: MarketplaceTemplate) => void;
+  onOpenUpgrade?: () => void;
   onClose: () => void;
 }
 
@@ -66,6 +69,7 @@ export default function PublishTemplateModal({
   teamPlan,
   existingTemplate,
   onPublished,
+  onOpenUpgrade,
   onClose,
 }: PublishTemplateModalProps) {
   const supabase = useMemo(() => createClient(), []);
@@ -212,6 +216,16 @@ export default function PublishTemplateModal({
   async function handlePublishToMarketplace(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim() || publishing) return;
+    if (isPaid && !canUsePlanFeature(teamPlan, "sell_paid_template")) {
+      if (onOpenUpgrade) {
+        onOpenUpgrade();
+      } else {
+        setErrorMsg(
+          "Penjualan Template Berbayar tersedia mulai Paket Starter."
+        );
+      }
+      return;
+    }
 
     setPublishing(true);
     setErrorMsg(null);
@@ -591,14 +605,32 @@ export default function PublishTemplateModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsPaid(true)}
-                    className={`px-3 py-1 rounded-md font-semibold transition cursor-pointer ${
+                    onClick={() => {
+                      if (!canUsePlanFeature(teamPlan, "sell_paid_template")) {
+                        if (onOpenUpgrade) {
+                          onOpenUpgrade();
+                        } else {
+                          setErrorMsg(
+                            "Upgrade ke Paket Starter atau Business untuk menjual Template Berbayar."
+                          );
+                        }
+                        return;
+                      }
+                      setIsPaid(true);
+                    }}
+                    className={`px-3 py-1 rounded-md font-semibold transition inline-flex items-center gap-1 cursor-pointer ${
                       isPaid
                         ? "bg-[#050038] text-[#ffd02f] shadow-2xs"
                         : "text-[#656b81]"
                     }`}
                   >
-                    Berbayar (Paid)
+                    <span>Berbayar (Paid)</span>
+                    {!canUsePlanFeature(teamPlan, "sell_paid_template") && (
+                      <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
+                        <Crown className="w-2.5 h-2.5" />
+                        <span>PRO</span>
+                      </span>
+                    )}
                   </button>
                 </div>
               </div>

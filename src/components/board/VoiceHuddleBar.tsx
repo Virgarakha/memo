@@ -42,6 +42,8 @@ interface VoiceHuddleBarProps {
     color: string;
   };
   avatarUrl?: string | null;
+  lockedOnPlan?: boolean;
+  onRequireUpgrade?: () => void;
 }
 
 const RTC_ICE_SERVERS: RTCIceServer[] = [
@@ -80,6 +82,8 @@ export default function VoiceHuddleBar({
   boardId,
   persona,
   avatarUrl = null,
+  lockedOnPlan = false,
+  onRequireUpgrade,
 }: VoiceHuddleBarProps) {
   const supabase = useMemo(() => createClient(), []);
 
@@ -567,27 +571,37 @@ export default function VoiceHuddleBar({
         <button
           type="button"
           disabled={joining}
-          onClick={() => void handleJoinHuddle()}
-          title="Mulai atau Gabung Live Voice Huddle (WebRTC Audio)"
-          className={`h-8 px-2.5 rounded-[7px] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+          onClick={() => {
+            if (lockedOnPlan) {
+              onRequireUpgrade?.();
+              return;
+            }
+            void handleJoinHuddle();
+          }}
+          title={
+            lockedOnPlan
+              ? "Live Voice Huddle (Tersedia mulai Paket Starter)"
+              : "Live Voice Huddle (WebRTC Audio)"
+          }
+          className={`h-8 rounded-[7px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${
             activeCount > 0
-              ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
-              : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+              ? "px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
+              : "w-8 text-[#1c1c1e] hover:bg-[#f2f2f3]"
           }`}
         >
           {joining ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
           ) : activeCount > 0 ? (
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
-            </span>
+            <>
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
+              </span>
+              <span className="hidden lg:inline">{activeCount} Huddle</span>
+            </>
           ) : (
-            <Headphones className="w-4 h-4 text-[#1c1c1e]" />
+            <Headphones className="w-[17px] h-[17px] text-[#1c1c1e]" />
           )}
-          <span className="hidden lg:inline">
-            {activeCount > 0 ? `${activeCount} di Huddle` : "Huddle"}
-          </span>
         </button>
       ) : (
         <div className="inline-flex items-center rounded-[8px] bg-emerald-600 text-white h-8 px-1.5 gap-1 shadow-xs">

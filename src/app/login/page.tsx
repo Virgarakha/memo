@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
+import { getSupabaseEnv } from "@/lib/supabase/env";
 import { copyTextSafe } from "@/lib/id";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import {
@@ -150,7 +151,8 @@ function LoginForm() {
     () => null
   );
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const { url: supabaseUrl, publishableKey: supabasePublishableKey } =
+    getSupabaseEnv();
   const projectRefMatch = supabaseUrl.match(/https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
   const projectRef = projectRefMatch?.[1] || "_";
   const googleCallbackUri = supabaseUrl
@@ -206,7 +208,7 @@ function LoginForm() {
             `${supabaseUrl.replace(/\/$/, "")}/auth/v1/settings`,
             {
               headers: {
-                apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "",
+                apikey: supabasePublishableKey,
               },
             }
           );

@@ -21,9 +21,14 @@ import {
 } from "@/lib/image-paste";
 import { BOARD_TEMPLATES } from "@/lib/templates";
 import {
+  canUsePlanFeature,
   cloneTemplateWidgetsForBoard,
+  formatCategoryToPlanFeature,
   formatRupiah,
+  getPlanUpgradeReason,
+  isAiCanvasDropAllowedForPlan,
   parsePortableTemplateJson,
+  type PlanFeatureKey,
 } from "@/lib/plans-and-templates";
 import ShareModal from "@/components/board/ShareModal";
 import PricingPlansModal from "@/components/pricing/PricingPlansModal";
@@ -37,6 +42,9 @@ import FormatsMenu from "@/components/board/FormatsMenu";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
 import SlidePresentationOverlay from "@/components/board/SlidePresentationOverlay";
 import BoardContextMenu from "@/components/board/BoardContextMenu";
+import LayersPanel, {
+  getWidgetDisplayLayerName,
+} from "@/components/board/LayersPanel";
 import AiSidekickPanel from "@/components/board/AiSidekickPanel";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import {
@@ -125,9 +133,11 @@ import {
   Grid3x3,
   Group,
   Hand,
+  Hash,
   History,
   Home,
   ImagePlus,
+  Layers,
   LayoutGrid,
   LayoutPanelLeft,
   LayoutTemplate,
@@ -137,11 +147,13 @@ import {
   Maximize2,
   MessageCircleMore,
   Minus,
+  MoreHorizontal,
   MousePointer2,
   Navigation,
   Network,
   Pencil,
   PenTool,
+  Pipette,
   Play,
   Plus,
   Presentation,
@@ -191,17 +203,6 @@ const STICKY_COLORS = [
   "#ffcee0",
   "#dfd8fd",
   "#ffd4a8",
-  "#ffffff",
-];
-
-const SHAPE_COLORS = [
-  "#e8ecff",
-  "#dcfce7",
-  "#fff9b1",
-  "#fae8ff",
-  "#fee2e2",
-  "#e0f2fe",
-  "#f2f2f3",
   "#ffffff",
 ];
 
@@ -347,6 +348,10 @@ export default function CanvasWorkspace({
     id: "",
     time: 0,
   });
+  const lastFrameDrillAtRef = useRef<{ id: string; time: number }>({
+    id: "",
+    time: 0,
+  });
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const lastPointerWorldRef = useRef<{ x: number; y: number } | null>(null);
@@ -438,6 +443,7 @@ export default function CanvasWorkspace({
   // UI Drawers & Modals
   const [showFormatsMenu, setShowFormatsMenu] = useState(false);
   const [showSpaceSidebar, setShowSpaceSidebar] = useState(false);
+  const [showLayersPanel, setShowLayersPanel] = useState(false);
   const [showFramesPanel, setShowFramesPanel] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [showSidekickPanel, setShowSidekickPanel] = useState(!embedViewOnly);
@@ -459,9 +465,21 @@ export default function CanvasWorkspace({
   const [showShareModal, setShowShareModal] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showGridMenu, setShowGridMenu] = useState(false);
+  const [floatingPopover, setFloatingPopover] = useState<
+    "color" | "frame" | null
+  >(null);
+  const [colorChannel, setColorChannel] = useState<"fill" | "stroke" | "text">(
+    "fill"
+  );
+  const [customHexDraft, setCustomHexDraft] = useState<string | null>(null);
+  const colorSaveTimerRef = useRef<number | null>(null);
+  const colorSnapshotBeforeRef = useRef<CanvasWidget[] | null>(null);
   const [showPublishTemplateModal, setShowPublishTemplateModal] =
     useState(false);
   const [showPricingModal, setShowPricingModal] = useState(false);
+  const [pricingHighlightReason, setPricingHighlightReason] = useState<
+    string | null
+  >(null);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
   const [smartGuides, setSmartGuides] = useState<SmartAlignmentGuide[]>([]);
@@ -675,6 +693,43 @@ export default function CanvasWorkspace({
       focusWidgetOnMount(focusWidgetId);
     }
   }, [focusWidgetId, focusWidgetOnMount]);
+
+  // Auto-sync workspace plan from Supabase when tab regains focus (plans are managed exclusively via Supabase)
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentTeam?.id) return;
+    const teamId = currentTeam.id;
+    let cancelled = false;
+
+    async function syncBoardPlanFromSupabase() {
+      const { data } = await supabase
+        .from("teams")
+        .select("plan")
+        .eq("id", teamId)
+        .maybeSingle();
+      if (cancelled || !data) return;
+      const dbPlan = (data.plan || "free") as PlanTier;
+      setTeamPlan((prev) => {
+        if (prev !== dbPlan) {
+          showClipboardFeedback(
+            `Status paket disinkronkan dari Supabase: ${dbPlan.toUpperCase()} ✓`
+          );
+          router.refresh();
+          return dbPlan;
+        }
+        return prev;
+      });
+    }
+
+    function onFocus() {
+      void syncBoardPlanFromSupabase();
+    }
+
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [currentTeam?.id, router, showClipboardFeedback, supabase]);
 
   // Synced Workshop Timer tick
   useEffect(() => {
@@ -1098,7 +1153,95 @@ export default function CanvasWorkspace({
     void applyHistoryDiff(cmd.before, cmd.after);
   }, [applyHistoryDiff, canEdit, redoStack]);
 
-  // Delete selected unlocked widgets
+  // Recompute bounds for any Frame that has Figma Auto-Hug (`style.autoHug === true`)
+  const fitAutoHugFrames = useCallback(
+    (
+      list: CanvasWidget[]
+    ): { list: CanvasWidget[]; updatedFrames: CanvasWidget[] } => {
+      const hugFrames = list.filter(
+        (w) =>
+          w.type === "frame" &&
+          Boolean(w.style.autoHug) &&
+          !w.is_locked &&
+          !w.style.hidden
+      );
+      if (hugFrames.length === 0) {
+        return { list, updatedFrames: [] };
+      }
+
+      const map = new Map(list.map((w) => [w.id, w]));
+      const frameUpdates = new Map<string, CanvasWidget>();
+
+      for (const frame of hugFrames) {
+        const children = list.filter(
+          (w) =>
+            w.id !== frame.id &&
+            w.type !== "frame" &&
+            !w.style.hidden &&
+            w.parent_frame_id === frame.id
+        );
+        if (children.length === 0) continue;
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (const ch of children) {
+          if (
+            children.length > 1 &&
+            ch.type === "connector" &&
+            ch.style.fromId &&
+            ch.style.toId
+          ) {
+            continue;
+          }
+          const b = getWidgetBounds(ch, map);
+          minX = Math.min(minX, b.x);
+          minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + b.width);
+          maxY = Math.max(maxY, b.y + b.height);
+        }
+
+        if (minX < Infinity) {
+          const pad = Math.max(
+            0,
+            Math.min(160, Math.round(frame.style.framePadding ?? 32))
+          );
+          const nextX = Math.round(minX - pad);
+          const nextY = Math.round(minY - pad);
+          const nextW = Math.max(96, Math.round(maxX - minX + pad * 2));
+          const nextH = Math.max(72, Math.round(maxY - minY + pad * 2));
+          if (
+            nextX !== frame.x ||
+            nextY !== frame.y ||
+            nextW !== frame.width ||
+            nextH !== frame.height
+          ) {
+            frameUpdates.set(frame.id, {
+              ...frame,
+              x: nextX,
+              y: nextY,
+              width: nextW,
+              height: nextH,
+            });
+          }
+        }
+      }
+
+      if (frameUpdates.size === 0) {
+        return { list, updatedFrames: [] };
+      }
+
+      return {
+        list: list.map((w) => frameUpdates.get(w.id) ?? w),
+        updatedFrames: Array.from(frameUpdates.values()),
+      };
+    },
+    []
+  );
+
+  // Delete selected unlocked widgets (Figma Frame container semantics: deleting a Frame also deletes its unlocked child layers; use Unframe / Ctrl+Shift+G to unwrap without deleting children)
   const handleDeleteSelected = useCallback(() => {
     if (!canEdit || selectedIds.length === 0) return;
     const before = widgetsRef.current;
@@ -1113,7 +1256,18 @@ export default function CanvasWorkspace({
     );
     if (deletableIds.size === 0) return;
 
-    const after = before
+    // Include unlocked children of any deleted Frame container
+    for (const w of before) {
+      if (
+        w.parent_frame_id &&
+        deletableIds.has(w.parent_frame_id) &&
+        !w.is_locked
+      ) {
+        deletableIds.add(w.id);
+      }
+    }
+
+    const rawAfter = before
       .filter((w) => !deletableIds.has(w.id))
       .map((w) =>
         w.parent_frame_id && deletableIds.has(w.parent_frame_id)
@@ -1121,11 +1275,26 @@ export default function CanvasWorkspace({
           : w
       );
 
+    const { list: after, updatedFrames } = fitAutoHugFrames(rawAfter);
+
     setWidgets(after);
     setSelectedIds([]);
     pushHistory("Delete", before, after);
     void persistWidgetsDelete(Array.from(deletableIds));
-  }, [canEdit, persona.isVisitor, persistWidgetsDelete, pushHistory, selectedIds]);
+    if (updatedFrames.length > 0) {
+      broadcastWidgetsUpsert(updatedFrames, true);
+      void persistWidgetsUpsert(updatedFrames);
+    }
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    fitAutoHugFrames,
+    persona.isVisitor,
+    persistWidgetsDelete,
+    persistWidgetsUpsert,
+    pushHistory,
+    selectedIds,
+  ]);
 
   // Resolve paste destination: pointer position if inside current viewport, else viewport center
   const resolvePasteTargetWorld = useCallback(
@@ -1530,14 +1699,22 @@ export default function CanvasWorkspace({
     ]
   );
 
-  // Duplicate selected widgets
+  // Duplicate selected widgets (including child layers when duplicating a Frame)
   const handleDuplicateSelected = useCallback(() => {
     if (!canEdit || selectedIds.length === 0) return;
     const before = widgetsRef.current;
     const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const idMap = new Map<string, string>();
     const groupIdMap = new Map<string, string>();
-    const targets = before.filter((w) => selectedIds.includes(w.id));
+
+    const pickedIds = new Set(selectedIds);
+    for (const w of before) {
+      if (w.parent_frame_id && pickedIds.has(w.parent_frame_id)) {
+        pickedIds.add(w.id);
+      }
+    }
+
+    const targets = before.filter((w) => pickedIds.has(w.id));
     targets.forEach((w) => {
       idMap.set(w.id, generateUuid());
       if (w.style.groupId && !groupIdMap.has(w.style.groupId)) {
@@ -1566,12 +1743,19 @@ export default function CanvasWorkspace({
       }
       if (nextStyle.endX !== undefined) nextStyle.endX += 28;
       if (nextStyle.endY !== undefined) nextStyle.endY += 28;
+      const nextParentFrameId =
+        w.type === "frame"
+          ? null
+          : w.parent_frame_id && idMap.has(w.parent_frame_id)
+            ? idMap.get(w.parent_frame_id)!
+            : w.parent_frame_id;
       return {
         ...w,
         id: idMap.get(w.id)!,
+        parent_frame_id: nextParentFrameId,
         x: w.x + 28,
         y: w.y + 28,
-        z_index: maxZ + idx + 1,
+        z_index: w.type === "frame" ? 1 : maxZ + idx + 1,
         is_locked: false,
         style: nextStyle,
         created_by: persona.userId,
@@ -1579,15 +1763,25 @@ export default function CanvasWorkspace({
       };
     });
 
-    const after = [...before, ...clones];
+    const { list: after, updatedFrames } = fitAutoHugFrames([
+      ...before,
+      ...clones,
+    ]);
     setWidgets(after);
-    setSelectedIds(clones.map((c) => c.id));
+    const mappedSelection = selectedIds
+      .map((id) => idMap.get(id))
+      .filter((id): id is string => Boolean(id));
+    setSelectedIds(
+      mappedSelection.length > 0 ? mappedSelection : clones.map((c) => c.id)
+    );
     pushHistory("Duplicate", before, after);
-    broadcastWidgetsUpsert(clones, true);
-    void persistWidgetsUpsert(clones);
+    const toSync = [...clones, ...updatedFrames];
+    broadcastWidgetsUpsert(toSync, true);
+    void persistWidgetsUpsert(toSync);
   }, [
     broadcastWidgetsUpsert,
     canEdit,
+    fitAutoHugFrames,
     persistWidgetsUpsert,
     persona.name,
     persona.userId,
@@ -1628,15 +1822,49 @@ export default function CanvasWorkspace({
     showClipboardFeedback,
   ]);
 
+  // Figma Ctrl+Shift+G: Unframe selected Frame(s) (preserving all child layers on canvas) OR Ungroup selected Group(s)
   const handleUngroupSelected = useCallback(() => {
     if (!canEdit || selectedIds.length === 0) return;
     const before = widgetsRef.current;
+    const selSet = new Set(selectedIds);
+    const selectedFrameIds = new Set(
+      before
+        .filter((w) => selSet.has(w.id) && w.type === "frame" && !w.is_locked)
+        .map((w) => w.id)
+    );
+
+    if (selectedFrameIds.size > 0) {
+      const detachedChildren: CanvasWidget[] = [];
+      const after = before
+        .filter((w) => !selectedFrameIds.has(w.id))
+        .map((w) => {
+          if (w.parent_frame_id && selectedFrameIds.has(w.parent_frame_id)) {
+            const detached: CanvasWidget = { ...w, parent_frame_id: null };
+            detachedChildren.push(detached);
+            return detached;
+          }
+          return w;
+        });
+
+      setWidgets(after);
+      setSelectedIds(detachedChildren.map((c) => c.id));
+      pushHistory("Unframe", before, after);
+      void persistWidgetsDelete(Array.from(selectedFrameIds));
+      if (detachedChildren.length > 0) {
+        broadcastWidgetsUpsert(detachedChildren, true);
+        void persistWidgetsUpsert(detachedChildren);
+      }
+      showClipboardFeedback("Frame dilepas, semua layer isi tetap tersimpan ✓");
+      return;
+    }
+
     const expanded = new Set(expandSelectionWithGroups(before, selectedIds));
     const changed: CanvasWidget[] = [];
     const after = before.map((w) => {
       if (!expanded.has(w.id) || !w.style.groupId || w.is_locked) return w;
       const nextStyle = { ...w.style };
       delete nextStyle.groupId;
+      delete nextStyle.groupName;
       const updated: CanvasWidget = { ...w, style: nextStyle };
       changed.push(updated);
       return updated;
@@ -1650,6 +1878,7 @@ export default function CanvasWorkspace({
   }, [
     broadcastWidgetsUpsert,
     canEdit,
+    persistWidgetsDelete,
     persistWidgetsUpsert,
     pushHistory,
     selectedIds,
@@ -1864,8 +2093,27 @@ export default function CanvasWorkspace({
     ]
   );
 
+  const requirePlanFeature = useCallback(
+    (feature: PlanFeatureKey): boolean => {
+      if (canUsePlanFeature(teamPlan, feature)) return true;
+      const reason = getPlanUpgradeReason(feature);
+      setShowFormatsMenu(false);
+      setShowExportMenu(false);
+      setShowTimerMenu(false);
+      setPricingHighlightReason(reason);
+      if (currentTeam && currentProfile) {
+        setShowPricingModal(true);
+      } else {
+        showClipboardFeedback(reason);
+      }
+      return false;
+    },
+    [currentProfile, currentTeam, showClipboardFeedback, teamPlan]
+  );
+
   const handleExportPdf = useCallback(async () => {
     setShowExportMenu(false);
+    if (!requirePlanFeature("export_pro")) return;
     showClipboardFeedback(
       frames.length > 0
         ? `Merender ${frames.length} Slide ke dokumen PDF...`
@@ -1878,10 +2126,11 @@ export default function CanvasWorkspace({
       console.error("Failed exporting PDF:", err);
       showClipboardFeedback("Gagal mengekspor PDF.");
     }
-  }, [board.title, frames, showClipboardFeedback]);
+  }, [board.title, frames, requirePlanFeature, showClipboardFeedback]);
 
   const handleExportSingleFrame = useCallback(
     async (frame: CanvasWidget, format: "pdf" | "png") => {
+      if (format === "pdf" && !requirePlanFeature("export_pro")) return;
       showClipboardFeedback(
         `Mengekspor "${frame.content || "Slide"}" ke ${format.toUpperCase()}...`
       );
@@ -1900,12 +2149,13 @@ export default function CanvasWorkspace({
         showClipboardFeedback(`Gagal mengekspor slide ke .${format}.`);
       }
     },
-    [board.title, showClipboardFeedback]
+    [board.title, requirePlanFeature, showClipboardFeedback]
   );
 
   const handleRestoreVersionSnapshot = useCallback(
     async (restoredWidgets: CanvasWidget[], versionLabel: string) => {
       if (!canEdit) return;
+      if (!requirePlanFeature("version_restore")) return;
       const before = widgetsRef.current;
       const oldIds = before.map((w) => w.id);
 
@@ -1927,6 +2177,623 @@ export default function CanvasWorkspace({
       broadcastWidgetsUpsert,
       canEdit,
       persistWidgetsDelete,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  // Wrap selected non-frame object(s) tightly in a Frame with configurable Padding & Rounded Radius
+  const handleWrapSelectionInFrame = useCallback(
+    (padding = 32, borderRadius = 16) => {
+      if (!canEdit || selectedIds.length === 0) return;
+      const before = widgetsRef.current;
+      const selSet = new Set(selectedIds);
+      const targets = before.filter(
+        (w) => selSet.has(w.id) && w.type !== "frame"
+      );
+      if (targets.length === 0) return;
+
+      const map = new Map(before.map((w) => [w.id, w]));
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (const w of targets) {
+        const b = getWidgetBounds(w, map);
+        minX = Math.min(minX, b.x);
+        minY = Math.min(minY, b.y);
+        maxX = Math.max(maxX, b.x + b.width);
+        maxY = Math.max(maxY, b.y + b.height);
+      }
+
+      const cleanPad = Math.max(0, Math.min(160, Math.round(padding)));
+      const cleanRad = Math.max(0, Math.min(64, Math.round(borderRadius)));
+      const frameId = generateUuid();
+      const existingFrameCount = before.filter((w) => w.type === "frame").length;
+
+      const newFrame: CanvasWidget = {
+        id: frameId,
+        board_id: board.id,
+        parent_frame_id: null,
+        type: "frame",
+        x: Math.round(minX - cleanPad),
+        y: Math.round(minY - cleanPad),
+        width: Math.max(96, Math.round(maxX - minX + cleanPad * 2)),
+        height: Math.max(72, Math.round(maxY - minY + cleanPad * 2)),
+        rotation: 0,
+        z_index: 1,
+        content: `Frame ${existingFrameCount + 1}`,
+        style: {
+          fill: "#ffffff",
+          stroke: "#d8d8dc",
+          framePadding: cleanPad,
+          borderRadius: cleanRad,
+          autoHug: false,
+          clipContent: false,
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const targetIds = new Set(targets.map((t) => t.id));
+      const changed: CanvasWidget[] = [newFrame];
+      const after = [
+        newFrame,
+        ...before.map((w) => {
+          if (!targetIds.has(w.id)) return w;
+          const adopted = { ...w, parent_frame_id: frameId };
+          changed.push(adopted);
+          return adopted;
+        }),
+      ];
+
+      setWidgets(after);
+      setSelectedIds([frameId]);
+      setActiveTool("select");
+      pushHistory("Add Frame", before, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+      showClipboardFeedback(
+        `Frame dibuat (Padding ${cleanPad}px • Rounded ${cleanRad}px) ✓`
+      );
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      selectedIds,
+      showClipboardFeedback,
+    ]
+  );
+
+  // Create a custom Frame at (worldX, worldY) with explicit Padding & Rounded Radius
+  const handleCreateCustomFrameAt = useCallback(
+    (worldX: number, worldY: number, padding = 32, borderRadius = 16) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const cleanPad = Math.max(0, Math.min(160, Math.round(padding)));
+      const cleanRad = Math.max(0, Math.min(64, Math.round(borderRadius)));
+      const wId = generateUuid();
+      const width = 760;
+      const height = 460;
+      const x = Math.round(worldX - width / 2);
+      const y = Math.round(worldY - height / 2);
+      const existingFrameCount = before.filter((w) => w.type === "frame").length;
+
+      const newFrame: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: null,
+        type: "frame",
+        x,
+        y,
+        width,
+        height,
+        rotation: 0,
+        z_index: 1,
+        content: `Frame ${existingFrameCount + 1}`,
+        style: {
+          fill: "#ffffff",
+          stroke: "#cbd5e1",
+          framePadding: cleanPad,
+          borderRadius: cleanRad,
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const changed: CanvasWidget[] = [newFrame];
+      const after = [...before, newFrame].map((w) => {
+        if (w.id === wId || w.type === "frame" || w.parent_frame_id) return w;
+        const cx = w.x + w.width / 2;
+        const cy = w.y + w.height / 2;
+        if (cx >= x && cx <= x + width && cy >= y && cy <= y + height) {
+          const adopted = { ...w, parent_frame_id: wId };
+          changed.push(adopted);
+          return adopted;
+        }
+        return w;
+      });
+
+      setWidgets(after);
+      setSelectedIds([wId]);
+      setActiveTool("select");
+      pushHistory("Add Frame", before, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+    ]
+  );
+
+  // Dynamically update an existing Frame's Padding, Rounded Radius, Auto-Hug & Clip Content
+  // - When Auto-Hug is OFF (Fixed-Size Frame): outer Frame size NEVER shrinks; Padding acts as inner padding (like CSS border-box / Figma Fixed Frame) and aligns child layers inside the padding guide!
+  // - When Auto-Hug is ON (Figma Hug Contents): outer Frame wraps tightly around its child layers + Padding.
+  const handleUpdateFrameStyle = useCallback(
+    (
+      frameId: string,
+      patch: {
+        padding?: number;
+        borderRadius?: number;
+        autoHug?: boolean;
+        clipContent?: boolean;
+      }
+    ) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const frame = before.find((w) => w.id === frameId && w.type === "frame");
+      if (!frame || frame.is_locked) return;
+
+      const oldPad = frame.style.framePadding ?? 32;
+      const nextPad =
+        patch.padding !== undefined
+          ? Math.max(0, Math.min(160, Math.round(patch.padding)))
+          : oldPad;
+      const nextRad =
+        patch.borderRadius !== undefined
+          ? Math.max(0, Math.min(64, Math.round(patch.borderRadius)))
+          : (frame.style.borderRadius ?? 8);
+      const nextAutoHug =
+        patch.autoHug !== undefined
+          ? patch.autoHug
+          : Boolean(frame.style.autoHug);
+      const nextClipContent =
+        patch.clipContent !== undefined
+          ? patch.clipContent
+          : Boolean(frame.style.clipContent);
+
+      let nextX = frame.x;
+      let nextY = frame.y;
+      let nextW = frame.width;
+      let nextH = frame.height;
+      const childShifts = new Map<string, CanvasWidget>();
+
+      const children = before.filter(
+        (w) =>
+          w.id !== frameId &&
+          w.type !== "frame" &&
+          !w.style.hidden &&
+          (w.parent_frame_id === frameId ||
+            (!w.parent_frame_id &&
+              w.x + w.width / 2 >= frame.x &&
+              w.x + w.width / 2 <= frame.x + frame.width &&
+              w.y + w.height / 2 >= frame.y &&
+              w.y + w.height / 2 <= frame.y + frame.height))
+      );
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      if (children.length > 0) {
+        const map = new Map(before.map((w) => [w.id, w]));
+        for (const ch of children) {
+          if (
+            children.length > 1 &&
+            ch.type === "connector" &&
+            ch.style.fromId &&
+            ch.style.toId
+          ) {
+            continue;
+          }
+          const b = getWidgetBounds(ch, map);
+          minX = Math.min(minX, b.x);
+          minY = Math.min(minY, b.y);
+          maxX = Math.max(maxX, b.x + b.width);
+          maxY = Math.max(maxY, b.y + b.height);
+        }
+      }
+
+      if (nextAutoHug) {
+        // Mode A: Auto-Hug ON -> wrap Frame tightly around children + nextPad
+        if (minX < Infinity) {
+          nextX = Math.round(minX - nextPad);
+          nextY = Math.round(minY - nextPad);
+          nextW = Math.max(96, Math.round(maxX - minX + nextPad * 2));
+          nextH = Math.max(72, Math.round(maxY - minY + nextPad * 2));
+        }
+      } else if (patch.padding !== undefined && nextPad !== oldPad) {
+        // Mode B: Fixed-Size Frame -> NEVER shrink outer Frame! Adjust inner padding inset & shift unlocked children aligned to the padding origin.
+        nextW = Math.max(frame.width, nextPad * 2 + 64);
+        nextH = Math.max(frame.height, nextPad * 2 + 48);
+
+        if (minX < Infinity) {
+          const dx =
+            minX <= frame.x + Math.max(oldPad, nextPad) + 12
+              ? Math.round(frame.x + nextPad - minX)
+              : 0;
+          const dy =
+            minY <= frame.y + Math.max(oldPad, nextPad) + 12
+              ? Math.round(frame.y + nextPad - minY)
+              : 0;
+
+          if (dx !== 0 || dy !== 0) {
+            for (const ch of children) {
+              if (ch.is_locked) continue;
+              const nextChStyle =
+                ch.type === "connector"
+                  ? {
+                      ...ch.style,
+                      endX:
+                        ch.style.endX !== undefined
+                          ? ch.style.endX + dx
+                          : ch.style.endX,
+                      endY:
+                        ch.style.endY !== undefined
+                          ? ch.style.endY + dy
+                          : ch.style.endY,
+                    }
+                  : ch.style;
+              childShifts.set(ch.id, {
+                ...ch,
+                parent_frame_id: frameId,
+                x: ch.x + dx,
+                y: ch.y + dy,
+                style: nextChStyle,
+              });
+            }
+          }
+
+          if (!nextClipContent) {
+            nextW = Math.max(
+              nextW,
+              Math.round(maxX + dx - frame.x + nextPad)
+            );
+            nextH = Math.max(
+              nextH,
+              Math.round(maxY + dy - frame.y + nextPad)
+            );
+          }
+        }
+      }
+
+      const updatedFrame: CanvasWidget = {
+        ...frame,
+        x: nextX,
+        y: nextY,
+        width: nextW,
+        height: nextH,
+        style: {
+          ...frame.style,
+          framePadding: nextPad,
+          borderRadius: nextRad,
+          autoHug: nextAutoHug,
+          clipContent: nextClipContent,
+        },
+      };
+
+      const after = before.map((w) => {
+        if (w.id === frameId) return updatedFrame;
+        return childShifts.get(w.id) ?? w;
+      });
+      const immediateBatch = [
+        updatedFrame,
+        ...Array.from(childShifts.values()),
+      ];
+      setWidgets(after);
+      broadcastWidgetsUpsert(immediateBatch);
+
+      const prevTimer = formatSaveTimersRef.current.get(frameId);
+      if (prevTimer) window.clearTimeout(prevTimer);
+      const timerId = window.setTimeout(() => {
+        formatSaveTimersRef.current.delete(frameId);
+        const latestList = widgetsRef.current;
+        const toPersist = latestList.filter(
+          (w) => w.id === frameId || w.parent_frame_id === frameId
+        );
+        if (toPersist.length > 0) {
+          broadcastWidgetsUpsert(toPersist, true);
+          void persistWidgetsUpsert(toPersist);
+        }
+      }, 220);
+      formatSaveTimersRef.current.set(frameId, timerId);
+    },
+    [broadcastWidgetsUpsert, canEdit, persistWidgetsUpsert]
+  );
+
+  // ============================================================================
+  // Figma Layers Panel Handlers (Deep Select, Rename, Hide, Lock, Z-Order, Drag-Reparent)
+  // ============================================================================
+  const handleSelectLayerIds = useCallback(
+    (ids: string[], focusCamera = false) => {
+      setEditingWidgetId(null);
+      setSelectedIds(ids);
+      if (focusCamera && ids[0]) {
+        focusWidgetOnMount(ids[0]);
+      }
+    },
+    [focusWidgetOnMount]
+  );
+
+  const handleRenameLayer = useCallback(
+    (widgetId: string, newName: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      let changed: CanvasWidget | null = null;
+      const after = before.map((w) => {
+        if (w.id !== widgetId) return w;
+        changed =
+          w.type === "frame"
+            ? {
+                ...w,
+                content: newName,
+                style: { ...w.style, layerName: newName },
+              }
+            : {
+                ...w,
+                style: { ...w.style, layerName: newName },
+              };
+        return changed;
+      });
+      if (!changed) return;
+      setWidgets(after);
+      pushHistory("Rename Layer", before, after);
+      broadcastWidgetsUpsert([changed], true);
+      void persistWidgetsUpsert([changed]);
+    },
+    [broadcastWidgetsUpsert, canEdit, persistWidgetsUpsert, pushHistory]
+  );
+
+  const handleRenameGroup = useCallback(
+    (groupId: string, newName: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const changed: CanvasWidget[] = [];
+      const after = before.map((w) => {
+        if (w.style.groupId !== groupId) return w;
+        const updated: CanvasWidget = {
+          ...w,
+          style: { ...w.style, groupName: newName },
+        };
+        changed.push(updated);
+        return updated;
+      });
+      if (changed.length === 0) return;
+      setWidgets(after);
+      pushHistory("Rename Group", before, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+    },
+    [broadcastWidgetsUpsert, canEdit, persistWidgetsUpsert, pushHistory]
+  );
+
+  const handleToggleHiddenLayers = useCallback(
+    (widgetIds: string[], nextHidden: boolean) => {
+      if (!canEdit || widgetIds.length === 0) return;
+      const before = widgetsRef.current;
+      const idSet = new Set(widgetIds);
+      const changed: CanvasWidget[] = [];
+      const rawAfter = before.map((w) => {
+        if (!idSet.has(w.id)) return w;
+        const updated: CanvasWidget = {
+          ...w,
+          style: { ...w.style, hidden: nextHidden },
+        };
+        changed.push(updated);
+        return updated;
+      });
+      if (changed.length === 0) return;
+      const { list: after, updatedFrames } = fitAutoHugFrames(rawAfter);
+      setWidgets(after);
+      if (nextHidden) {
+        setSelectedIds((prev) => prev.filter((id) => !idSet.has(id)));
+      }
+      pushHistory(nextHidden ? "Hide Layer" : "Show Layer", before, after);
+      const toSync = [...changed, ...updatedFrames];
+      broadcastWidgetsUpsert(toSync, true);
+      void persistWidgetsUpsert(toSync);
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      fitAutoHugFrames,
+      persistWidgetsUpsert,
+      pushHistory,
+    ]
+  );
+
+  const handleToggleLockLayers = useCallback(
+    (widgetIds: string[], nextLocked: boolean) => {
+      if (!canEdit || widgetIds.length === 0) return;
+      const before = widgetsRef.current;
+      const idSet = new Set(widgetIds);
+      const changed: CanvasWidget[] = [];
+      const after = before.map((w) => {
+        if (!idSet.has(w.id)) return w;
+        if (w.is_locked && persona.isVisitor) return w;
+        const updated: CanvasWidget = { ...w, is_locked: nextLocked };
+        changed.push(updated);
+        return updated;
+      });
+      if (changed.length === 0) return;
+      setWidgets(after);
+      pushHistory(nextLocked ? "Lock Layer" : "Unlock Layer", before, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persona.isVisitor,
+      persistWidgetsUpsert,
+      pushHistory,
+    ]
+  );
+
+  const handleReorderLayerStep = useCallback(
+    (widgetId: string, direction: "up" | "down") => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const target = before.find((w) => w.id === widgetId);
+      if (!target || target.is_locked) return;
+
+      const siblings = before
+        .filter(
+          (w) =>
+            (target.type === "frame"
+              ? w.type === "frame"
+              : w.type !== "frame" &&
+                (w.parent_frame_id ?? null) ===
+                  (target.parent_frame_id ?? null))
+        )
+        .sort((a, b) => b.z_index - a.z_index);
+
+      const idx = siblings.findIndex((s) => s.id === widgetId);
+      if (idx < 0) return;
+      const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= siblings.length) return;
+
+      const neighbor = siblings[swapIdx];
+      let nextTargetZ = neighbor.z_index;
+      let nextNeighborZ = target.z_index;
+      if (nextTargetZ === nextNeighborZ) {
+        if (direction === "up") {
+          nextTargetZ = neighbor.z_index + 1;
+        } else {
+          nextNeighborZ = target.z_index + 1;
+        }
+      }
+
+      const updatedTarget: CanvasWidget = { ...target, z_index: nextTargetZ };
+      const updatedNeighbor: CanvasWidget = {
+        ...neighbor,
+        z_index: nextNeighborZ,
+      };
+      const after = before.map((w) => {
+        if (w.id === updatedTarget.id) return updatedTarget;
+        if (w.id === updatedNeighbor.id) return updatedNeighbor;
+        return w;
+      });
+
+      setWidgets(after);
+      pushHistory("Reorder Layer", before, after);
+      broadcastWidgetsUpsert([updatedTarget, updatedNeighbor], true);
+      void persistWidgetsUpsert([updatedTarget, updatedNeighbor]);
+    },
+    [broadcastWidgetsUpsert, canEdit, persistWidgetsUpsert, pushHistory]
+  );
+
+  const handleReparentLayersToFrame = useCallback(
+    (widgetIds: string[], targetFrameId: string | null) => {
+      if (!canEdit || widgetIds.length === 0) return;
+      const before = widgetsRef.current;
+      const targetFrame = targetFrameId
+        ? before.find((w) => w.id === targetFrameId && w.type === "frame") ??
+          null
+        : null;
+      if (targetFrameId && !targetFrame) return;
+
+      const idSet = new Set(widgetIds);
+      const changed: CanvasWidget[] = [];
+      let dropOffsetIdx = 0;
+
+      const rawAfter = before.map((w) => {
+        if (!idSet.has(w.id) || w.type === "frame" || w.is_locked) return w;
+        if ((w.parent_frame_id ?? null) === targetFrameId) return w;
+
+        let nextX = w.x;
+        let nextY = w.y;
+        let nextStyle = w.style;
+
+        // If dragging a distant canvas layer into a Frame via Layers Panel, move it inside the Frame!
+        if (
+          targetFrame &&
+          !rectsIntersect(
+            { x: w.x, y: w.y, width: w.width, height: w.height },
+            {
+              x: targetFrame.x,
+              y: targetFrame.y,
+              width: targetFrame.width,
+              height: targetFrame.height,
+            }
+          )
+        ) {
+          const pad = Math.max(16, targetFrame.style.framePadding ?? 32);
+          const dx =
+            Math.round(targetFrame.x + pad + dropOffsetIdx * 18) - w.x;
+          const dy =
+            Math.round(targetFrame.y + pad + dropOffsetIdx * 18) - w.y;
+          dropOffsetIdx += 1;
+          nextX = w.x + dx;
+          nextY = w.y + dy;
+          if (w.type === "connector") {
+            nextStyle = {
+              ...w.style,
+              endX:
+                w.style.endX !== undefined ? w.style.endX + dx : w.style.endX,
+              endY:
+                w.style.endY !== undefined ? w.style.endY + dy : w.style.endY,
+            };
+          }
+        }
+
+        const updated: CanvasWidget = {
+          ...w,
+          parent_frame_id: targetFrameId,
+          x: nextX,
+          y: nextY,
+          style: nextStyle,
+        };
+        changed.push(updated);
+        return updated;
+      });
+
+      if (changed.length === 0) return;
+      const { list: after, updatedFrames } = fitAutoHugFrames(rawAfter);
+      setWidgets(after);
+      pushHistory(
+        targetFrame ? `Move to ${targetFrame.content || "Frame"}` : "Remove from Frame",
+        before,
+        after
+      );
+      const toSync = [...changed, ...updatedFrames];
+      broadcastWidgetsUpsert(toSync, true);
+      void persistWidgetsUpsert(toSync);
+      showClipboardFeedback(
+        targetFrame
+          ? `Dipindahkan ke dalam "${targetFrame.content || "Frame"}" ✓`
+          : "Dikeluarkan dari Frame ke Canvas ✓"
+      );
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      fitAutoHugFrames,
       persistWidgetsUpsert,
       pushHistory,
       showClipboardFeedback,
@@ -1975,9 +2842,23 @@ export default function CanvasWorkspace({
         snapshotSelectedWidgetsToClipboard();
         return;
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "1") {
+        e.preventDefault();
+        setShowLayersPanel((prev) => {
+          const next = !prev;
+          if (next) setShowSpaceSidebar(false);
+          return next;
+        });
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
         e.preventDefault();
-        setSelectedIds(widgetsRef.current.map((w) => w.id));
+        setSelectedIds(
+          widgetsRef.current
+            .filter((w) => !w.style.hidden)
+            .map((w) => w.id)
+        );
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
@@ -1987,7 +2868,8 @@ export default function CanvasWorkspace({
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
         e.preventDefault();
-        if (e.shiftKey) handleUngroupSelected();
+        if (e.altKey) handleWrapSelectionInFrame(32, 16);
+        else if (e.shiftKey) handleUngroupSelected();
         else handleGroupSelected();
         return;
       }
@@ -2000,9 +2882,29 @@ export default function CanvasWorkspace({
 
       if (e.key === "Escape") {
         setContextMenu(null);
-        setSelectedIds([]);
+        setFloatingPopover(null);
+        setCustomHexDraft(null);
         setActiveTool(canEdit ? "select" : "hand");
         setActiveCommentId(null);
+        // Figma step-up: if currently drilled inside a Frame, pressing Esc selects the parent Frame first!
+        if (selectedIds.length > 0) {
+          const all = widgetsRef.current;
+          const map = new Map(all.map((w) => [w.id, w]));
+          const selectedItems = selectedIds
+            .map((id) => map.get(id))
+            .filter((w): w is CanvasWidget => Boolean(w));
+          const sharedFrameId =
+            selectedItems.length > 0 ? selectedItems[0].parent_frame_id : null;
+          if (
+            sharedFrameId &&
+            map.has(sharedFrameId) &&
+            selectedItems.every((w) => w.parent_frame_id === sharedFrameId)
+          ) {
+            setSelectedIds([sharedFrameId]);
+            return;
+          }
+        }
+        setSelectedIds([]);
         return;
       }
 
@@ -2066,6 +2968,7 @@ export default function CanvasWorkspace({
     handleRedo,
     handleUndo,
     handleUngroupSelected,
+    handleWrapSelectionInFrame,
     presentingIndex,
     selectedIds,
     snapshotSelectedWidgetsToClipboard,
@@ -2319,9 +3222,28 @@ export default function CanvasWorkspace({
     };
   }, [applyCameraImperatively]);
 
+  function isWidgetEffectivelyHidden(
+    w: CanvasWidget,
+    map: Map<string, CanvasWidget>
+  ): boolean {
+    if (w.style.hidden) return true;
+    if (w.parent_frame_id) {
+      const parent = map.get(w.parent_frame_id);
+      if (parent?.style.hidden) return true;
+    }
+    return false;
+  }
+
   function findHitWidgetAtPoint(wx: number, wy: number): CanvasWidget | null {
+    const map = new Map(widgetsRef.current.map((w) => [w.id, w]));
     const nonFrames = [...widgetsRef.current]
-      .filter((w) => w.type !== "frame" && w.type !== "connector" && w.type !== "pen")
+      .filter(
+        (w) =>
+          w.type !== "frame" &&
+          w.type !== "connector" &&
+          w.type !== "pen" &&
+          !isWidgetEffectivelyHidden(w, map)
+      )
       .sort((a, b) => b.z_index - a.z_index);
     for (const w of nonFrames) {
       if (wx >= w.x && wx <= w.x + w.width && wy >= w.y && wy <= w.y + w.height) {
@@ -2329,7 +3251,7 @@ export default function CanvasWorkspace({
       }
     }
     const frameHits = [...widgetsRef.current]
-      .filter((w) => w.type === "frame")
+      .filter((w) => w.type === "frame" && !w.style.hidden)
       .sort((a, b) => b.z_index - a.z_index);
     for (const f of frameHits) {
       if (wx >= f.x && wx <= f.x + f.width && wy >= f.y && wy <= f.y + f.height) {
@@ -2341,6 +3263,8 @@ export default function CanvasWorkspace({
 
   function handleSurfacePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     setContextMenu(null);
+    setFloatingPopover(null);
+    setCustomHexDraft(null);
     if (e.button === 2) return;
     const el = viewportRef.current;
     if (!el) return;
@@ -2513,7 +3437,13 @@ export default function CanvasWorkspace({
         z_index: isFrame ? 1 : maxZ,
         content: isFrame ? `Frame ${frames.length + 1}` : "",
         style: isFrame
-          ? { fill: "#ffffff", stroke: "#cbd5e1" }
+          ? {
+              fill: "#ffffff",
+              stroke: "#cbd5e1",
+              framePadding: 32,
+              borderRadius: 12,
+              autoHug: false,
+            }
           : {
               variant: shapeVariant,
               fill: "#e0e7ff",
@@ -2640,11 +3570,31 @@ export default function CanvasWorkspace({
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
+  function handleWidgetNativeDoubleClick(
+    e: React.MouseEvent,
+    widget: CanvasWidget,
+    isMasked = false
+  ) {
+    e.stopPropagation();
+    // If this double-click just drilled into a Figma Frame to select the child layer, do not open text editor yet
+    if (
+      lastFrameDrillAtRef.current.id === widget.id &&
+      performance.now() - lastFrameDrillAtRef.current.time < 420
+    ) {
+      return;
+    }
+    if (canEdit && !widget.is_locked && !isMasked) {
+      startEditingWidget(widget.id);
+    }
+  }
+
   function handleWidgetPointerDown(
     e: React.PointerEvent,
     widget: CanvasWidget
   ) {
     setContextMenu(null);
+    setFloatingPopover(null);
+    setCustomHexDraft(null);
     if (e.button === 2) {
       return; // Right-click opens BoardContextMenu via onContextMenu without starting a move drag
     }
@@ -2665,12 +3615,49 @@ export default function CanvasWorkspace({
       return;
     }
 
+    // Figma Frame Group-like Hierarchy Check:
+    // Single-clicking a child inside an un-drilled Frame selects & moves the entire Frame container.
+    // Double-clicking (or Ctrl/Cmd+Clicking, or selecting via Layers Panel) drills down into the child layer!
+    const parentFrame =
+      widget.type !== "frame" && widget.parent_frame_id
+        ? widgetMap.get(widget.parent_frame_id) ?? null
+        : null;
+    const isDrilledIntoParentFrame =
+      parentFrame !== null &&
+      selectedIds.some((id) => {
+        if (id === widget.id) return true;
+        const item = widgetMap.get(id);
+        return (
+          item !== undefined &&
+          item.id !== parentFrame.id &&
+          item.parent_frame_id === parentFrame.id
+        );
+      });
+
     // Fast double-click / double-tap detector (< 380ms on the same widget)
     const now = performance.now();
     const isDoubleTap =
       lastWidgetTapRef.current.id === widget.id &&
       now - lastWidgetTapRef.current.time < 380;
     lastWidgetTapRef.current = { id: widget.id, time: now };
+
+    if (
+      isDoubleTap &&
+      parentFrame &&
+      !parentFrame.is_locked &&
+      !isDrilledIntoParentFrame
+    ) {
+      e.preventDefault();
+      lastFrameDrillAtRef.current = { id: widget.id, time: now };
+      lastWidgetTapRef.current = { id: "", time: 0 };
+      if (editingWidgetId) setEditingWidgetId(null);
+      const drilled = expandSelectionWithGroups(widgetsRef.current, [
+        widget.id,
+      ]);
+      setSelectedIds(drilled);
+      interactionRef.current = null;
+      return;
+    }
 
     const isMaskedSticky =
       board.private_mode_active &&
@@ -2704,18 +3691,36 @@ export default function CanvasWorkspace({
       setEditingWidgetId(null);
     }
 
+    const isDeepModifier = e.ctrlKey || e.metaKey;
+    const effectiveTarget =
+      parentFrame &&
+      !parentFrame.is_locked &&
+      !isDeepModifier &&
+      !isDrilledIntoParentFrame
+        ? parentFrame
+        : widget;
+
     let nextSelected = selectedIds;
     if (e.shiftKey) {
-      nextSelected = selectedIds.includes(widget.id)
-        ? selectedIds.filter((id) => id !== widget.id)
-        : [...selectedIds, widget.id];
+      const targetGroup = expandSelectionWithGroups(widgetsRef.current, [
+        effectiveTarget.id,
+      ]);
+      nextSelected = selectedIds.includes(effectiveTarget.id)
+        ? selectedIds.filter((id) => !targetGroup.includes(id))
+        : Array.from(new Set([...selectedIds, ...targetGroup]));
       setSelectedIds(nextSelected);
-    } else if (!selectedIds.includes(widget.id)) {
+    } else if (isDeepModifier) {
       nextSelected = expandSelectionWithGroups(widgetsRef.current, [widget.id]);
+      setSelectedIds(nextSelected);
+    } else if (!selectedIds.includes(effectiveTarget.id)) {
+      nextSelected =
+        effectiveTarget.type === "frame"
+          ? [effectiveTarget.id]
+          : expandSelectionWithGroups(widgetsRef.current, [effectiveTarget.id]);
       setSelectedIds(nextSelected);
     }
 
-    if (!canEdit || widget.is_locked) return;
+    if (!canEdit || effectiveTarget.is_locked) return;
 
     // Collect moving IDs: if a Frame is selected, include all its unlocked child widgets!
     const before = widgetsRef.current;
@@ -2933,13 +3938,28 @@ export default function CanvasWorkspace({
         Math.round(inter.startHeight + (world.y - inter.startWorldY))
       );
       let resizedWidget: CanvasWidget | null = null;
-      const next = widgetsRef.current.map((w) => {
+      const rawNext = widgetsRef.current.map((w) => {
         if (w.id !== inter.widgetId) return w;
-        resizedWidget = { ...w, width: nextW, height: nextH };
+        // Manually dragging a Frame's resize handle switches it from Auto-Hug to Fixed size (like Figma)
+        resizedWidget =
+          w.type === "frame" && w.style.autoHug
+            ? {
+                ...w,
+                width: nextW,
+                height: nextH,
+                style: { ...w.style, autoHug: false },
+              }
+            : { ...w, width: nextW, height: nextH };
         return resizedWidget;
       });
+      const { list: next, updatedFrames } =
+        resizedWidget && (resizedWidget as CanvasWidget).type !== "frame"
+          ? fitAutoHugFrames(rawNext)
+          : { list: rawNext, updatedFrames: [] };
       setWidgets(next);
-      if (resizedWidget) broadcastWidgetsUpsert([resizedWidget]);
+      if (resizedWidget) {
+        broadcastWidgetsUpsert([resizedWidget, ...updatedFrames]);
+      }
       return;
     }
 
@@ -3052,8 +4072,10 @@ export default function CanvasWorkspace({
     if (inter.kind === "lasso") {
       if (lassoRect && (lassoRect.width > 6 || lassoRect.height > 6)) {
         const hits = widgetsRef.current
-          .filter((w) =>
-            rectsIntersect(lassoRect, getWidgetBounds(w, widgetMap))
+          .filter(
+            (w) =>
+              !isWidgetEffectivelyHidden(w, widgetMap) &&
+              rectsIntersect(lassoRect, getWidgetBounds(w, widgetMap))
           )
           .map((w) => w.id);
         setSelectedIds(hits);
@@ -3064,13 +4086,13 @@ export default function CanvasWorkspace({
 
     if (inter.kind === "move") {
       if (!inter.hasMoved) return;
-      // Frame Auto-Parenting on drop!
+      // Frame Auto-Parenting on drop + Auto-Hug recalculation!
       const currentFrames = widgetsRef.current.filter(
-        (w) => w.type === "frame"
+        (w) => w.type === "frame" && !w.style.hidden
       );
       const movingSet = new Set(inter.movingIds);
       const changed: CanvasWidget[] = [];
-      const after = widgetsRef.current.map((w) => {
+      const rawAfter = widgetsRef.current.map((w) => {
         if (!movingSet.has(w.id)) return w;
         if (w.type === "frame") {
           changed.push(w);
@@ -3085,19 +4107,31 @@ export default function CanvasWorkspace({
         changed.push(updated);
         return updated;
       });
+      const { list: after, updatedFrames } = fitAutoHugFrames(rawAfter);
       setWidgets(after);
       pushHistory("Move", inter.snapshotBefore, after);
-      broadcastWidgetsUpsert(changed, true);
-      void persistWidgetsUpsert(changed);
+      const toSync = [...changed, ...updatedFrames];
+      broadcastWidgetsUpsert(toSync, true);
+      void persistWidgetsUpsert(toSync);
       return;
     }
 
     if (inter.kind === "resize") {
-      const target = widgetsRef.current.find((w) => w.id === inter.widgetId);
+      const { list: after, updatedFrames } = fitAutoHugFrames(
+        widgetsRef.current
+      );
+      if (updatedFrames.length > 0) {
+        setWidgets(after);
+      }
+      const target = after.find((w) => w.id === inter.widgetId);
       if (target) {
-        pushHistory("Resize", inter.snapshotBefore, widgetsRef.current);
-        broadcastWidgetsUpsert([target], true);
-        void persistWidgetsUpsert([target]);
+        pushHistory("Resize", inter.snapshotBefore, after);
+        const toSync = [
+          target,
+          ...updatedFrames.filter((f) => f.id !== target.id),
+        ];
+        broadcastWidgetsUpsert(toSync, true);
+        void persistWidgetsUpsert(toSync);
       }
       return;
     }
@@ -3216,6 +4250,58 @@ export default function CanvasWorkspace({
     void persistWidgetsUpsert(changed);
   }
 
+  function applyLiveColorToSelected(
+    channel: "fill" | "stroke" | "text",
+    hexColor: string
+  ) {
+    if (!canEdit || selectedIds.length === 0) return;
+    const cleanHex = hexColor.trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(cleanHex)) return;
+
+    if (!colorSnapshotBeforeRef.current) {
+      colorSnapshotBeforeRef.current = widgetsRef.current;
+    }
+
+    const selSet = new Set(selectedIds);
+    const changed: CanvasWidget[] = [];
+    const next = widgetsRef.current.map((w) => {
+      if (!selSet.has(w.id)) return w;
+      if (w.is_locked && persona.isVisitor) return w;
+      const patchStyle =
+        channel === "fill"
+          ? { ...w.style, fill: cleanHex }
+          : channel === "stroke"
+            ? { ...w.style, stroke: cleanHex }
+            : { ...w.style, textColor: cleanHex };
+      const updated: CanvasWidget = { ...w, style: patchStyle };
+      changed.push(updated);
+      return updated;
+    });
+
+    if (changed.length === 0) return;
+    setWidgets(next);
+    broadcastWidgetsUpsert(changed);
+
+    if (colorSaveTimerRef.current !== null) {
+      window.clearTimeout(colorSaveTimerRef.current);
+    }
+    colorSaveTimerRef.current = window.setTimeout(() => {
+      colorSaveTimerRef.current = null;
+      const snapshotBefore = colorSnapshotBeforeRef.current;
+      colorSnapshotBeforeRef.current = null;
+      const latestSelected = widgetsRef.current.filter((w) =>
+        selSet.has(w.id)
+      );
+      if (snapshotBefore) {
+        pushHistory("Custom Color", snapshotBefore, widgetsRef.current);
+      }
+      if (latestSelected.length > 0) {
+        broadcastWidgetsUpsert(latestSelected, true);
+        void persistWidgetsUpsert(latestSelected);
+      }
+    }, 220);
+  }
+
   function handleWidgetTextChange(
     widgetId: string,
     text: string,
@@ -3223,7 +4309,7 @@ export default function CanvasWorkspace({
   ) {
     if (!canEdit) return;
     let target: CanvasWidget | null = null;
-    const next = widgetsRef.current.map((w) => {
+    const rawNext = widgetsRef.current.map((w) => {
       if (w.id !== widgetId) return w;
       let nextHeight = w.height;
       if (typeof measuredScrollHeight === "number" && measuredScrollHeight > 0) {
@@ -3238,16 +4324,31 @@ export default function CanvasWorkspace({
       target = { ...w, content: text, height: nextHeight };
       return target;
     });
+    const { list: next, updatedFrames } = fitAutoHugFrames(rawNext);
     setWidgets(next);
-    if (target) broadcastWidgetsUpsert([target]);
+    if (target) {
+      broadcastWidgetsUpsert([target, ...updatedFrames]);
+    }
   }
 
   function handleWidgetTextCommit(widgetId: string) {
     setEditingWidgetId(null);
-    const target = widgetsRef.current.find((w) => w.id === widgetId);
+    const { list: next, updatedFrames } = fitAutoHugFrames(widgetsRef.current);
+    if (updatedFrames.length > 0) {
+      setWidgets(next);
+    }
+    const target = next.find((w) => w.id === widgetId);
     if (target) {
-      broadcastWidgetsUpsert([target], true);
-      void persistWidgetsUpsert([target]);
+      const parentFrame =
+        target.parent_frame_id
+          ? next.find((w) => w.id === target.parent_frame_id) ?? null
+          : null;
+      const toSave =
+        parentFrame && parentFrame.style.autoHug
+          ? [target, parentFrame]
+          : [target, ...updatedFrames];
+      broadcastWidgetsUpsert(toSave, true);
+      void persistWidgetsUpsert(toSave);
     }
   }
 
@@ -3269,6 +4370,7 @@ export default function CanvasWorkspace({
   function handleVoteSticky(widget: CanvasWidget, e?: React.MouseEvent) {
     e?.stopPropagation();
     if (!canEdit) return;
+    if (!requirePlanFeature("engage")) return;
     const nextVotes = (widget.style.votes ?? 0) + 1;
     const updated: CanvasWidget = {
       ...widget,
@@ -3471,6 +4573,7 @@ export default function CanvasWorkspace({
 
   function handleStartTimer(minutes: number | null) {
     setShowTimerMenu(false);
+    if (minutes !== null && !requirePlanFeature("timer")) return;
     const endsAt = minutes
       ? new Date(Date.now() + minutes * 60 * 1000).toISOString()
       : null;
@@ -3497,6 +4600,8 @@ export default function CanvasWorkspace({
     presetKey: string
   ) {
     if (!canEdit) return;
+    const gated = formatCategoryToPlanFeature(category);
+    if (gated && !requirePlanFeature(gated)) return;
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const spawn = getViewportSpawnOrigin();
@@ -3694,21 +4799,41 @@ export default function CanvasWorkspace({
     drop: SidekickCanvasDrop
   ): string[] {
     if (!canEdit) return [];
+    const gatedDrop = formatCategoryToPlanFeature(drop.kind);
+    if (gatedDrop && !requirePlanFeature(gatedDrop)) {
+      clearAiCursorTimers();
+      setAiCursor(null);
+      return [];
+    }
+    if (
+      !isAiCanvasDropAllowedForPlan(teamPlan, drop.kind) &&
+      !requirePlanFeature("ai_structured_generation")
+    ) {
+      clearAiCursorTimers();
+      setAiCursor(null);
+      return [];
+    }
     clearAiCursorTimers();
 
     const before = widgetsRef.current;
 
     // A. IN-PLACE UPDATE ON SELECTED WIDGET(S) (Text, Shape, Sticky, Doc, Table, Kanban)
     if (drop.kind === "update_selected") {
-      const { nextWidgets, updatedWidgets } = applySidekickUpdatesToWidgets(
-        drop,
-        before,
-        selectedIds
-      );
+      const { nextWidgets: rawNextWidgets, updatedWidgets } =
+        applySidekickUpdatesToWidgets(drop, before, selectedIds);
       if (updatedWidgets.length === 0) {
         setAiCursor(null);
         return [];
       }
+
+      const { list: nextWidgets, updatedFrames } =
+        fitAutoHugFrames(rawNextWidgets);
+      const toSync = [
+        ...updatedWidgets,
+        ...updatedFrames.filter(
+          (uf) => !updatedWidgets.some((uw) => uw.id === uf.id)
+        ),
+      ];
 
       const updatedIds = updatedWidgets.map((u) => u.id);
       setWidgets(nextWidgets);
@@ -3720,9 +4845,9 @@ export default function CanvasWorkspace({
         before,
         nextWidgets
       );
-      broadcastWidgetsUpsert(updatedWidgets, true);
-      void persistWidgetsUpsert(updatedWidgets);
-      frameWorldBoundsForSidekick(updatedWidgets);
+      broadcastWidgetsUpsert(toSync, true);
+      void persistWidgetsUpsert(toSync);
+      frameWorldBoundsForSidekick(toSync);
 
       const lastItem = updatedWidgets[updatedWidgets.length - 1];
       setAiCursor({
@@ -3858,6 +4983,9 @@ export default function CanvasWorkspace({
     prompt: string
   ) {
     if (!canEdit) return;
+    const gated = formatCategoryToPlanFeature(category);
+    if (gated && !requirePlanFeature(gated)) return;
+    if (!requirePlanFeature("ai_structured_generation")) return;
     const formatMap: Partial<Record<FormatCategoryKey, SidekickCanvasDrop["kind"]>> = {
       table: "table",
       kanban: "kanban",
@@ -3889,7 +5017,7 @@ export default function CanvasWorkspace({
   ) {
     if (!canEdit) return;
     let updatedItem: CanvasWidget | null = null;
-    const next = widgetsRef.current.map((w) => {
+    const rawNext = widgetsRef.current.map((w) => {
       if (w.id !== widgetId) return w;
       updatedItem = {
         ...w,
@@ -3900,19 +5028,28 @@ export default function CanvasWorkspace({
       };
       return updatedItem;
     });
+    const { list: next, updatedFrames } = fitAutoHugFrames(rawNext);
     setWidgets(next);
 
     if (updatedItem) {
       const snapshot: CanvasWidget = updatedItem;
-      broadcastWidgetsUpsert([snapshot]);
+      broadcastWidgetsUpsert([snapshot, ...updatedFrames]);
       const prevTimer = formatSaveTimersRef.current.get(widgetId);
       if (prevTimer) window.clearTimeout(prevTimer);
       const timerId = window.setTimeout(() => {
         formatSaveTimersRef.current.delete(widgetId);
         const latest = widgetsRef.current.find((w) => w.id === widgetId);
         if (latest) {
-          broadcastWidgetsUpsert([latest], true);
-          void persistWidgetsUpsert([latest]);
+          const parentFrame = latest.parent_frame_id
+            ? widgetsRef.current.find((w) => w.id === latest.parent_frame_id) ??
+              null
+            : null;
+          const toSave =
+            parentFrame && parentFrame.style.autoHug
+              ? [latest, parentFrame]
+              : [latest];
+          broadcastWidgetsUpsert(toSave, true);
+          void persistWidgetsUpsert(toSave);
         }
       }, 320);
       formatSaveTimersRef.current.set(widgetId, timerId);
@@ -3921,6 +5058,13 @@ export default function CanvasWorkspace({
 
   async function handleRunFlowNode(flowWidget: CanvasWidget) {
     if (!canEdit) return;
+    if (!requirePlanFeature("flows")) return;
+    if (
+      flowWidget.style.flowData?.targetFormat === "prototype" &&
+      !requirePlanFeature("prototype")
+    ) {
+      return;
+    }
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const { updatedFlow, generatedArtifact } = runFlowNodeSynthesis(
@@ -3975,6 +5119,7 @@ export default function CanvasWorkspace({
 
   async function handleStartTalktrackRecording() {
     if (!canEdit || isRecordingTalktrack) return;
+    if (!requirePlanFeature("talktrack")) return;
     let stream: MediaStream | null = null;
     let mediaRecorder: MediaRecorder | null = null;
     const audioChunks: Blob[] = [];
@@ -4302,6 +5447,7 @@ export default function CanvasWorkspace({
 
   function handleExportSvg() {
     setShowExportMenu(false);
+    if (!requirePlanFeature("export_pro")) return;
     const { svg } = serializeBoardToSvg(board.title, widgets);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     downloadBlob(blob, `${slugify(board.title)}.svg`);
@@ -4332,6 +5478,7 @@ export default function CanvasWorkspace({
 
   function handleExportJson() {
     setShowExportMenu(false);
+    if (!requirePlanFeature("export_pro")) return;
     const payload = {
       version: 1,
       title: board.title,
@@ -4437,6 +5584,8 @@ export default function CanvasWorkspace({
     setShowTimerMenu(false);
     setShowFormatsMenu(false);
     setShowTemplatesDrawer(false);
+    setFloatingPopover(null);
+    setCustomHexDraft(null);
 
     const el = viewportRef.current;
     if (!el) return;
@@ -4458,10 +5607,30 @@ export default function CanvasWorkspace({
     const wy = Math.round(world.y);
     lastPointerWorldRef.current = { x: wx, y: wy };
 
-    const hit =
+    const rawHit =
       explicitWidget !== undefined
         ? explicitWidget
         : findHitWidgetAtPoint(world.x, world.y);
+
+    // Figma Frame right-click: if right-clicking a child inside an un-drilled Frame (without Ctrl/Cmd), target the Frame!
+    let hit = rawHit;
+    if (rawHit && rawHit.type !== "frame" && rawHit.parent_frame_id && !e.ctrlKey && !e.metaKey) {
+      const parentFrame = widgetMap.get(rawHit.parent_frame_id) ?? null;
+      const isDrilled =
+        parentFrame !== null &&
+        selectedIds.some((id) => {
+          if (id === rawHit.id) return true;
+          const item = widgetMap.get(id);
+          return (
+            item !== undefined &&
+            item.id !== parentFrame.id &&
+            item.parent_frame_id === parentFrame.id
+          );
+        });
+      if (parentFrame && !parentFrame.is_locked && !isDrilled) {
+        hit = parentFrame;
+      }
+    }
 
     if (hit) {
       if (!selectedIds.includes(hit.id)) {
@@ -4704,7 +5873,13 @@ export default function CanvasWorkspace({
       rotation: 0,
       z_index: 1,
       content: `Slide ${frames.length + 1}`,
-      style: { fill: "#ffffff", stroke: "#cbd5e1" },
+      style: {
+        fill: "#ffffff",
+        stroke: "#cbd5e1",
+        framePadding: 32,
+        borderRadius: 12,
+        autoHug: false,
+      },
       is_locked: false,
       created_by: persona.userId,
       author_name: persona.name,
@@ -4738,6 +5913,8 @@ export default function CanvasWorkspace({
     worldY: number
   ) {
     if (!canEdit) return;
+    const gated = formatCategoryToPlanFeature(category);
+    if (gated && !requirePlanFeature(gated)) return;
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const rawCreated = buildFormatPreset(category, presetKey, {
@@ -4908,11 +6085,19 @@ export default function CanvasWorkspace({
 
   const culledWidgets = useMemo(() => {
     const selSet = new Set(selectedIds);
+    const visibleItems = widgets.filter((w) => {
+      if (w.style.hidden) return false;
+      if (w.parent_frame_id) {
+        const parent = widgetMap.get(w.parent_frame_id);
+        if (parent?.style.hidden) return false;
+      }
+      return true;
+    });
     // Keep all widgets stably mounted when board has <= 350 items so zero DOM nodes mount/unmount during panning
     const list =
-      widgets.length <= 350
-        ? widgets
-        : widgets.filter(
+      visibleItems.length <= 350
+        ? visibleItems
+        : visibleItems.filter(
             (w) =>
               selSet.has(w.id) ||
               w.id === editingWidgetId ||
@@ -4924,6 +6109,51 @@ export default function CanvasWorkspace({
       return a.z_index - b.z_index;
     });
   }, [widgets, selectedIds, editingWidgetId, visibleWorldRect, widgetMap]);
+
+  // Compute CSS clip-path for child widgets inside a Frame with Figma `Clip Content` enabled
+  const computeChildClipInfo = useCallback(
+    (
+      w: CanvasWidget,
+      isEditing: boolean
+    ): { completelyClipped: boolean; clipPath?: string } => {
+      if (w.type === "frame" || !w.parent_frame_id || isEditing) {
+        return { completelyClipped: false };
+      }
+      const parentFrame = widgetMap.get(w.parent_frame_id);
+      if (!parentFrame || parentFrame.type !== "frame" || !parentFrame.style.clipContent) {
+        return { completelyClipped: false };
+      }
+      const topClip = Math.max(0, Math.round(parentFrame.y - w.y));
+      const leftClip = Math.max(0, Math.round(parentFrame.x - w.x));
+      const rightClip = Math.max(
+        0,
+        Math.round(w.x + w.width - (parentFrame.x + parentFrame.width))
+      );
+      const bottomClip = Math.max(
+        0,
+        Math.round(w.y + w.height - (parentFrame.y + parentFrame.height))
+      );
+      if (
+        topClip === 0 &&
+        leftClip === 0 &&
+        rightClip === 0 &&
+        bottomClip === 0
+      ) {
+        return { completelyClipped: false };
+      }
+      if (
+        topClip + bottomClip >= Math.max(36, w.height) ||
+        leftClip + rightClip >= Math.max(36, w.width)
+      ) {
+        return { completelyClipped: true };
+      }
+      return {
+        completelyClipped: false,
+        clipPath: `inset(${topClip}px ${rightClip}px ${bottomClip}px ${leftClip}px)`,
+      };
+    },
+    [widgetMap]
+  );
 
   // Finite SVG bounding box for connectors & pen strokes (prevents Chromium 1x1 overflow-visible SVG GPU tile blink)
   const vectorLayerBounds = useMemo<Rect>(() => {
@@ -5014,7 +6244,10 @@ export default function CanvasWorkspace({
             {!persona.isVisitor && siblingBoards.length > 0 && (
               <button
                 type="button"
-                onClick={() => setShowSpaceSidebar((o) => !o)}
+                onClick={() => {
+                  setShowLayersPanel(false);
+                  setShowSpaceSidebar((o) => !o);
+                }}
                 title="Buka Space & Board Switcher"
                 className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
                   showSpaceSidebar
@@ -5025,6 +6258,23 @@ export default function CanvasWorkspace({
                 <LayoutPanelLeft className="w-[17px] h-[17px]" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowSpaceSidebar(false);
+                setShowLayersPanel((o) => !o);
+              }}
+              title="Figma Layers Panel (Alt+1)"
+              className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-semibold transition cursor-pointer ${
+                showLayersPanel
+                  ? "bg-[#e8ecff] text-[#4262ff]"
+                  : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span className="hidden sm:inline">Layers</span>
+            </button>
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-0.5" />
 
@@ -5073,7 +6323,7 @@ export default function CanvasWorkspace({
 
             {/* Board Grid Settings Popover */}
             {canEdit && (
-              <div className="relative">
+              <div className="relative flex items-center shrink-0">
                 <button
                   type="button"
                   title="Pengaturan Grid Board"
@@ -5173,20 +6423,28 @@ export default function CanvasWorkspace({
           </div>
 
           {/* Top-Right Miro Collaboration & Facilitation Bar */}
-          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2 flex items-center gap-1">
-            {/* Synced Workshop Timer */}
-            <div className="relative">
+          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2 flex items-center gap-0.5 whitespace-nowrap shrink-0">
+            {/* Zone 1: Facilitation & Board Utility Icons (Uniform 32x32 buttons) */}
+            <div className="relative flex items-center shrink-0">
               <button
                 type="button"
-                onClick={() => canEdit && setShowTimerMenu((o) => !o)}
-                title="Timer"
-                className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                onClick={() => {
+                  if (!canEdit) return;
+                  if (!requirePlanFeature("timer")) return;
+                  setShowTimerMenu((o) => !o);
+                }}
+                title={
+                  canUsePlanFeature(teamPlan, "timer")
+                    ? "Timer"
+                    : "Timer (Tersedia mulai Paket Starter)"
+                }
+                className={`h-8 ${
                   timerRemainingSec !== null && timerRemainingSec > 0
-                    ? "bg-[#ffd02f] text-[#050038] font-bold"
-                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
-                }`}
+                    ? "px-2 bg-[#ffd02f] text-[#050038] font-bold"
+                    : "w-8 justify-center text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                } rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer`}
               >
-                <Timer className="w-[17px] h-[17px]" />
+                <Timer className="w-[17px] h-[17px] shrink-0" />
                 {timerRemainingSec !== null && timerRemainingSec > 0 && (
                   <span className="font-mono">
                     {Math.floor(timerRemainingSec / 60)}:
@@ -5196,7 +6454,7 @@ export default function CanvasWorkspace({
               </button>
 
               {showTimerMenu && canEdit && (
-                <div className="absolute right-0 top-11 z-40 w-44 rounded-[14px] miro-popover p-1.5 space-y-0.5 text-xs">
+                <div className="absolute right-0 top-10 z-40 w-44 rounded-[14px] miro-popover p-1.5 space-y-0.5 text-xs">
                   <p className="px-2.5 py-1 text-[11px] font-semibold text-[#656b81]">
                     Timer
                   </p>
@@ -5229,22 +6487,32 @@ export default function CanvasWorkspace({
               <button
                 type="button"
                 disabled={!canEdit}
-                onClick={() =>
+                onClick={() => {
+                  if (
+                    !board.private_mode_active &&
+                    !requirePlanFeature("private_mode")
+                  ) {
+                    return;
+                  }
                   void handlePatchBoard({
                     private_mode_active: !board.private_mode_active,
-                  })
+                  });
+                }}
+                title={
+                  canUsePlanFeature(teamPlan, "private_mode")
+                    ? "Private Mode (Sembunyikan isi sticky note rekan lain)"
+                    : "Private Mode (Tersedia mulai Paket Starter)"
                 }
-                title="Private Mode (Sembunyikan isi sticky note rekan lain)"
-                className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                className={`h-8 ${
                   board.private_mode_active
-                    ? "bg-[#4262ff] text-white"
-                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
-                }`}
+                    ? "px-2 bg-[#4262ff] text-white"
+                    : "w-8 justify-center text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                } rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer shrink-0`}
               >
                 {board.private_mode_active ? (
-                  <EyeOff className="w-[17px] h-[17px]" />
+                  <EyeOff className="w-[17px] h-[17px] shrink-0" />
                 ) : (
-                  <Eye className="w-[17px] h-[17px]" />
+                  <Eye className="w-[17px] h-[17px] shrink-0" />
                 )}
                 {board.private_mode_active && (
                   <span className="hidden lg:inline font-semibold">Private</span>
@@ -5258,7 +6526,7 @@ export default function CanvasWorkspace({
                 type="button"
                 onClick={() => void handleStartTalktrackRecording()}
                 title="Record Talktrack Walkthrough"
-                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer shrink-0 ${
                   isRecordingTalktrack
                     ? "bg-rose-100 text-rose-600"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -5274,10 +6542,28 @@ export default function CanvasWorkspace({
                 type="button"
                 onClick={() => setShowVersionHistoryModal(true)}
                 title="Board Version History & Snapshot Restore"
-                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
               >
                 <History className="w-[17px] h-[17px]" />
               </button>
+            )}
+
+            {/* Live WebRTC Voice / Audio Huddle */}
+            {!embedViewOnly && (
+              <VoiceHuddleBar
+                boardId={board.id}
+                persona={{
+                  clientId: persona.clientId,
+                  userId: persona.userId,
+                  name: persona.name,
+                  color: persona.color,
+                }}
+                avatarUrl={currentProfile?.avatar_url ?? null}
+                lockedOnPlan={!canUsePlanFeature(teamPlan, "voice_huddle")}
+                onRequireUpgrade={() => {
+                  requirePlanFeature("voice_huddle");
+                }}
+              />
             )}
 
             {/* In-App Notifications Center (Mentions, Replies, Invites) */}
@@ -5289,12 +6575,16 @@ export default function CanvasWorkspace({
             )}
 
             {/* Export / Save Board Menu */}
-            <div className="relative">
+            <div className="relative flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => setShowExportMenu((o) => !o)}
                 title="Export this board"
-                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                  showExportMenu
+                    ? "bg-[#e8ecff] text-[#4262ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
               >
                 <Download className="w-[17px] h-[17px]" />
               </button>
@@ -5306,7 +6596,7 @@ export default function CanvasWorkspace({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -4, scale: 0.97 }}
                     transition={{ type: "spring", stiffness: 480, damping: 30 }}
-                    className="absolute right-0 top-11 z-40 w-64 rounded-[14px] miro-popover p-1.5 text-[13px] space-y-0.5"
+                    className="absolute right-0 top-10 z-40 w-64 rounded-[14px] miro-popover p-1.5 text-[13px] space-y-0.5"
                   >
                     {currentProfile && (
                       <button
@@ -5324,14 +6614,21 @@ export default function CanvasWorkspace({
                     <button
                       type="button"
                       onClick={() => void handleExportPdf()}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
                     >
-                      <FileText className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span>
-                        {frames.length > 0
-                          ? `Export Slides ke PDF (${frames.length} hal)`
-                          : "Export Board ke PDF (.pdf)"}
+                      <span className="flex items-center gap-2.5 min-w-0 truncate">
+                        <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span className="truncate">
+                          {frames.length > 0
+                            ? `Export Slides ke PDF (${frames.length} hal)`
+                            : "Export Board ke PDF (.pdf)"}
+                        </span>
                       </span>
+                      {!canUsePlanFeature(teamPlan, "export_pro") && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
+                          PRO
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -5344,18 +6641,32 @@ export default function CanvasWorkspace({
                     <button
                       type="button"
                       onClick={handleExportSvg}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-emerald-600" />
-                      Save as vector (SVG)
+                      <span className="flex items-center gap-2.5">
+                        <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Save as vector (SVG)</span>
+                      </span>
+                      {!canUsePlanFeature(teamPlan, "export_pro") && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
+                          PRO
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
                       onClick={handleExportJson}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-amber-600" />
-                      Export board backup (.json)
+                      <span className="flex items-center gap-2.5">
+                        <Download className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Export board backup (.json)</span>
+                      </span>
+                      {!canUsePlanFeature(teamPlan, "export_pro") && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
+                          PRO
+                        </span>
+                      )}
                     </button>
                     {canEdit && (
                       <button
@@ -5370,144 +6681,137 @@ export default function CanvasWorkspace({
                   </motion.div>
                 )}
               </AnimatePresence>
+            </div>
+
+            <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
+
+            {/* Zone 2: Live Collaborator Avatars + Workspace Plan Badge */}
+            <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center -space-x-1.5">
+                {currentProfile?.avatar_url ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={currentProfile.avatar_url}
+                    alt={persona.name}
+                    title={`${persona.name} (Anda)`}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full object-cover ring-2 ring-white shrink-0"
+                  />
+                ) : (
+                  <div
+                    title={`${persona.name} (Anda${persona.isVisitor ? " - Visitor" : ""})`}
+                    className="w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white shrink-0"
+                    style={{ backgroundColor: persona.color }}
+                  >
+                    {persona.name[0]?.toUpperCase()}
+                  </div>
+                )}
+                {peerList.slice(0, 5).map((peer) => {
+                  const isFollowing = followingClientId === peer.clientId;
+                  return (
+                    <button
+                      key={peer.clientId}
+                      type="button"
+                      onClick={() =>
+                        setFollowingClientId(isFollowing ? null : peer.clientId)
+                      }
+                      title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Klik untuk ${isFollowing ? "berhenti mengikuti" : "mengikuti layar"}`}
+                      className={`w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 transition cursor-pointer shrink-0 ${
+                        isFollowing
+                          ? "ring-[#4262ff] scale-110"
+                          : "ring-white hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: peer.color }}
+                    >
+                      {peer.name[0]?.toUpperCase()}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {canEdit && peerList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBringEveryoneToMe}
+                  title="Bring everyone to me"
+                  className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#4262ff] hover:bg-[#e8ecff] transition cursor-pointer shrink-0"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                </button>
+              )}
 
               {currentTeam && currentProfile && (
                 <button
                   type="button"
-                  onClick={() => setShowPricingModal(true)}
+                  onClick={() => {
+                    setPricingHighlightReason(null);
+                    setShowPricingModal(true);
+                  }}
                   title="Paket Workspace & Upgrade"
-                  className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[11px] font-bold transition cursor-pointer ml-1 ${
+                  className={`hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[6px] text-[10.5px] font-bold leading-none transition cursor-pointer shrink-0 ${
                     teamPlan === "business"
                       ? "bg-[#ffd02f] text-[#050038]"
                       : teamPlan === "starter"
-                        ? "bg-[#eef2ff] text-[#4262ff]"
+                        ? "bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#4262ff]"
                         : "bg-[#f2f2f3] hover:bg-[#e7e7ea] text-[#4a4d57]"
                   }`}
                 >
-                  <Crown className="w-3 h-3 text-amber-500" />
-                  <span className="uppercase">{teamPlan}</span>
+                  <Crown className="w-3 h-3 text-amber-500 shrink-0" />
+                  <span className="uppercase tracking-wide">{teamPlan}</span>
                 </button>
               )}
             </div>
 
-            <div className="h-5 w-px bg-[#e6e6e6] mx-1 hidden sm:block" />
+            <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
 
-            {/* Live Active Collaborator Avatars */}
-            <div className="hidden sm:flex items-center -space-x-1.5 px-1">
-              {currentProfile?.avatar_url ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={currentProfile.avatar_url}
-                  alt={persona.name}
-                  title={`${persona.name} (Anda)`}
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 rounded-full object-cover ring-2 ring-white"
-                />
-              ) : (
-                <div
-                  title={`${persona.name} (Anda${persona.isVisitor ? " - Visitor" : ""})`}
-                  className="w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white"
-                  style={{ backgroundColor: persona.color }}
-                >
-                  {persona.name[0]?.toUpperCase()}
-                </div>
-              )}
-              {peerList.slice(0, 5).map((peer) => {
-                const isFollowing = followingClientId === peer.clientId;
-                return (
-                  <button
-                    key={peer.clientId}
-                    type="button"
-                    onClick={() =>
-                      setFollowingClientId(isFollowing ? null : peer.clientId)
-                    }
-                    title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Klik untuk ${isFollowing ? "berhenti mengikuti" : "mengikuti layar"}`}
-                    className={`w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 transition cursor-pointer ${
-                      isFollowing
-                        ? "ring-[#4262ff] scale-110"
-                        : "ring-white hover:scale-105"
-                    }`}
-                    style={{ backgroundColor: peer.color }}
-                  >
-                    {peer.name[0]?.toUpperCase()}
-                  </button>
-                );
-              })}
-            </div>
-
-            {canEdit && peerList.length > 0 && (
+            {/* Zone 3: Primary Board Actions (Sidekick, Present, Share) */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={handleBringEveryoneToMe}
-                title="Bring everyone to me"
-                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#4262ff] hover:bg-[#e8ecff] transition cursor-pointer"
+                onClick={() => setShowSidekickPanel((o) => !o)}
+                title="Miro AI Sidekick Chat (Ctrl+J)"
+                className={`h-8 px-2.5 rounded-[7px] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  showSidekickPanel
+                    ? "bg-[#f4f2ff] hover:bg-[#ebe6ff] text-[#5b3ff8] border border-[#dfd8ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
               >
-                <Navigation className="w-4 h-4" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">Sidekick</span>
               </button>
-            )}
 
-            {/* Live WebRTC Voice / Audio Huddle */}
-            {!embedViewOnly && (
-              <VoiceHuddleBar
-                boardId={board.id}
-                persona={{
-                  clientId: persona.clientId,
-                  userId: persona.userId,
-                  name: persona.name,
-                  color: persona.color,
+              <button
+                type="button"
+                onClick={() => {
+                  if (frames.length === 0) {
+                    showClipboardFeedback(
+                      "Tambahkan Slide / Frame (F) terlebih dahulu untuk memulai presentasi"
+                    );
+                    return;
+                  }
+                  handleStartPresentation();
                 }}
-                avatarUrl={currentProfile?.avatar_url ?? null}
-              />
-            )}
+                title="Presentasikan Slide (Mulai dari Slide terpilih)"
+                className="h-8 px-2.5 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Presentation className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Present</span>
+              </button>
 
-            {/* Miro AI Sidekick Chat Toggle Button */}
-            <button
-              type="button"
-              onClick={() => setShowSidekickPanel((o) => !o)}
-              title="Buka Miro AI Sidekick Chat (Ctrl+J)"
-              className={`h-8 px-3 rounded-[7px] text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                showSidekickPanel
-                  ? "bg-gradient-to-r from-[#7c3aed] to-[#4262ff] text-white shadow-xs"
-                  : "bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] border border-[#dcd5ff]"
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Sidekick</span>
-            </button>
-
-            {/* Miro Persistent "Present" Button */}
-            <button
-              type="button"
-              onClick={() => {
-                if (frames.length === 0) {
-                  showClipboardFeedback(
-                    "Tambahkan Slide / Frame (F) terlebih dahulu untuk memulai presentasi"
-                  );
-                  return;
-                }
-                handleStartPresentation();
-              }}
-              title="Presentasikan Slide (Mulai dari Slide terpilih)"
-              className="h-8 px-3 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Presentation className="w-4 h-4" />
-              <span className="hidden md:inline">Present</span>
-            </button>
-
-            {/* Miro Signature Electric Blue "Share" Button */}
-            <button
-              type="button"
-              onClick={() => setShowShareModal(true)}
-              className="relative h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ml-0.5"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Share</span>
-              {isOwnerOrAdmin && pendingRequestCount > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-[#050038] text-[10px] font-black">
-                  {pendingRequestCount}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                className="relative h-8 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Share</span>
+                {isOwnerOrAdmin && pendingRequestCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-[#050038] text-[10px] font-black">
+                    {pendingRequestCount}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
         </header>
       )}
@@ -5607,12 +6911,40 @@ export default function CanvasWorkspace({
       )}
 
       {/* ========================================================================
+          2B. FIGMA-STYLE HIERARCHICAL LAYERS PANEL (Frames, Groups & Child Layers)
+         ======================================================================== */}
+      <AnimatePresence>
+        {showLayersPanel && !embedViewOnly && presentingIndex === null && (
+          <LayersPanel
+            widgets={widgets}
+            selectedIds={selectedIds}
+            canEdit={canEdit}
+            onSelectLayerIds={handleSelectLayerIds}
+            onRenameLayer={handleRenameLayer}
+            onRenameGroup={handleRenameGroup}
+            onToggleHidden={handleToggleHiddenLayers}
+            onToggleLock={handleToggleLockLayers}
+            onReorderLayerStep={handleReorderLayerStep}
+            onReparentLayersToFrame={handleReparentLayersToFrame}
+            onWrapSelectionInFrame={() => handleWrapSelectionInFrame(32, 16)}
+            onGroupSelected={handleGroupSelected}
+            onUngroupOrUnframeSelected={handleUngroupSelected}
+            onClose={() => setShowLayersPanel(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================
           3. LEFT CREATION TOOLBAR + FORMATS FLYOUT + UNDO/REDO (100% Miro Dock)
          ======================================================================== */}
       {!embedViewOnly && presentingIndex === null && (
         <div
           className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-start gap-2 transition-all ${
-            showSpaceSidebar ? "left-66" : "left-3"
+            showLayersPanel
+              ? "left-74"
+              : showSpaceSidebar
+                ? "left-66"
+                : "left-3"
           }`}
         >
           <div className="w-[46px] miro-island rounded-[12px] p-[4px] flex flex-col items-center gap-[2px]">
@@ -5727,6 +7059,32 @@ export default function CanvasWorkspace({
                               style={{ backgroundColor: c }}
                             />
                           ))}
+                          {/* Custom Sticky Note Color Picker */}
+                          <label
+                            title="Warna Sticky Custom"
+                            style={{
+                              background:
+                                "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+                            }}
+                            className="col-span-2 h-7 rounded-[6px] p-[2px] cursor-pointer hover:scale-[1.03] transition shadow-2xs flex items-center justify-center"
+                          >
+                            <span
+                              className="w-full h-full rounded-[4px] border border-white/80 flex items-center justify-center gap-1 text-[10px] font-bold text-slate-800 bg-white/85 backdrop-blur-2xs"
+                            >
+                              <Pipette className="w-3 h-3" />
+                              <span>Custom</span>
+                            </span>
+                            <input
+                              type="color"
+                              value={
+                                /^#[0-9a-fA-F]{6}$/.test(stickyFill)
+                                  ? stickyFill
+                                  : "#fff9b1"
+                              }
+                              onChange={(e) => setStickyFill(e.target.value)}
+                              className="sr-only"
+                            />
+                          </label>
                         </motion.div>
                       )}
                   </AnimatePresence>
@@ -5852,6 +7210,30 @@ export default function CanvasWorkspace({
                               style={{ backgroundColor: c }}
                             />
                           ))}
+                          {/* Custom Pen Ink Color Picker */}
+                          <label
+                            title="Warna Tinta Custom"
+                            style={{
+                              background:
+                                "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+                            }}
+                            className="w-5 h-5 rounded-full p-[2px] cursor-pointer hover:scale-110 transition shadow-2xs"
+                          >
+                            <span
+                              className="block w-full h-full rounded-full border border-white"
+                              style={{ backgroundColor: penColor }}
+                            />
+                            <input
+                              type="color"
+                              value={
+                                /^#[0-9a-fA-F]{6}$/.test(penColor)
+                                  ? penColor
+                                  : "#1c1c1e"
+                              }
+                              onChange={(e) => setPenColor(e.target.value)}
+                              className="sr-only"
+                            />
+                          </label>
                         </motion.div>
                       )}
                   </AnimatePresence>
@@ -5871,8 +7253,13 @@ export default function CanvasWorkspace({
 
                 <ToolButton
                   active={false}
+                  locked={!canUsePlanFeature(teamPlan, "engage")}
                   onClick={() => void handleInsertFormatPreset("engage", "default")}
-                  label="Stickers, emojis & Engage polls"
+                  label={
+                    canUsePlanFeature(teamPlan, "engage")
+                      ? "Stickers, emojis & Engage polls"
+                      : "Live Voting & Engage Polls (PRO — Paket Starter)"
+                  }
                 >
                   <SmilePlus className="w-[18px] h-[18px]" />
                 </ToolButton>
@@ -5905,10 +7292,15 @@ export default function CanvasWorkspace({
                 </ToolButton>
                 <ToolButton
                   active={false}
+                  locked={!canUsePlanFeature(teamPlan, "prototype")}
                   onClick={() =>
                     void handleInsertFormatPreset("prototype", "mobile_app")
                   }
-                  label="Prototype"
+                  label={
+                    canUsePlanFeature(teamPlan, "prototype")
+                      ? "Prototype"
+                      : "Prototype (PRO — Paket Starter)"
+                  }
                 >
                   <Smartphone className="w-[18px] h-[18px]" />
                 </ToolButton>
@@ -5970,7 +7362,17 @@ export default function CanvasWorkspace({
       <AnimatePresence>
         {showFormatsMenu && canEdit && (
           <FormatsMenu
-            leftOffsetClass={showSpaceSidebar ? "left-80" : "left-17"}
+            leftOffsetClass={
+              showLayersPanel
+                ? "left-88"
+                : showSpaceSidebar
+                  ? "left-80"
+                  : "left-17"
+            }
+            teamPlan={teamPlan}
+            onRequireUpgrade={(feat) => {
+              requirePlanFeature(feat);
+            }}
             onSelectPreset={(cat, preset) =>
               void handleInsertFormatPreset(cat, preset)
             }
@@ -5993,7 +7395,13 @@ export default function CanvasWorkspace({
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: -8, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 480, damping: 32 }}
-            className="absolute left-18 top-1/2 -translate-y-1/2 z-40 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 space-y-2"
+            className={`absolute ${
+              showLayersPanel
+                ? "left-88"
+                : showSpaceSidebar
+                  ? "left-80"
+                  : "left-18"
+            } top-1/2 -translate-y-1/2 z-40 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 space-y-2`}
           >
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-slate-800">
@@ -6102,423 +7510,779 @@ export default function CanvasWorkspace({
       </AnimatePresence>
 
       {/* ========================================================================
-          4. FLOATING SELECTION CONTEXT BAR (Appears above selected widget)
+          4. COMPACT FLOATING SELECTION BAR (Minimal Icon-First Miro / Figma Bar)
          ======================================================================== */}
       <AnimatePresence>
-        {canEdit && primarySelected && !editingWidgetId && presentingIndex === null && (
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 500, damping: 32 }}
-            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 miro-popover rounded-[10px] px-2.5 py-1.5 flex items-center gap-2 text-xs"
-          >
-          {/* Miro Font Family Switcher */}
-          {(primarySelected.type === "sticky" ||
-            primarySelected.type === "shape" ||
-            primarySelected.type === "text") && (
-            <select
-              disabled={primarySelected.is_locked}
-              value={primarySelected.style.fontFamily || "sans"}
-              onChange={(e) =>
-                mutateSelectedWidgets("Change Font", (w) => ({
-                  ...w,
-                  style: {
-                    ...w.style,
-                    fontFamily: e.target.value as CanvasWidget["style"]["fontFamily"],
-                  },
-                }))
-              }
-              title="Font Family"
-              className="px-2 py-1 rounded-[6px] border border-[#e6e6e6] bg-white hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] focus:outline-none cursor-pointer"
-            >
-              <option value="sans">Noto / Open Sans</option>
-              <option value="display">Roobert Display</option>
-              <option value="hand">Handwritten</option>
-              <option value="mono">Monospace</option>
-            </select>
-          )}
+        {canEdit && primarySelected && !editingWidgetId && presentingIndex === null && (() => {
+          const colorChannels: Array<{
+            key: "fill" | "stroke" | "text";
+            label: string;
+          }> =
+            primarySelected.type === "frame"
+              ? [
+                  { key: "fill", label: "Fill" },
+                  { key: "stroke", label: "Border" },
+                ]
+              : primarySelected.type === "shape"
+                ? [
+                    { key: "fill", label: "Fill" },
+                    { key: "stroke", label: "Border" },
+                    { key: "text", label: "Text" },
+                  ]
+                : primarySelected.type === "sticky"
+                  ? [
+                      { key: "fill", label: "Fill" },
+                      { key: "text", label: "Text" },
+                    ]
+                  : primarySelected.type === "text"
+                    ? [{ key: "text", label: "Text" }]
+                    : primarySelected.type === "connector" ||
+                        primarySelected.type === "pen"
+                      ? [{ key: "stroke", label: "Stroke" }]
+                      : [];
 
-          {/* Color Swatches */}
-          {(primarySelected.type === "sticky" ||
-            primarySelected.type === "shape" ||
-            primarySelected.type === "frame") && (
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-              {(primarySelected.type === "sticky"
-                ? STICKY_COLORS
-                : SHAPE_COLORS
-              )
-                .slice(0, 6)
-                .map((c) => (
+          const activeChannel =
+            colorChannels.find((c) => c.key === colorChannel)?.key ??
+            colorChannels[0]?.key ??
+            "fill";
+
+          const currentChannelColor =
+            activeChannel === "fill"
+              ? primarySelected.style.fill ||
+                (primarySelected.type === "sticky"
+                  ? "#fff9b1"
+                  : primarySelected.type === "shape"
+                    ? "#e8ecff"
+                    : "#ffffff")
+              : activeChannel === "stroke"
+                ? primarySelected.style.stroke ||
+                  (primarySelected.type === "frame"
+                    ? "#d8d8dc"
+                    : primarySelected.type === "shape"
+                      ? "#4262ff"
+                      : "#1c1c1e")
+                : primarySelected.style.textColor || "#1c1c1e";
+
+          const normalizedPickerHex = /^#[0-9a-fA-F]{6}$/.test(
+            currentChannelColor
+          )
+            ? currentChannelColor
+            : "#ffffff";
+
+          const presetPalette =
+            activeChannel === "text" || activeChannel === "stroke"
+              ? [
+                  "#1c1c1e",
+                  "#475569",
+                  "#94a3b8",
+                  "#d8d8dc",
+                  "#ffffff",
+                  "#4262ff",
+                  "#7c3aed",
+                  "#16a34a",
+                  "#ca8a04",
+                  "#db2777",
+                  "#dc2626",
+                  "#0284c7",
+                ]
+              : [
+                  "#ffffff",
+                  "#f4f5f7",
+                  "#fff9b1",
+                  "#fde68a",
+                  "#dcfce7",
+                  "#e0f2fe",
+                  "#e8ecff",
+                  "#fae8ff",
+                  "#fee2e2",
+                  "#ffd4a8",
+                  "#4262ff",
+                  "#1c1c1e",
+                ];
+
+          return (
+            <motion.div
+              initial={{ opacity: 0, y: -8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ type: "spring", stiffness: 500, damping: 32 }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute top-16 left-1/2 -translate-x-1/2 z-30 miro-popover rounded-[11px] px-1.5 py-1 flex items-center gap-1 text-xs"
+            >
+              {/* 1. Single Color Swatch Button + Custom Color Picker Popover */}
+              {colorChannels.length > 0 && (
+                <div className="relative flex items-center">
                   <button
-                    key={c}
+                    type="button"
+                    disabled={primarySelected.is_locked}
+                    onClick={() => {
+                      setCustomHexDraft(null);
+                      setFloatingPopover((p) =>
+                        p === "color" ? null : "color"
+                      );
+                    }}
+                    title="Warna (Preset & Custom HEX)"
+                    className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                      floatingPopover === "color"
+                        ? "bg-[#e8ecff]"
+                        : "hover:bg-[#f2f2f3]"
+                    }`}
+                  >
+                    <span
+                      className="w-4.5 h-4.5 rounded-full border border-black/20 shadow-2xs"
+                      style={{
+                        backgroundColor:
+                          primarySelected.type === "text"
+                            ? primarySelected.style.textColor || "#1c1c1e"
+                            : primarySelected.type === "connector" ||
+                                primarySelected.type === "pen"
+                              ? primarySelected.style.stroke || "#1c1c1e"
+                              : primarySelected.style.fill || "#ffffff",
+                      }}
+                    />
+                  </button>
+
+                  <AnimatePresence>
+                    {floatingPopover === "color" &&
+                      !primarySelected.is_locked && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                          transition={{
+                            type: "spring",
+                            stiffness: 500,
+                            damping: 32,
+                          }}
+                          className="absolute left-0 top-[calc(100%+8px)] w-56 miro-popover rounded-[14px] p-2.5 z-50 space-y-2.5"
+                        >
+                          {colorChannels.length > 1 && (
+                            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[8px] bg-[#f2f2f3]">
+                              {colorChannels.map((ch) => (
+                                <button
+                                  key={ch.key}
+                                  type="button"
+                                  onClick={() => {
+                                    setColorChannel(ch.key);
+                                    setCustomHexDraft(null);
+                                  }}
+                                  className={`py-1 rounded-[6px] text-[11px] font-semibold transition cursor-pointer ${
+                                    activeChannel === ch.key
+                                      ? "bg-white text-[#050038] shadow-2xs"
+                                      : "text-[#656b81] hover:text-[#1c1c1e]"
+                                  }`}
+                                >
+                                  {ch.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Preset Swatches */}
+                          <div className="grid grid-cols-6 gap-1.5">
+                            {presetPalette.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => {
+                                  setCustomHexDraft(null);
+                                  applyLiveColorToSelected(activeChannel, c);
+                                }}
+                                title={c}
+                                className={`w-6.5 h-6.5 rounded-full border transition cursor-pointer hover:scale-110 ${
+                                  currentChannelColor.toLowerCase() ===
+                                  c.toLowerCase()
+                                    ? "ring-2 ring-[#4262ff] ring-offset-1 border-black/15"
+                                    : "border-black/15"
+                                }`}
+                                style={{ backgroundColor: c }}
+                              />
+                            ))}
+                          </div>
+
+                          {/* Custom Color Wheel + HEX Input */}
+                          <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+                            <label
+                              title="Pilih warna bebas dari spektrum"
+                              style={{
+                                background:
+                                  "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",
+                              }}
+                              className="relative w-7 h-7 rounded-full p-[2px] cursor-pointer hover:scale-105 transition shrink-0 shadow-2xs"
+                            >
+                              <span
+                                className="w-full h-full rounded-full border border-white flex items-center justify-center"
+                                style={{ backgroundColor: normalizedPickerHex }}
+                              >
+                                <Pipette className="w-3 h-3 text-slate-700 mix-blend-difference invert" />
+                              </span>
+                              <input
+                                type="color"
+                                value={normalizedPickerHex}
+                                onChange={(e) => {
+                                  setCustomHexDraft(
+                                    e.target.value.toUpperCase()
+                                  );
+                                  applyLiveColorToSelected(
+                                    activeChannel,
+                                    e.target.value
+                                  );
+                                }}
+                                className="sr-only"
+                              />
+                            </label>
+
+                            <input
+                              type="text"
+                              maxLength={7}
+                              value={
+                                customHexDraft ??
+                                normalizedPickerHex.toUpperCase()
+                              }
+                              onChange={(e) => {
+                                const raw = e.target.value.startsWith("#")
+                                  ? e.target.value
+                                  : `#${e.target.value}`;
+                                setCustomHexDraft(raw.toUpperCase());
+                                if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+                                  applyLiveColorToSelected(activeChannel, raw);
+                                }
+                              }}
+                              onBlur={() => setCustomHexDraft(null)}
+                              placeholder="#FFFFFF"
+                              className="flex-1 px-2 py-1 rounded-[7px] border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#4262ff] focus:outline-none font-mono text-[11px] font-semibold text-slate-800 uppercase select-text"
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                  </AnimatePresence>
+                </div>
+              )}
+
+              {/* 2. Compact Font Family & Font Size (Sticky / Shape / Text) */}
+              {(primarySelected.type === "sticky" ||
+                primarySelected.type === "shape" ||
+                primarySelected.type === "text") && (
+                <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
+                  <select
+                    disabled={primarySelected.is_locked}
+                    value={primarySelected.style.fontFamily || "sans"}
+                    onChange={(e) =>
+                      mutateSelectedWidgets("Change Font", (w) => ({
+                        ...w,
+                        style: {
+                          ...w.style,
+                          fontFamily:
+                            e.target.value as CanvasWidget["style"]["fontFamily"],
+                        },
+                      }))
+                    }
+                    title="Font"
+                    className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] text-[#1c1c1e] focus:outline-none cursor-pointer"
+                  >
+                    <option value="sans">Sans</option>
+                    <option value="display">Display</option>
+                    <option value="hand">Hand</option>
+                    <option value="mono">Mono</option>
+                  </select>
+
+                  <button
                     type="button"
                     disabled={primarySelected.is_locked}
                     onClick={() =>
-                      mutateSelectedWidgets("Change Color", (w) => ({
+                      mutateSelectedWidgets("Font -", (w) => ({
                         ...w,
-                        style: { ...w.style, fill: c },
+                        style: {
+                          ...w.style,
+                          fontSize: Math.max(11, (w.style.fontSize || 15) - 2),
+                        },
                       }))
                     }
-                    className="w-5 h-5 rounded-full border border-slate-300 hover:scale-110 transition cursor-pointer"
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
-            </div>
-          )}
+                    title="Kecilkan teks"
+                    className="w-6 h-7 rounded-[6px] flex items-center justify-center hover:bg-[#f2f2f3] cursor-pointer"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="font-mono text-[11px] w-5 text-center text-slate-700">
+                    {primarySelected.style.fontSize || 15}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={primarySelected.is_locked}
+                    onClick={() =>
+                      mutateSelectedWidgets("Font +", (w) => ({
+                        ...w,
+                        style: {
+                          ...w.style,
+                          fontSize: Math.min(48, (w.style.fontSize || 15) + 2),
+                        },
+                      }))
+                    }
+                    title="Besarkan teks"
+                    className="w-6 h-7 rounded-[6px] flex items-center justify-center hover:bg-[#f2f2f3] cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
 
-          {/* Shape Variant Switcher */}
-          {primarySelected.type === "shape" && (
-            <select
-              disabled={primarySelected.is_locked}
-              value={primarySelected.style.variant || "rounded"}
-              onChange={(e) =>
-                mutateSelectedWidgets("Change Shape", (w) => ({
-                  ...w,
-                  style: {
-                    ...w.style,
-                    variant: e.target.value as ShapeVariant,
-                  },
-                }))
-              }
-              className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-semibold"
-            >
-              <option value="rounded">Rounded</option>
-              <option value="rect">Rectangle</option>
-              <option value="circle">Circle</option>
-              <option value="diamond">Diamond</option>
-              <option value="pill">Pill</option>
-            </select>
-          )}
+              {/* 3. Shape / Connector Variant */}
+              {primarySelected.type === "shape" && (
+                <select
+                  disabled={primarySelected.is_locked}
+                  value={primarySelected.style.variant || "rounded"}
+                  onChange={(e) =>
+                    mutateSelectedWidgets("Change Shape", (w) => ({
+                      ...w,
+                      style: {
+                        ...w.style,
+                        variant: e.target.value as ShapeVariant,
+                      },
+                    }))
+                  }
+                  title="Bentuk Shape"
+                  className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                >
+                  <option value="rounded">Rounded</option>
+                  <option value="rect">Rect</option>
+                  <option value="circle">Circle</option>
+                  <option value="diamond">Diamond</option>
+                  <option value="pill">Pill</option>
+                </select>
+              )}
 
-          {/* Connector Routing Switcher */}
-          {primarySelected.type === "connector" && (
-            <select
-              disabled={primarySelected.is_locked}
-              value={primarySelected.style.routing || "curved"}
-              onChange={(e) => {
-                const nextRouting = e.target.value as ConnectorRouting;
-                setConnectorRouting(nextRouting);
-                mutateSelectedWidgets("Connector Routing", (w) => ({
-                  ...w,
-                  style: { ...w.style, routing: nextRouting },
-                }));
-              }}
-              className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-semibold"
-            >
-              <option value="curved">Curved</option>
-              <option value="elbow">Elbow (90°)</option>
-              <option value="straight">Straight</option>
-            </select>
-          )}
+              {primarySelected.type === "connector" && (
+                <select
+                  disabled={primarySelected.is_locked}
+                  value={primarySelected.style.routing || "curved"}
+                  onChange={(e) => {
+                    const nextRouting = e.target.value as ConnectorRouting;
+                    setConnectorRouting(nextRouting);
+                    mutateSelectedWidgets("Connector Routing", (w) => ({
+                      ...w,
+                      style: { ...w.style, routing: nextRouting },
+                    }));
+                  }}
+                  title="Gaya Garis"
+                  className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                >
+                  <option value="curved">Curved</option>
+                  <option value="elbow">Elbow</option>
+                  <option value="straight">Straight</option>
+                </select>
+              )}
 
-          {/* Font Size - / + */}
-          {(primarySelected.type === "sticky" ||
-            primarySelected.type === "shape" ||
-            primarySelected.type === "text") && (
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-              <button
-                type="button"
-                disabled={primarySelected.is_locked}
-                onClick={() =>
-                  mutateSelectedWidgets("Font -", (w) => ({
-                    ...w,
-                    style: {
-                      ...w.style,
-                      fontSize: Math.max(11, (w.style.fontSize || 15) - 2),
-                    },
-                  }))
-                }
-                className="p-1 rounded hover:bg-slate-100 cursor-pointer"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <span className="font-mono text-[11px] w-6 text-center">
-                {primarySelected.style.fontSize || 15}
-              </span>
-              <button
-                type="button"
-                disabled={primarySelected.is_locked}
-                onClick={() =>
-                  mutateSelectedWidgets("Font +", (w) => ({
-                    ...w,
-                    style: {
-                      ...w.style,
-                      fontSize: Math.min(48, (w.style.fontSize || 15) + 2),
-                    },
-                  }))
-                }
-                className="p-1 rounded hover:bg-slate-100 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-            </div>
-          )}
+              {/* 4. Mind Map Icon-Only Quick Branching */}
+              {Boolean(primarySelected.style.mindMapNode) &&
+                !primarySelected.is_locked && (
+                  <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleAddMindMapNode(primarySelected, "child")
+                      }
+                      title="Tambah Sub-cabang (Tab)"
+                      className="w-7 h-7 rounded-[7px] bg-[#eef2ff] hover:bg-[#e1e8ff] text-[#4262ff] flex items-center justify-center cursor-pointer"
+                    >
+                      <GitFork className="w-3.5 h-3.5" />
+                    </button>
+                    {primarySelected.style.mindMapNode?.parentId !== null && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleAddMindMapNode(primarySelected, "sibling")
+                        }
+                        title="Tambah Cabang Sejajar (Enter)"
+                        className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
 
-          {/* Mind Map Quick Branching Controls (Tab / Enter) */}
-          {Boolean(primarySelected.style.mindMapNode) &&
-            !primarySelected.is_locked && (
-              <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              {/* 5. Multi-Select Icon-Only Align, Tidy Up & Group */}
+              {selectedIds.length >= 2 && (
+                <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("tidy-grid")}
+                    title="Tidy Up Grid"
+                    className="w-7 h-7 rounded-[7px] hover:bg-emerald-50 text-emerald-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("left")}
+                    title="Align Left"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <AlignStartVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("center-h")}
+                    title="Align Center"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <AlignCenterVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("top")}
+                    title="Align Top"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <AlignStartHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("center-v")}
+                    title="Align Middle"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                  {selectedIds.length >= 3 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleMultiAlign("distribute-h")}
+                        title="Distribute Horizontally"
+                        className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMultiAlign("distribute-v")}
+                        title="Distribute Vertically"
+                        className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleGroupSelected}
+                    title="Group (Ctrl+G)"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#eef2ff] text-[#4262ff] flex items-center justify-center cursor-pointer"
+                  >
+                    <Group className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {hasGroupedInSelection && (
                 <button
                   type="button"
-                  onClick={() =>
-                    void handleAddMindMapNode(primarySelected, "child")
-                  }
-                  title="Tambah Sub-cabang Mind Map (Tab)"
-                  className="px-2 py-1 rounded-[7px] bg-[#eef2ff] hover:bg-[#e1e8ff] text-[#4262ff] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  onClick={handleUngroupSelected}
+                  title="Ungroup (Ctrl+Shift+G)"
+                  className="w-7 h-7 rounded-[7px] bg-amber-50 hover:bg-amber-100 text-amber-800 flex items-center justify-center cursor-pointer"
                 >
-                  <GitFork className="w-3.5 h-3.5" />
-                  <span>+ Cabang (Tab)</span>
+                  <Ungroup className="w-3.5 h-3.5" />
                 </button>
-                {primarySelected.style.mindMapNode?.parentId !== null && (
+              )}
+
+              {/* 6. Frame Compact Icon Controls + Frame Style Popover (Padding, Rounded, Hug, Clip) */}
+              {primarySelected.type === "frame" && (
+                <div className="relative flex items-center gap-0.5 pl-1 border-l border-slate-200">
+                  {!primarySelected.is_locked && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFloatingPopover((p) =>
+                            p === "frame" ? null : "frame"
+                          )
+                        }
+                        title="Pengaturan Frame (Padding, Rounded, Auto-Hug, Clip)"
+                        className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                          floatingPopover === "frame"
+                            ? "bg-[#e8ecff] text-[#4262ff]"
+                            : "hover:bg-[#f2f2f3] text-slate-700"
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+
+                      <AnimatePresence>
+                        {floatingPopover === "frame" && (
+                          <motion.div
+                            initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                            transition={{
+                              type: "spring",
+                              stiffness: 500,
+                              damping: 32,
+                            }}
+                            className="absolute left-0 top-[calc(100%+8px)] w-56 miro-popover rounded-[14px] p-3 z-50 space-y-2.5"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                                <span>Padding</span>
+                                <span className="font-mono text-[#4262ff]">
+                                  {primarySelected.style.framePadding ?? 32}px
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={96}
+                                step={4}
+                                value={primarySelected.style.framePadding ?? 32}
+                                onChange={(e) =>
+                                  handleUpdateFrameStyle(primarySelected.id, {
+                                    padding: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-[#4262ff] cursor-pointer"
+                              />
+                            </div>
+
+                            <div className="space-y-1 pt-1.5 border-t border-slate-100">
+                              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                                <span>Rounded</span>
+                                <span className="font-mono text-[#4262ff]">
+                                  {primarySelected.style.borderRadius ?? 8}px
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={48}
+                                step={2}
+                                value={primarySelected.style.borderRadius ?? 8}
+                                onChange={(e) =>
+                                  handleUpdateFrameStyle(primarySelected.id, {
+                                    borderRadius: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-[#4262ff] cursor-pointer"
+                              />
+                            </div>
+
+                            <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateFrameStyle(primarySelected.id, {
+                                    autoHug: !Boolean(
+                                      primarySelected.style.autoHug
+                                    ),
+                                  })
+                                }
+                                className={`flex-1 py-1 rounded-[7px] text-[11px] font-semibold border transition cursor-pointer ${
+                                  primarySelected.style.autoHug
+                                    ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                    : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                Auto-Hug
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateFrameStyle(primarySelected.id, {
+                                    clipContent: !Boolean(
+                                      primarySelected.style.clipContent
+                                    ),
+                                  })
+                                }
+                                className={`flex-1 py-1 rounded-[7px] text-[11px] font-semibold border transition cursor-pointer ${
+                                  primarySelected.style.clipContent
+                                    ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                    : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                Clip
+                              </button>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelected}
+                        title="Unframe (Ctrl+Shift+G)"
+                        className="w-7 h-7 rounded-[7px] hover:bg-amber-50 text-amber-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <Ungroup className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleStartPresentation(primarySelected.id)}
+                    title="Present Slide"
+                    className="w-7 h-7 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  </button>
+
                   <button
                     type="button"
                     onClick={() =>
-                      void handleAddMindMapNode(primarySelected, "sibling")
+                      void handleExportSingleFrame(primarySelected, "pdf")
                     }
-                    title="Tambah Cabang Sejajar (Enter)"
-                    className="px-2 py-1 rounded-[7px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                    title="Export Slide ke PDF"
+                    className="w-7 h-7 rounded-[7px] hover:bg-rose-50 text-rose-600 flex items-center justify-center cursor-pointer"
                   >
-                    + Sejajar
+                    <FileText className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* 7. Quick Add Frame Icon when non-Frame selected */}
+              {primarySelected.type !== "frame" && (
+                <button
+                  type="button"
+                  onClick={() => handleWrapSelectionInFrame(32, 16)}
+                  title="Add Frame (Ctrl+Alt+G)"
+                  className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-[#4262ff] flex items-center justify-center cursor-pointer"
+                >
+                  <FrameIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {/* 8. Image Fit Ratio Icon */}
+              {primarySelected.type === "image" &&
+                !primarySelected.is_locked &&
+                Boolean(primarySelected.style.naturalWidth) &&
+                Boolean(primarySelected.style.naturalHeight) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mutateSelectedWidgets("Reset Image Ratio", (w) => {
+                        const nw = w.style.naturalWidth || w.width;
+                        const nh = w.style.naturalHeight || w.height;
+                        return {
+                          ...w,
+                          height: Math.max(48, Math.round(w.width * (nh / nw))),
+                        };
+                      })
+                    }
+                    title="Fit Ratio Gambar"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
                   </button>
                 )}
-              </div>
-            )}
 
-          {/* Multi-Select Align, Distribute, Tidy Up & Group / Ungroup */}
-          {selectedIds.length >= 2 && (
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <div className="h-4 w-px bg-slate-200 mx-0.5" />
+
+              {/* 9. Universal Icon-Only Actions: Sidekick, Edit, Duplicate, Lock, Delete, More */}
               <button
                 type="button"
-                onClick={() => handleMultiAlign("tidy-grid")}
-                title="Tidy Up: Susun otomatis ke Grid rapi"
-                className="px-2.5 py-1 rounded-[7px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                data-sidekick-trigger="true"
+                onClick={() => {
+                  setFloatingPopover(null);
+                  setShowSidekickPanel(true);
+                  setSidekickExpandTick((t) => t + 1);
+                }}
+                title="Sidekick AI (Ctrl+J)"
+                className="w-7 h-7 rounded-[7px] bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] flex items-center justify-center cursor-pointer"
               >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>Tidy Up</span>
+                <Sparkles className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => handleMultiAlign("left")}
-                title="Align Left"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <AlignStartVertical className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleMultiAlign("center-h")}
-                title="Align Center Horizontally"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <AlignCenterVertical className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleMultiAlign("top")}
-                title="Align Top"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <AlignStartHorizontal className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleMultiAlign("center-v")}
-                title="Align Middle Vertically"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <AlignCenterHorizontal className="w-3.5 h-3.5" />
-              </button>
-              {selectedIds.length >= 3 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleMultiAlign("distribute-h")}
-                    title="Distribute Horizontally"
-                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-                  >
-                    <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleMultiAlign("distribute-v")}
-                    title="Distribute Vertically"
-                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-                  >
-                    <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
-                  </button>
-                </>
+
+              {!primarySelected.is_locked && primarySelected.type !== "pen" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingPopover(null);
+                    startEditingWidget(primarySelected.id);
+                  }}
+                  title={
+                    primarySelected.type === "frame"
+                      ? "Rename Frame (Enter)"
+                      : "Edit Teks (Double-Click / Enter)"
+                  }
+                  className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
               )}
-              <button
-                type="button"
-                onClick={handleGroupSelected}
-                title="Group Objects (Ctrl+G)"
-                className="px-2 py-1 rounded-lg hover:bg-indigo-50 text-indigo-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Group className="w-3.5 h-3.5" />
-                <span>Group</span>
-              </button>
-            </div>
-          )}
 
-          {hasGroupedInSelection && (
-            <button
-              type="button"
-              onClick={handleUngroupSelected}
-              title="Ungroup Objects (Ctrl+Shift+G)"
-              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Ungroup className="w-3.5 h-3.5" />
-              <span>Ungroup</span>
-            </button>
-          )}
-
-          {/* Present This Slide & Export Slide PDF when a Frame/Slide is selected */}
-          {primarySelected.type === "frame" && (
-            <>
               <button
                 type="button"
-                onClick={() => handleStartPresentation(primarySelected.id)}
-                title="Presentasikan Slide Ini"
-                className="px-2.5 py-1 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                onClick={handleDuplicateSelected}
+                title="Duplicate (Ctrl+D)"
+                className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
               >
-                <Play className="w-3 h-3 fill-current" />
-                <span>Present Slide</span>
+                <Copy className="w-3.5 h-3.5" />
               </button>
+
               <button
                 type="button"
+                disabled={primarySelected.is_locked && persona.isVisitor}
                 onClick={() =>
-                  void handleExportSingleFrame(primarySelected, "pdf")
+                  mutateSelectedWidgets("Toggle Lock", (w) => ({
+                    ...w,
+                    is_locked: !w.is_locked,
+                  }))
                 }
-                title="Export Slide Ini ke PDF"
-                className="px-2 py-1 rounded-[7px] bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                title={
+                  primarySelected.is_locked && persona.isVisitor
+                    ? "Visitors tidak dapat membuka kunci"
+                    : primarySelected.is_locked
+                      ? "Unlock"
+                      : "Lock"
+                }
+                className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                  primarySelected.is_locked
+                    ? "bg-amber-100 text-amber-800"
+                    : "hover:bg-[#f2f2f3] text-slate-700"
+                } disabled:opacity-40`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>PDF</span>
+                {primarySelected.is_locked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5" />
+                )}
               </button>
-            </>
-          )}
 
-          {/* Image Aspect Ratio Reset */}
-          {primarySelected.type === "image" &&
-            !primarySelected.is_locked &&
-            Boolean(primarySelected.style.naturalWidth) &&
-            Boolean(primarySelected.style.naturalHeight) && (
+              {!primarySelected.is_locked && (
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  title="Delete (Del)"
+                  className="w-7 h-7 rounded-[7px] hover:bg-rose-50 text-rose-600 flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() =>
-                  mutateSelectedWidgets("Reset Image Ratio", (w) => {
-                    const nw = w.style.naturalWidth || w.width;
-                    const nh = w.style.naturalHeight || w.height;
-                    return {
-                      ...w,
-                      height: Math.max(48, Math.round(w.width * (nh / nw))),
-                    };
-                  })
-                }
-                title="Kembalikan rasio asli gambar"
-                className="px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+                onClick={(e) => {
+                  setFloatingPopover(null);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setContextMenu({
+                    screenX: Math.round(r.left),
+                    screenY: Math.round(r.bottom + 8),
+                    worldX: Math.round(
+                      primarySelected.x + primarySelected.width / 2
+                    ),
+                    worldY: Math.round(
+                      primarySelected.y + primarySelected.height / 2
+                    ),
+                    targetWidgetId: primarySelected.id,
+                  });
+                }}
+                title="Menu Lainnya"
+                className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 flex items-center justify-center cursor-pointer"
               >
-                Fit Ratio
+                <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
-            )}
-
-          {/* Ask Sidekick AI Quick Context Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setShowSidekickPanel(true);
-              setSidekickExpandTick((t) => t + 1);
-            }}
-            title="Analisis atau kembangkan objek terpilih dengan Sidekick AI (Ctrl+J)"
-            className="px-2.5 py-1 rounded-[7px] bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] font-semibold inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Sidekick</span>
-          </button>
-
-          {/* Edit Text / Caption Quick Button */}
-          {!primarySelected.is_locked && primarySelected.type !== "pen" && (
-            <button
-              type="button"
-              onClick={() => startEditingWidget(primarySelected.id)}
-              title={
-                primarySelected.type === "image"
-                  ? "Tambah / Edit Caption Gambar (Double-Click / Enter)"
-                  : "Edit Teks (Double-Click / Enter)"
-              }
-              className="px-2 py-1 rounded-lg hover:bg-indigo-50 text-indigo-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>
-                {primarySelected.type === "image" ? "Caption" : "Edit"}
-              </span>
-            </button>
-          )}
-
-          {/* Copy (Ctrl+C) */}
-          <button
-            type="button"
-            onClick={handleCopySelected}
-            title="Copy ke Clipboard (Ctrl+C)"
-            className="px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
-          >
-            Copy
-          </button>
-
-          {/* Duplicate (Ctrl+D) */}
-          <button
-            type="button"
-            onClick={handleDuplicateSelected}
-            title="Duplicate Langsung (Ctrl+D)"
-            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Lock / Unlock (Visitors cannot unlock per Miro permission model!) */}
-          <button
-            type="button"
-            disabled={primarySelected.is_locked && persona.isVisitor}
-            onClick={() =>
-              mutateSelectedWidgets("Toggle Lock", (w) => ({
-                ...w,
-                is_locked: !w.is_locked,
-              }))
-            }
-            title={
-              primarySelected.is_locked && persona.isVisitor
-                ? "Visitors tidak dapat membuka kunci objek"
-                : primarySelected.is_locked
-                  ? "Unlock"
-                  : "Lock"
-            }
-            className={`p-1.5 rounded-lg transition cursor-pointer ${
-              primarySelected.is_locked
-                ? "bg-amber-100 text-amber-800"
-                : "hover:bg-slate-100 text-slate-700"
-            } disabled:opacity-40`}
-          >
-            {primarySelected.is_locked ? (
-              <Lock className="w-3.5 h-3.5" />
-            ) : (
-              <Unlock className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          {/* Delete */}
-          {!primarySelected.is_locked && (
-            <button
-              type="button"
-              onClick={handleDeleteSelected}
-              title="Delete (Del)"
-              className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          </motion.div>
-        )}
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
 
       {/* ========================================================================
@@ -6629,6 +8393,12 @@ export default function CanvasWorkspace({
               (w.created_by ? w.created_by !== persona.userId : true);
 
             if (w.type === "frame") {
+              const hasSelectedChild = selectedIds.some(
+                (id) =>
+                  id !== w.id && widgetMap.get(id)?.parent_frame_id === w.id
+              );
+              const frameLabel = getWidgetDisplayLayerName(w);
+
               return (
                 <motion.div
                   key={w.id}
@@ -6636,61 +8406,105 @@ export default function CanvasWorkspace({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ type: "spring", stiffness: 420, damping: 30, mass: 0.75 }}
                   onPointerDown={(e) => handleWidgetPointerDown(e, w)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
-                  }}
                   style={{
                     left: w.x,
                     top: w.y,
                     width: w.width,
                     height: w.height,
+                    borderRadius: w.style.borderRadius ?? 8,
                     backgroundColor: w.style.fill || "#ffffff",
                     borderColor: isSelected
                       ? "#4262ff"
-                      : peerSel
-                        ? peerSel.color
-                        : w.style.stroke || "#d8d8dc",
+                      : hasSelectedChild
+                        ? "#8da2fb"
+                        : peerSel
+                          ? peerSel.color
+                          : w.style.stroke || "#d8d8dc",
                   }}
-                  className="absolute rounded-[8px] border-[1.5px] shadow-2xs transition-shadow"
+                  className="absolute border-[1.5px] shadow-2xs transition-shadow"
                 >
-                  {/* Frame Header Title above Top-Left Corner */}
-                  <div className="absolute -top-7 left-0 flex items-center gap-2">
-                    {isEditing ? (
-                      <input
-                        ref={(el) => {
-                          activeEditorRef.current = el;
-                        }}
-                        type="text"
-                        autoFocus
-                        value={w.content}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                        onChange={(e) =>
-                          handleWidgetTextChange(w.id, e.target.value)
-                        }
-                        onBlur={(e) => handleWidgetTextBlur(w.id, e)}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === "Enter" || e.key === "Escape") {
-                            handleWidgetTextCommit(w.id);
+                  {/* Visual Inner Padding Guide when Frame is selected */}
+                  {isSelected && (w.style.framePadding ?? 32) > 0 && (
+                    <div
+                      style={{
+                        inset: Math.min(
+                          w.style.framePadding ?? 32,
+                          Math.floor(Math.min(w.width, w.height) / 2) - 4
+                        ),
+                        borderRadius: Math.max(
+                          2,
+                          (w.style.borderRadius ?? 8) - 4
+                        ),
+                      }}
+                      className="absolute border border-dashed border-[#4262ff]/30 pointer-events-none"
+                    />
+                  )}
+                  {/* Figma-Style Clean Single-Line `# Frame` Header Bar */}
+                  <div className="absolute -top-7 left-0 right-0 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0 max-w-[calc(100%-86px)]">
+                      {isEditing ? (
+                        <input
+                          ref={(el) => {
+                            activeEditorRef.current = el;
+                          }}
+                          type="text"
+                          autoFocus
+                          value={w.content}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            handleWidgetTextChange(w.id, e.target.value)
                           }
-                        }}
-                        className="px-2 py-0.5 text-xs font-semibold bg-white border border-[#4262ff] rounded shadow-xs focus:outline-none select-text cursor-text"
-                      />
-                    ) : (
-                      <span
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          if (canEdit && !w.is_locked) startEditingWidget(w.id);
-                        }}
-                        className="text-xs font-semibold text-[#656b81] hover:text-[#1c1c1e] px-1 py-0.5 rounded cursor-pointer"
-                      >
-                        {w.content || "Frame"}
-                      </span>
-                    )}
+                          onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Enter" || e.key === "Escape") {
+                              handleWidgetTextCommit(w.id);
+                            }
+                          }}
+                          className="px-2 py-0.5 text-xs font-semibold bg-white border border-[#4262ff] rounded shadow-xs focus:outline-none select-text cursor-text w-44"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (canEdit && !w.is_locked) {
+                              startEditingWidget(w.id);
+                            }
+                          }}
+                          title={`${frameLabel} — Klik untuk pilih seluruh Frame, Klik 2x judul untuk ganti nama`}
+                          className={`inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-0.5 rounded transition cursor-pointer min-w-0 max-w-full ${
+                            isSelected || hasSelectedChild
+                              ? "text-[#4262ff] bg-[#eef2ff]/90"
+                              : "text-[#656b81] hover:text-[#1c1c1e] hover:bg-black/5"
+                          }`}
+                        >
+                          <Hash className="w-3 h-3 shrink-0 opacity-80" />
+                          <span className="truncate whitespace-nowrap">
+                            {frameLabel}
+                          </span>
+                        </button>
+                      )}
+                      {w.style.autoHug && (isSelected || hasSelectedChild) && (
+                        <span className="px-1.5 py-0.2 rounded bg-[#eef2ff] text-[#4262ff] text-[9.5px] font-bold shrink-0">
+                          Hug
+                        </span>
+                      )}
+                      {w.style.clipContent &&
+                        (isSelected || hasSelectedChild) && (
+                          <span className="px-1.5 py-0.2 rounded bg-slate-200/80 text-slate-700 text-[9.5px] font-bold shrink-0">
+                            Clip
+                          </span>
+                        )}
+                      {w.is_locked && (
+                        <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
@@ -6699,7 +8513,7 @@ export default function CanvasWorkspace({
                         handleStartPresentation(w.id);
                       }}
                       title="Presentasikan Slide ini"
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[10px] font-semibold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[10px] font-semibold transition cursor-pointer shrink-0 ${
                         isSelected
                           ? "bg-[#4262ff] text-white shadow-xs"
                           : "bg-white/95 text-[#656b81] hover:bg-[#e8ecff] hover:text-[#4262ff] border border-[#e6e6e6]"
@@ -6708,9 +8522,6 @@ export default function CanvasWorkspace({
                       <Play className="w-2.5 h-2.5 fill-current" />
                       Present
                     </button>
-                    {w.is_locked && (
-                      <Lock className="w-3 h-3 text-amber-600" />
-                    )}
                   </div>
 
                   {isSelected && canEdit && !w.is_locked && (
@@ -6722,6 +8533,11 @@ export default function CanvasWorkspace({
               );
             }
 
+            const childClip = computeChildClipInfo(w, isEditing);
+            if (childClip.completelyClipped && !isSelected) {
+              return null;
+            }
+
             if (w.type === "sticky") {
               return (
                 <motion.div
@@ -6730,12 +8546,9 @@ export default function CanvasWorkspace({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
                   onPointerDown={(e) => handleWidgetPointerDown(e, w)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (canEdit && !w.is_locked && !isMaskedByPrivateMode) {
-                      startEditingWidget(w.id);
-                    }
-                  }}
+                  onDoubleClick={(e) =>
+                    handleWidgetNativeDoubleClick(e, w, isMaskedByPrivateMode)
+                  }
                   style={{
                     left: w.x,
                     top: w.y,
@@ -6745,6 +8558,7 @@ export default function CanvasWorkspace({
                     color: w.style.textColor || "#1c1c1e",
                     fontSize: w.style.fontSize || 15,
                     fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
+                    clipPath: childClip.clipPath,
                     outline: isSelected
                       ? "2px solid #4262ff"
                       : peerSel
@@ -6838,15 +8652,13 @@ export default function CanvasWorkspace({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
                   onPointerDown={(e) => handleWidgetPointerDown(e, w)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
-                  }}
+                  onDoubleClick={(e) => handleWidgetNativeDoubleClick(e, w)}
                   style={{
                     left: w.x,
                     top: w.y,
                     width: w.width,
                     height: w.height,
+                    clipPath: childClip.clipPath,
                     outline: isSelected
                       ? "2px solid #4262ff"
                       : peerSel
@@ -6987,10 +8799,7 @@ export default function CanvasWorkspace({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
                   onPointerDown={(e) => handleWidgetPointerDown(e, w)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
-                  }}
+                  onDoubleClick={(e) => handleWidgetNativeDoubleClick(e, w)}
                   style={{
                     left: w.x,
                     top: w.y,
@@ -6999,6 +8808,7 @@ export default function CanvasWorkspace({
                     color: w.style.textColor || "#1c1c1e",
                     fontSize: w.style.fontSize || 22,
                     fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
+                    clipPath: childClip.clipPath,
                     outline: isSelected
                       ? "1.5px solid #4262ff"
                       : peerSel
@@ -7067,15 +8877,13 @@ export default function CanvasWorkspace({
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ type: "spring", stiffness: 440, damping: 28, mass: 0.75 }}
                   onPointerDown={(e) => handleWidgetPointerDown(e, w)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
-                  }}
+                  onDoubleClick={(e) => handleWidgetNativeDoubleClick(e, w)}
                   style={{
                     left: w.x,
                     top: w.y,
                     width: w.width,
                     height: w.height,
+                    clipPath: childClip.clipPath,
                     outline: isSelected
                       ? "2.5px solid #4f46e5"
                       : peerSel
@@ -7167,11 +8975,16 @@ export default function CanvasWorkspace({
                 transition={{ type: "spring", stiffness: 440, damping: 30, mass: 0.75 }}
                 style={{
                   transformOrigin: `${w.x + w.width / 2}px ${w.y + w.height / 2}px`,
+                  clipPath: childClip.clipPath,
                 }}
               >
                 <FormatWidgetRenderer
                   widget={w}
                   canEdit={canEdit}
+                  teamPlan={teamPlan}
+                  onRequireUpgrade={(feat) => {
+                    requirePlanFeature(feat);
+                  }}
                   isSelected={isSelected}
                   peerSelectionColor={peerSel?.color}
                   isPlayingTalktrack={playingTalktrackId === w.id}
@@ -7763,6 +9576,22 @@ export default function CanvasWorkspace({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setShowSpaceSidebar(false);
+                  setShowLayersPanel((o) => !o);
+                }}
+                title="Figma Layers Panel (Alt+1)"
+                className={`h-8 px-2.5 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                  showLayersPanel
+                    ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Layers</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowFramesPanel((o) => !o)}
                 title="Frames & Slides"
                 className={`h-8 px-2.5 rounded-[7px] font-medium transition cursor-pointer ${
@@ -7838,6 +9667,10 @@ export default function CanvasWorkspace({
           allWidgets={widgets}
           selectedIds={selectedIds}
           canEdit={canEdit}
+          teamPlan={teamPlan}
+          onRequireUpgrade={(feat) => {
+            requirePlanFeature(feat);
+          }}
           forceExpandTick={sidekickExpandTick}
           externalPromptRequest={sidekickExternalRequest}
           onConsumeExternalRequest={() => setSidekickExternalRequest(null)}
@@ -7870,6 +9703,7 @@ export default function CanvasWorkspace({
             isVisitor={persona.isVisitor}
             hasCopiedItems={hasCopiedItems}
             backgroundStyle={board.background_style}
+            teamPlan={teamPlan}
             onClose={() => setContextMenu(null)}
             onPasteAt={(wx, wy) => void handleContextPasteAt(wx, wy)}
             onCreateStickyAt={handleQuickCreateStickyAt}
@@ -7922,7 +9756,13 @@ export default function CanvasWorkspace({
               setShowSidekickPanel(true);
               setSidekickExpandTick((t) => t + 1);
             }}
-            onSelectAll={() => setSelectedIds(widgetsRef.current.map((w) => w.id))}
+            onSelectAll={() =>
+              setSelectedIds(
+                widgetsRef.current
+                  .filter((w) => !w.style.hidden)
+                  .map((w) => w.id)
+              )
+            }
             onFitToScreen={handleFitToScreen}
             onResetZoom100={() => setCamera((c) => ({ ...c, zoom: 1 }))}
             onCycleBackground={handleCycleBackground}
@@ -7939,6 +9779,14 @@ export default function CanvasWorkspace({
             onGroupSelected={handleGroupSelected}
             onUngroupSelected={handleUngroupSelected}
             hasGroupedInSelection={hasGroupedInSelection}
+            onWrapInFrame={handleWrapSelectionInFrame}
+            onCreateCustomFrameAt={handleCreateCustomFrameAt}
+            onUpdateFrameStyle={handleUpdateFrameStyle}
+            onUnframeSelected={handleUngroupSelected}
+            onOpenLayersPanel={() => {
+              setShowSpaceSidebar(false);
+              setShowLayersPanel(true);
+            }}
           />
         )}
       </AnimatePresence>
@@ -8029,6 +9877,10 @@ export default function CanvasWorkspace({
                 `Template "${saved.title}" berhasil dipublikasikan ✓`
               );
             }}
+            onOpenUpgrade={() => {
+              setShowPublishTemplateModal(false);
+              requirePlanFeature("sell_paid_template");
+            }}
             onClose={() => setShowPublishTemplateModal(false)}
           />
         )}
@@ -8043,18 +9895,23 @@ export default function CanvasWorkspace({
             currentPlan={teamPlan}
             userId={currentProfile.id}
             highlightReason={
-              sessionInfo.is_quota_locked
+              pricingHighlightReason ||
+              (sessionInfo.is_quota_locked
                 ? "Board ini terkunci View-Only pada Paket Free. Upgrade ke Starter atau Business untuk langsung membuka akses edit!"
-                : null
+                : null)
             }
             onPlanUpdated={(nextPlan) => {
               setTeamPlan(nextPlan);
+              setPricingHighlightReason(null);
               router.refresh();
               showClipboardFeedback(
                 `Paket workspace aktif: ${nextPlan.toUpperCase()} ✓`
               );
             }}
-            onClose={() => setShowPricingModal(false)}
+            onClose={() => {
+              setShowPricingModal(false);
+              setPricingHighlightReason(null);
+            }}
           />
         )}
       </AnimatePresence>
@@ -8092,11 +9949,13 @@ export default function CanvasWorkspace({
 
 function ToolButton({
   active,
+  locked,
   onClick,
   label,
   children,
 }: {
   active: boolean;
+  locked?: boolean;
   onClick: () => void;
   label: string;
   children: React.ReactNode;
@@ -8106,13 +9965,18 @@ function ToolButton({
       type="button"
       onClick={onClick}
       title={label}
-      className={`w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+      className={`relative w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
         active
           ? "bg-[#e8ecff] text-[#4262ff]"
           : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
       }`}
     >
       {children}
+      {locked && (
+        <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#ffd02f] border border-white flex items-center justify-center shadow-2xs pointer-events-none">
+          <Crown className="w-2 h-2 text-[#050038]" />
+        </span>
+      )}
     </button>
   );
 }

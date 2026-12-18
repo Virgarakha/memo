@@ -255,21 +255,42 @@ export function buildSelectedTargetsForAi(
 ): SelectedTargetMeta[] {
   if (selectedIds.length === 0) return [];
   const selSet = new Set(selectedIds);
-  return allWidgets
-    .filter(
-      (w) =>
-        selSet.has(w.id) &&
-        !w.is_locked &&
-        w.type !== "connector" &&
-        w.type !== "pen"
-    )
-    .slice(0, 12)
-    .map((w) => ({
-      id: w.id,
-      type: w.type,
-      content: w.content.slice(0, 600),
-      variant: w.style.variant,
-    }));
+
+  // If the user selected a Frame (like a Figma container), prioritize editable child layers inside that Frame
+  // so Sidekick edits/fills content INSIDE the Frame rather than overwriting the Frame's short layer title!
+  const expandedTargets: CanvasWidget[] = [];
+  for (const w of allWidgets) {
+    if (!selSet.has(w.id) || w.is_locked) continue;
+    if (w.type === "frame") {
+      const frameChildren = allWidgets.filter(
+        (ch) =>
+          ch.parent_frame_id === w.id &&
+          !ch.is_locked &&
+          ch.type !== "connector" &&
+          ch.type !== "pen"
+      );
+      if (frameChildren.length > 0) {
+        frameChildren.forEach((ch) => {
+          if (!expandedTargets.some((x) => x.id === ch.id)) {
+            expandedTargets.push(ch);
+          }
+        });
+      } else {
+        expandedTargets.push(w);
+      }
+    } else if (w.type !== "connector" && w.type !== "pen") {
+      if (!expandedTargets.some((x) => x.id === w.id)) {
+        expandedTargets.push(w);
+      }
+    }
+  }
+
+  return expandedTargets.slice(0, 12).map((w) => ({
+    id: w.id,
+    type: w.type,
+    content: w.content.slice(0, 600),
+    variant: w.style.variant,
+  }));
 }
 
 function estimateWrappedLines(
@@ -338,6 +359,9 @@ export function applySidekickUpdatesToWidgets(
   }
 
   const updatedWidgets: CanvasWidget[] = [];
+  const spawnedChildren: CanvasWidget[] = [];
+  const maxZBase = allWidgets.reduce((m, item) => Math.max(m, item.z_index), 0);
+  let zNext = maxZBase + 1;
 
   const nextWidgets = allWidgets.map((w) => {
     const upd = patchByWidgetId.get(w.id);
@@ -580,7 +604,47 @@ export function applySidekickUpdatesToWidgets(
       return patched;
     }
 
-    // Fallback for Frame / Image caption
+    // If target is an empty Frame and incoming text is prose (> 60 chars), create a child Text layer INSIDE the Frame
+    // instead of turning the Frame's top header label into a giant paragraph!
+    if (w.type === "frame" && nextContent.length > 60) {
+      const pad = w.style.framePadding ?? 32;
+      const fontSize = 16;
+      const textW = Math.max(240, w.width - pad * 2);
+      const lines = estimateWrappedLines(nextContent, textW - 20, fontSize);
+      const textH = Math.max(48, Math.round(lines * (fontSize * 1.48) + 22));
+      const childText: CanvasWidget = {
+        id: generateUuid(),
+        board_id: w.board_id,
+        parent_frame_id: w.id,
+        type: "text",
+        x: w.x + pad,
+        y: w.y + pad,
+        width: textW,
+        height: textH,
+        rotation: 0,
+        z_index: zNext++,
+        content: nextContent,
+        style: {
+          textColor: "#1c1c1e",
+          fontSize,
+          textAlign: "left",
+        },
+        is_locked: false,
+        created_by: w.created_by,
+        author_name: w.author_name,
+      };
+      spawnedChildren.push(childText);
+      updatedWidgets.push(childText);
+
+      const grownFrame: CanvasWidget = {
+        ...w,
+        height: Math.max(w.height, textH + pad * 2),
+      };
+      updatedWidgets.push(grownFrame);
+      return grownFrame;
+    }
+
+    // Fallback for short Frame title rename / Image caption
     const patched: CanvasWidget = {
       ...w,
       content: nextContent,
@@ -593,7 +657,13 @@ export function applySidekickUpdatesToWidgets(
     return patched;
   });
 
-  return { nextWidgets, updatedWidgets };
+  return {
+    nextWidgets:
+      spawnedChildren.length > 0
+        ? [...nextWidgets, ...spawnedChildren]
+        : nextWidgets,
+    updatedWidgets,
+  };
 }
 
 /**

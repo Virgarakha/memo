@@ -4,10 +4,16 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
 import {
+  canUsePlanFeature,
+  formatCategoryToPlanFeature,
+  type PlanFeatureKey,
+} from "@/lib/plans-and-templates";
+import type { PlanTier } from "@/types/memo";
+import {
   ChevronRight,
-  CircleArrowUp,
   Code2,
   Columns3,
+  Crown,
   FileText,
   GitCompareArrows,
   GitFork,
@@ -154,6 +160,8 @@ const FORMAT_MENU_ENTRIES: FormatMenuEntry[] = [
 
 interface FormatsMenuProps {
   leftOffsetClass?: string;
+  teamPlan?: PlanTier;
+  onRequireUpgrade?: (feature: PlanFeatureKey) => void;
   onSelectPreset: (category: FormatCategoryKey, presetKey: string) => void;
   onGenerateWithSidekicks: (
     category: FormatCategoryKey,
@@ -167,6 +175,8 @@ interface FormatsMenuProps {
 
 export default function FormatsMenu({
   leftOffsetClass = "left-17",
+  teamPlan = "free",
+  onRequireUpgrade,
   onSelectPreset,
   onGenerateWithSidekicks,
   onStartTalktrack,
@@ -183,7 +193,18 @@ export default function FormatsMenu({
     (e) => e.key === hoveredKey && (e.simplePreset || e.templates)
   );
 
+  function checkAndBlockIfLocked(category: FormatCategoryKey): boolean {
+    const gated = formatCategoryToPlanFeature(category);
+    if (gated && !canUsePlanFeature(teamPlan, gated)) {
+      onRequireUpgrade?.(gated);
+      onClose();
+      return true;
+    }
+    return false;
+  }
+
   function handlePrimaryClick(entry: FormatMenuEntry) {
+    if (checkAndBlockIfLocked(entry.key)) return;
     if (entry.key === "talktrack") {
       onStartTalktrack();
       onClose();
@@ -236,6 +257,9 @@ export default function FormatsMenu({
             const hasSubmenu = Boolean(entry.simplePreset || entry.templates);
             const isHovered = hoveredKey === entry.key;
             const IconComp = entry.Icon;
+            const gatedFeature = formatCategoryToPlanFeature(entry.key);
+            const isLocked =
+              gatedFeature !== null && !canUsePlanFeature(teamPlan, gatedFeature);
 
             return (
               <div key={entry.key}>
@@ -252,23 +276,27 @@ export default function FormatsMenu({
                       : "text-[#1c1c1e] hover:bg-[#f1f1ee]"
                   }`}
                 >
-                  <span className="flex items-center gap-3">
+                  <span className="flex items-center gap-3 min-w-0">
                     <IconComp
                       className={`w-4 h-4 shrink-0 ${entry.iconColorClass}`}
                     />
-                    <span>{entry.label}</span>
-                    {entry.upgradeHint && (
-                      <CircleArrowUp className="w-3.5 h-3.5 text-[#c5c7d0] shrink-0" />
-                    )}
-                    {entry.badge && (
-                      <span className="px-2 py-0.5 rounded-[6px] bg-[#f2f2f3] text-[11px] font-semibold text-[#1c1c1e]">
-                        {entry.badge}
+                    <span className="truncate">{entry.label}</span>
+                    {isLocked ? (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                        <Crown className="w-2.5 h-2.5" />
+                        <span>PRO</span>
                       </span>
+                    ) : (
+                      entry.badge && (
+                        <span className="px-2 py-0.5 rounded-[6px] bg-[#f2f2f3] text-[11px] font-semibold text-[#1c1c1e] shrink-0">
+                          {entry.badge}
+                        </span>
+                      )
                     )}
                   </span>
 
                   {hasSubmenu && (
-                    <ChevronRight className="w-3.5 h-3.5 text-[#222428]" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#222428] shrink-0" />
                   )}
                 </button>
               </div>
@@ -330,6 +358,7 @@ export default function FormatsMenu({
               <button
                 type="button"
                 onClick={() => {
+                  if (checkAndBlockIfLocked(activeSubmenuEntry.key)) return;
                   onSelectPreset(
                     activeSubmenuEntry.key,
                     activeSubmenuEntry.simplePreset!.key
@@ -355,6 +384,7 @@ export default function FormatsMenu({
                       key={tpl.key}
                       type="button"
                       onClick={() => {
+                        if (checkAndBlockIfLocked(activeSubmenuEntry.key)) return;
                         onSelectPreset(activeSubmenuEntry.key, tpl.key);
                         onClose();
                       }}
@@ -372,11 +402,27 @@ export default function FormatsMenu({
                 <div className="my-1.5 border-t border-[#ececec] mx-2" />
                 <button
                   type="button"
-                  onClick={() => setSidekicksTarget(activeSubmenuEntry.key)}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-[11px] text-[13.5px] font-normal text-[#1c1c1e] hover:bg-[#f1f1ee] transition cursor-pointer"
+                  onClick={() => {
+                    if (checkAndBlockIfLocked(activeSubmenuEntry.key)) return;
+                    if (!canUsePlanFeature(teamPlan, "ai_structured_generation")) {
+                      onRequireUpgrade?.("ai_structured_generation");
+                      onClose();
+                      return;
+                    }
+                    setSidekicksTarget(activeSubmenuEntry.key);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[11px] text-[13.5px] font-normal text-[#1c1c1e] hover:bg-[#f1f1ee] transition cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4 text-[#222428] shrink-0" />
-                  <span>Create with Sidekicks</span>
+                  <span className="flex items-center gap-3">
+                    <Sparkles className="w-4 h-4 text-[#222428] shrink-0" />
+                    <span>Create with Sidekicks</span>
+                  </span>
+                  {!canUsePlanFeature(teamPlan, "ai_structured_generation") && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                      <Crown className="w-2.5 h-2.5" />
+                      <span>PRO</span>
+                    </span>
+                  )}
                 </button>
               </>
             )}

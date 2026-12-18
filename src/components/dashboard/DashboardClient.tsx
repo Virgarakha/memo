@@ -8,8 +8,10 @@ import { createClient } from "@/lib/supabase/client";
 import { copyTextSafe, generateUuid } from "@/lib/id";
 import { BOARD_TEMPLATES } from "@/lib/templates";
 import {
+  canUsePlanFeature,
   cloneTemplateWidgetsForBoard,
   formatRupiah,
+  getPlanUpgradeReason,
   parsePortableTemplateJson,
 } from "@/lib/plans-and-templates";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
@@ -23,7 +25,6 @@ import type {
   Board,
   CanvasWidget,
   MarketplaceTemplate,
-  PaymentOrder,
   PlanTier,
   Profile,
   Space,
@@ -159,63 +160,35 @@ export default function DashboardClient({
   const [showTeamMembersModal, setShowTeamMembersModal] = useState(false);
   const [showCreatorPayoutModal, setShowCreatorPayoutModal] = useState(false);
 
-  // Auto-verify payment order when returning from hosted Midtrans Snap / Stripe Checkout URL (?verify_order=<uuid>)
+  // Auto-sync team plans from Supabase when tab regains focus (plans are managed exclusively via Supabase)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const verifyOrderId = params.get("verify_order");
-    if (!verifyOrderId) return;
-
     let cancelled = false;
-    async function verifyReturnedOrder(orderId: string) {
-      try {
-        const res = await fetch("/api/payments/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderId }),
-        });
-        const data = (await res.json()) as {
-          paid?: boolean;
-          order?: PaymentOrder;
-        };
-        if (!cancelled && data.paid && data.order) {
-          const settled = data.order;
-          if (
-            settled.order_type === "plan_subscription" &&
-            settled.team_id &&
-            settled.target_plan
-          ) {
-            setTeams((prev) =>
-              prev.map((t) =>
-                t.id === settled.team_id
-                  ? { ...t, plan: settled.target_plan! }
-                  : t
-              )
-            );
-            setToastMsg(
-              `Pembayaran berhasil! Paket ${settled.target_plan.toUpperCase()} telah aktif ✓`
-            );
-          } else if (
-            settled.order_type === "template_purchase" &&
-            settled.template_id
-          ) {
-            setPurchasedIds((prev) => new Set([...prev, settled.template_id!]));
-            setToastMsg(
-              `Pembayaran template "${settled.template_title}" berhasil diverifikasi ✓`
-            );
-          }
-          window.history.replaceState({}, "", window.location.pathname);
-        }
-      } catch {
-        // Ignore transient network errors
-      }
+
+    async function syncTeamPlansFromSupabase() {
+      const { data } = await supabase.from("teams").select("id, plan");
+      if (cancelled || !data) return;
+      const planMap = new Map(
+        data.map((row) => [row.id, (row.plan || "free") as PlanTier])
+      );
+      setTeams((prev) =>
+        prev.map((t) => {
+          const dbPlan = planMap.get(t.id);
+          return dbPlan && dbPlan !== t.plan ? { ...t, plan: dbPlan } : t;
+        })
+      );
     }
 
-    void verifyReturnedOrder(verifyOrderId);
+    function onFocus() {
+      void syncTeamPlansFromSupabase();
+    }
+
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
     };
-  }, []);
+  }, [supabase]);
 
   // Card menus & inline rename
   const [openMenuBoardId, setOpenMenuBoardId] = useState<string | null>(null);
@@ -699,6 +672,15 @@ export default function DashboardClient({
   async function handleCreateSpace(e: React.FormEvent) {
     e.preventDefault();
     if (!activeTeam || !newSpaceName.trim()) return;
+    if (
+      !canUsePlanFeature(activePlan, "unlimited_spaces") &&
+      teamSpaces.length >= 1
+    ) {
+      setShowNewSpaceModal(false);
+      setPricingHighlightReason(getPlanUpgradeReason("unlimited_spaces"));
+      setShowPricingModal(true);
+      return;
+    }
     const { data } = await supabase
       .from("spaces")
       .insert({
@@ -1152,7 +1134,19 @@ export default function DashboardClient({
               </span>
               <button
                 type="button"
-                onClick={() => setShowNewSpaceModal(true)}
+                onClick={() => {
+                  if (
+                    !canUsePlanFeature(activePlan, "unlimited_spaces") &&
+                    teamSpaces.length >= 1
+                  ) {
+                    setPricingHighlightReason(
+                      getPlanUpgradeReason("unlimited_spaces")
+                    );
+                    setShowPricingModal(true);
+                    return;
+                  }
+                  setShowNewSpaceModal(true);
+                }}
                 title="Buat Space Baru"
                 className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-indigo-600 transition cursor-pointer"
               >
@@ -2084,6 +2078,13 @@ export default function DashboardClient({
                   : [saved, ...prev];
               });
               showToast(`Template "${saved.title}" dipublikasikan!`);
+            }}
+            onOpenUpgrade={() => {
+              setPublishModalTarget(null);
+              setPricingHighlightReason(
+                getPlanUpgradeReason("sell_paid_template")
+              );
+              setShowPricingModal(true);
             }}
             onClose={() => setPublishModalTarget(null)}
           />

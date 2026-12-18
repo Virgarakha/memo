@@ -49,6 +49,19 @@ interface LaserPoint {
   t: number;
 }
 
+function resolveFontCss(family?: WidgetStyle["fontFamily"]): string {
+  switch (family) {
+    case "display":
+      return "var(--font-miro-display)";
+    case "hand":
+      return "var(--font-caveat), cursive";
+    case "mono":
+      return "var(--font-jetbrains-mono), monospace";
+    default:
+      return "var(--font-miro-ui)";
+  }
+}
+
 export default function SlidePresentationOverlay({
   boardTitle,
   frames,
@@ -107,7 +120,11 @@ export default function SlidePresentationOverlay({
   // Track browser fullscreen state
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (fs) {
+        setShowFilmstrip(false);
+      }
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
@@ -212,7 +229,7 @@ export default function SlidePresentationOverlay({
 
     const inSlideIds = new Set<string>();
     const nonConnectors = allWidgets.filter(
-      (w) => w.type !== "frame" && w.type !== "connector"
+      (w) => w.type !== "frame" && w.type !== "connector" && !w.style.hidden
     );
 
     for (const w of nonConnectors) {
@@ -229,7 +246,9 @@ export default function SlidePresentationOverlay({
       }
     }
 
-    const connectors = allWidgets.filter((w) => w.type === "connector");
+    const connectors = allWidgets.filter(
+      (w) => w.type === "connector" && !w.style.hidden
+    );
     for (const c of connectors) {
       if (c.parent_frame_id === activeFrame.id) {
         inSlideIds.add(c.id);
@@ -266,16 +285,18 @@ export default function SlidePresentationOverlay({
 
   const slideW = Math.max(240, activeFrame.width);
   const slideH = Math.max(180, activeFrame.height);
-  const padX = 88;
-  const padY = showFilmstrip ? 200 : 104;
+  const padX = isFullscreen ? 0 : 88;
+  const padY = isFullscreen ? 0 : showFilmstrip ? 200 : 104;
   const slideScale = Math.max(
     0.15,
     Math.min(
       (stageSize.width - padX) / slideW,
       (stageSize.height - padY) / slideH,
-      2.4
+      isFullscreen ? 6 : 2.4
     )
   );
+  const progressPercent =
+    ((currentIndex + 1) / Math.max(1, frames.length)) * 100;
 
   function handleSlidePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!laserEnabled) return;
@@ -296,115 +317,119 @@ export default function SlidePresentationOverlay({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-[#0d1017] text-white flex flex-col select-none"
+      className="fixed inset-0 z-50 bg-black text-white flex flex-col select-none"
     >
-      {/* Top Miro Presentation Header */}
-      <header className="h-13 px-5 border-b border-white/10 bg-[#121621]/90 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
-            m
-          </div>
-          <span className="text-xs font-semibold text-slate-400 truncate max-w-[180px]">
-            {boardTitle}
-          </span>
-          <span className="text-slate-600">/</span>
-          <span className="text-xs font-bold text-white truncate">
-            {activeFrame.content || `Slide ${currentIndex + 1}`}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Presenter Clock */}
-          <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] font-mono text-slate-300">
-            <Clock className="w-3 h-3 text-amber-300" />
-            <span>
-              {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
-              {String(elapsedSec % 60).padStart(2, "0")}
+      {/* Top Presentation Header (Hidden completely in Fullscreen Mode) */}
+      {!isFullscreen && (
+        <header className="h-13 px-5 border-b border-white/10 bg-[#080808] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-[#ffd02f] text-black font-black text-xs flex items-center justify-center shrink-0">
+              m
+            </div>
+            <span className="text-xs font-semibold text-neutral-400 truncate max-w-[180px]">
+              {boardTitle}
+            </span>
+            <span className="text-neutral-600">/</span>
+            <span className="text-xs font-bold text-white truncate">
+              {activeFrame.content || `Slide ${currentIndex + 1}`}
             </span>
           </div>
 
-          {/* Laser Pointer Toggle (L) */}
-          <button
-            type="button"
-            onClick={() => {
-              setLaserEnabled((v) => !v);
-              setLaserTrail([]);
-            }}
-            title="Laser Pointer (L)"
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-              laserEnabled
-                ? "bg-rose-600 text-white shadow-sm shadow-rose-600/40"
-                : "bg-white/5 hover:bg-white/10 text-slate-300"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Laser</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Presenter Clock */}
+            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] font-mono text-neutral-300">
+              <Clock className="w-3 h-3 text-[#ffd02f]" />
+              <span>
+                {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
+                {String(elapsedSec % 60).padStart(2, "0")}
+              </span>
+            </div>
 
-          {/* All Slides Overview Strip Toggle (G) */}
-          <button
-            type="button"
-            onClick={() => setShowFilmstrip((v) => !v)}
-            title="Daftar Slide (G)"
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
-              showFilmstrip
-                ? "bg-indigo-600 text-white"
-                : "bg-white/5 hover:bg-white/10 text-slate-300"
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Slides</span>
-          </button>
+            {/* Laser Pointer Toggle (L) */}
+            <button
+              type="button"
+              onClick={() => {
+                setLaserEnabled((v) => !v);
+                setLaserTrail([]);
+              }}
+              title="Laser Pointer (L)"
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                laserEnabled
+                  ? "bg-rose-600 text-white shadow-sm shadow-rose-600/40"
+                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Laser</span>
+            </button>
 
-          {/* Browser Fullscreen Toggle (F) */}
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            title="Fullscreen (F)"
-            className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 transition cursor-pointer"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
-            ) : (
-              <Maximize2 className="w-4 h-4" />
-            )}
-          </button>
+            {/* All Slides Overview Strip Toggle (G) */}
+            <button
+              type="button"
+              onClick={() => setShowFilmstrip((v) => !v)}
+              title="Daftar Slide (G)"
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                showFilmstrip
+                  ? "bg-white text-black"
+                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Slides</span>
+            </button>
 
-          {/* Exit Presentation Mode (Esc) */}
-          <button
-            type="button"
-            onClick={handleClose}
-            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-            Exit
-          </button>
-        </div>
-      </header>
+            {/* Browser Fullscreen Toggle (F) */}
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              title="Fullscreen (F)"
+              className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-neutral-300 transition cursor-pointer"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+
+            {/* Exit Presentation Mode (Esc) */}
+            <button
+              type="button"
+              onClick={handleClose}
+              className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Exit
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* Main Dedicated Slide Theater Stage */}
       <div
         ref={stageAreaRef}
-        className="relative flex-1 flex items-center justify-center overflow-hidden"
+        className="relative flex-1 bg-black flex items-center justify-center overflow-hidden"
       >
-        {/* Left Previous Slide Edge Button */}
-        <button
-          type="button"
-          disabled={currentIndex === 0}
-          onClick={goPrev}
-          title="Previous Slide (←)"
-          className="absolute left-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
+        {/* Left Previous Slide Edge Button (Hidden in Fullscreen Mode) */}
+        {!isFullscreen && (
+          <button
+            type="button"
+            disabled={currentIndex === 0}
+            onClick={goPrev}
+            title="Previous Slide (←)"
+            className="absolute left-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+        )}
 
-        {/* Scaled Standalone Slide Page Box (Clips strictly to active Slide bounds — NO outer canvas!) */}
+        {/* Scaled Standalone Slide Page Box */}
         <AnimatePresence mode="wait">
           <motion.div
             key={activeFrame.id}
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ opacity: 0, scale: isFullscreen ? 0.99 : 0.96, y: isFullscreen ? 0 : 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: -6 }}
+            exit={{ opacity: 0, scale: isFullscreen ? 0.99 : 0.97, y: isFullscreen ? 0 : -6 }}
             transition={{ type: "spring", stiffness: 420, damping: 32 }}
             style={{
               width: slideW * slideScale,
@@ -412,19 +437,24 @@ export default function SlidePresentationOverlay({
             }}
             className="relative flex items-center justify-center"
           >
-          <div
-            onPointerMove={handleSlidePointerMove}
-            style={{
-              width: slideW,
-              height: slideH,
-              backgroundColor: activeFrame.style.fill || "#ffffff",
-              transform: `scale(${slideScale})`,
-              transformOrigin: "top left",
-            }}
-            className={`absolute left-0 top-0 rounded-2xl shadow-[0_28px_90px_rgba(0,0,0,0.75)] overflow-hidden text-slate-900 ${
-              laserEnabled ? "cursor-crosshair" : "cursor-default"
-            }`}
-          >
+            <div
+              onPointerMove={handleSlidePointerMove}
+              style={{
+                width: slideW,
+                height: slideH,
+                borderRadius: isFullscreen
+                  ? 0
+                  : (activeFrame.style.borderRadius ?? 16),
+                backgroundColor: activeFrame.style.fill || "#ffffff",
+                transform: `scale(${slideScale})`,
+                transformOrigin: "top left",
+              }}
+              className={`absolute left-0 top-0 overflow-hidden text-neutral-900 ${
+                isFullscreen
+                  ? ""
+                  : "shadow-[0_28px_90px_rgba(0,0,0,0.9)]"
+              } ${laserEnabled ? "cursor-crosshair" : "cursor-default"}`}
+            >
             {/* Shifted Coordinate Space so all Slide children render at exact relative positions */}
             <div
               style={{
@@ -443,14 +473,7 @@ export default function SlidePresentationOverlay({
                   (w.created_by ? w.created_by !== currentUserId : true);
 
                 if (w.type === "sticky") {
-                  const fontCss =
-                    w.style.fontFamily === "display"
-                      ? "var(--font-miro-display)"
-                      : w.style.fontFamily === "hand"
-                        ? "var(--font-caveat), cursive"
-                        : w.style.fontFamily === "mono"
-                          ? "var(--font-jetbrains-mono), monospace"
-                          : "var(--font-miro-ui)";
+                  const fontCss = resolveFontCss(w.style.fontFamily);
                   return (
                     <div
                       key={w.id}
@@ -557,10 +580,12 @@ export default function SlidePresentationOverlay({
                         )}
                       </svg>
                       <div
-                        className="relative z-10 w-full px-4 text-center font-semibold"
+                        className="relative z-10 w-full px-4 font-semibold"
                         style={{
-                          color: w.style.textColor || "#1e1b4b",
+                          color: w.style.textColor || "#1c1c1e",
                           fontSize: w.style.fontSize || 15,
+                          fontFamily: resolveFontCss(w.style.fontFamily),
+                          textAlign: w.style.textAlign || "center",
                         }}
                       >
                         <span className="whitespace-pre-wrap break-words">
@@ -580,10 +605,12 @@ export default function SlidePresentationOverlay({
                         top: w.y,
                         width: w.width,
                         minHeight: w.height,
-                        color: w.style.textColor || "#0f172a",
+                        color: w.style.textColor || "#1c1c1e",
                         fontSize: w.style.fontSize || 22,
+                        fontFamily: resolveFontCss(w.style.fontFamily),
+                        textAlign: w.style.textAlign || "left",
                       }}
-                      className="absolute p-1.5 font-bold"
+                      className="absolute p-1.5 font-semibold leading-relaxed"
                     >
                       <div className="whitespace-pre-wrap break-words">
                         {w.content}
@@ -764,21 +791,62 @@ export default function SlidePresentationOverlay({
           </motion.div>
         </AnimatePresence>
 
-        {/* Right Next Slide Edge Button */}
-        <button
-          type="button"
-          disabled={currentIndex >= frames.length - 1}
-          onClick={goNext}
-          title="Next Slide (→ / Space)"
-          className="absolute right-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
-        >
-          <ChevronRight className="w-5 h-5" />
-        </button>
+        {/* Right Next Slide Edge Button (Hidden in Fullscreen Mode) */}
+        {!isFullscreen && (
+          <button
+            type="button"
+            disabled={currentIndex >= frames.length - 1}
+            onClick={goNext}
+            title="Next Slide (→ / Space)"
+            className="absolute right-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        )}
+
+        {/* Fullscreen Minimal Bottom Controls + Slide Progress ONLY */}
+        {isFullscreen && (
+          <div className="absolute inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center">
+            <div className="pointer-events-auto mb-3 px-2 py-1 rounded-full bg-black/80 backdrop-blur-md border border-white/15 shadow-2xl flex items-center gap-1.5 text-xs text-white">
+              <button
+                type="button"
+                disabled={currentIndex === 0}
+                onClick={goPrev}
+                title="Previous (←)"
+                className="w-7 h-7 rounded-full hover:bg-white/15 disabled:opacity-30 flex items-center justify-center transition cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <span className="px-2 font-mono text-[11.5px] font-bold text-white/95">
+                {currentIndex + 1} / {frames.length}
+              </span>
+
+              <button
+                type="button"
+                disabled={currentIndex >= frames.length - 1}
+                onClick={goNext}
+                title="Next (→ / Space)"
+                className="w-7 h-7 rounded-full hover:bg-white/15 disabled:opacity-30 flex items-center justify-center transition cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Fullscreen Bottom Slide Progress Line */}
+            <div className="w-full h-1 bg-white/12">
+              <div
+                style={{ width: `${progressPercent}%` }}
+                className="h-full bg-white transition-all duration-200"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Optional Slide Filmstrip Drawer */}
-      {showFilmstrip && (
-        <div className="px-6 py-2.5 bg-[#121621] border-t border-white/10 flex items-center gap-3 overflow-x-auto shrink-0">
+      {/* Optional Slide Filmstrip Drawer (Only outside Fullscreen) */}
+      {!isFullscreen && showFilmstrip && (
+        <div className="px-6 py-2.5 bg-[#080808] border-t border-white/10 flex items-center gap-3 overflow-x-auto shrink-0">
           {frames.map((f, idx) => {
             const active = idx === currentIndex;
             return (
@@ -788,8 +856,8 @@ export default function SlidePresentationOverlay({
                 onClick={() => setCurrentIndex(idx)}
                 className={`px-3.5 py-2 rounded-xl border text-left shrink-0 w-44 transition cursor-pointer ${
                   active
-                    ? "bg-indigo-600/30 border-indigo-400 text-white"
-                    : "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10 hover:text-white"
+                    ? "bg-white/15 border-white text-white"
+                    : "bg-white/[0.04] border-white/10 text-neutral-400 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">
@@ -804,43 +872,42 @@ export default function SlidePresentationOverlay({
         </div>
       )}
 
-      {/* Bottom Presenter Control Dock + Progress Bar */}
-      <footer className="h-12 px-6 bg-[#121621]/95 border-t border-white/10 flex items-center justify-between text-xs shrink-0 relative">
-        <div
-          style={{
-            width: `${((currentIndex + 1) / Math.max(1, frames.length)) * 100}%`,
-          }}
-          className="absolute left-0 top-0 h-0.5 bg-indigo-500 transition-all duration-200"
-        />
+      {/* Bottom Presenter Control Dock + Progress Bar (Only outside Fullscreen) */}
+      {!isFullscreen && (
+        <footer className="h-12 px-6 bg-[#080808] border-t border-white/10 flex items-center justify-between text-xs shrink-0 relative">
+          <div
+            style={{ width: `${progressPercent}%` }}
+            className="absolute left-0 top-0 h-0.5 bg-white transition-all duration-200"
+          />
 
-        <span className="text-slate-400 text-[11px] hidden sm:inline">
-          Gunakan tombol <strong>← / →</strong> atau <strong>Spasi</strong>{" "}
-          untuk navigasi • <strong>L</strong> Laser • <strong>Esc</strong>{" "}
-          Keluar
-        </span>
-
-        <div className="flex items-center gap-2 mx-auto sm:mx-0">
-          <button
-            type="button"
-            disabled={currentIndex === 0}
-            onClick={goPrev}
-            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
-          >
-            ← Prev
-          </button>
-          <span className="px-3 py-1 rounded-lg bg-white/5 font-mono font-bold text-amber-300">
-            {currentIndex + 1} / {frames.length}
+          <span className="text-neutral-400 text-[11px] hidden sm:inline">
+            <strong>← / →</strong> Navigasi • <strong>F</strong> Fullscreen •{" "}
+            <strong>L</strong> Laser • <strong>Esc</strong> Keluar
           </span>
-          <button
-            type="button"
-            disabled={currentIndex >= frames.length - 1}
-            onClick={goNext}
-            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
-          >
-            Next →
-          </button>
-        </div>
-      </footer>
+
+          <div className="flex items-center gap-2 mx-auto sm:mx-0">
+            <button
+              type="button"
+              disabled={currentIndex === 0}
+              onClick={goPrev}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
+            >
+              ← Prev
+            </button>
+            <span className="px-3 py-1 rounded-lg bg-white/[0.06] font-mono font-bold text-[#ffd02f]">
+              {currentIndex + 1} / {frames.length}
+            </span>
+            <button
+              type="button"
+              disabled={currentIndex >= frames.length - 1}
+              onClick={goNext}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
+            >
+              Next →
+            </button>
+          </div>
+        </footer>
+      )}
     </motion.div>
   );
 }

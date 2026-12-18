@@ -129,7 +129,7 @@ export default function NotificationBell({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative flex items-center shrink-0">
       <button
         type="button"
         onClick={() => {

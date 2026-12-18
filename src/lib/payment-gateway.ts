@@ -5,9 +5,19 @@ import type { PaymentOrder } from "@/types/memo";
 
 export const CREATOR_PLATFORM_FEE_RATE = 0.1; // 10% platform fee, 90% net to creator
 
-export type PaymentChannel = "QRIS" | "BCA_VA" | "MANDIRI_VA" | "CARD" | "STRIPE";
+export type PaymentChannel =
+  | "XENDIT_INVOICE"
+  | "QRIS"
+  | "BCA_VA"
+  | "MANDIRI_VA"
+  | "EWALLET"
+  | "CARD"
+  | "STRIPE";
 
 export interface GatewayCapabilityInfo {
+  xenditConfigured: boolean;
+  xenditProduction: boolean;
+  xenditWebhookTokenConfigured: boolean;
   midtransConfigured: boolean;
   midtransProduction: boolean;
   midtransClientKey: string | null;
@@ -16,9 +26,17 @@ export interface GatewayCapabilityInfo {
 }
 
 export function getGatewayCapabilities(): GatewayCapabilityInfo {
+  const xenditSecretKey = process.env.XENDIT_SECRET_KEY?.trim() || "";
+  const xenditWebhookToken =
+    process.env.XENDIT_WEBHOOK_VERIFICATION_TOKEN?.trim() || "";
   const midtransServerKey = process.env.MIDTRANS_SERVER_KEY?.trim() || "";
   const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim() || "";
   return {
+    xenditConfigured: Boolean(xenditSecretKey),
+    xenditProduction:
+      Boolean(xenditSecretKey) &&
+      !xenditSecretKey.startsWith("xnd_development_"),
+    xenditWebhookTokenConfigured: Boolean(xenditWebhookToken),
     midtransConfigured: Boolean(midtransServerKey),
     midtransProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
     midtransClientKey:
@@ -69,6 +87,202 @@ export function buildVirtualAccountNumber(
     .join("");
   const prefix = channel === "MANDIRI_VA" ? "89022" : "88081";
   return `${prefix}${hashDigits}`;
+}
+
+/**
+ * Calls official Xendit Invoices v2 API (`POST https://api.xendit.co/v2/invoices`)
+ * using `XENDIT_SECRET_KEY` (`xnd_development_...` or `xnd_production_...`).
+ */
+export async function createXenditInvoiceSession(params: {
+  orderCode: string;
+  grossAmountIdr: number;
+  itemName: string;
+  category: "PLAN_SUBSCRIPTION" | "MARKETPLACE_TEMPLATE";
+  customerName: string;
+  customerEmail: string;
+  channel: PaymentChannel;
+  successUrl: string;
+  failureUrl: string;
+}): Promise<{
+  invoiceId: string;
+  invoiceUrl: string;
+  vaNumber: string | null;
+}> {
+  const secretKey = process.env.XENDIT_SECRET_KEY?.trim();
+  if (!secretKey) {
+    throw new Error("XENDIT_SECRET_KEY belum dikonfigurasi.");
+  }
+
+  const preferredMethods: string[] | undefined =
+    params.channel === "QRIS"
+      ? ["QRIS"]
+      : params.channel === "BCA_VA"
+        ? ["BCA"]
+        : params.channel === "MANDIRI_VA"
+          ? ["MANDIRI", "BNI", "BRI", "PERMATA"]
+          : params.channel === "EWALLET"
+            ? ["OVO", "DANA", "SHOPEEPAY", "LINKAJA"]
+            : params.channel === "CARD"
+              ? ["CREDIT_CARD"]
+              : undefined;
+
+  const authHeader = Buffer.from(`${secretKey}:`).toString("base64");
+  const basePayload = {
+    external_id: params.orderCode,
+    amount: Math.max(1000, Math.round(params.grossAmountIdr)),
+    currency: "IDR",
+    description: params.itemName,
+    invoice_duration: 86400,
+    customer: {
+      given_names: params.customerName.slice(0, 60) || "Memo Collaborator",
+      email: params.customerEmail,
+    },
+    customer_notification_preference: {
+      invoice_created: ["email"],
+      invoice_paid: ["email"],
+    },
+    success_redirect_url: params.successUrl,
+    failure_redirect_url: params.failureUrl,
+    items: [
+      {
+        name: params.itemName.slice(0, 80),
+        quantity: 1,
+        price: Math.max(1000, Math.round(params.grossAmountIdr)),
+        category: params.category,
+      },
+    ],
+  };
+
+  interface XenditInvoiceResponse {
+    id?: string;
+    invoice_url?: string;
+    error_code?: string;
+    message?: string;
+    available_banks?: Array<{
+      bank_code?: string;
+      bank_account_number?: string;
+    }>;
+  }
+
+  async function requestInvoice(
+    withMethods?: string[]
+  ): Promise<{ ok: boolean; status: number; data: XenditInvoiceResponse }> {
+    const res = await fetch("https://api.xendit.co/v2/invoices", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Basic ${authHeader}`,
+      },
+      body: JSON.stringify(
+        withMethods && withMethods.length > 0
+          ? { ...basePayload, payment_methods: withMethods }
+          : basePayload
+      ),
+    });
+    const data = (await res.json()) as XenditInvoiceResponse;
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  let attempt = await requestInvoice(preferredMethods);
+  // Fallback without payment_methods filter if a specific channel isn't activated on the merchant's Xendit account yet
+  if (
+    !attempt.ok &&
+    preferredMethods &&
+    preferredMethods.length > 0 &&
+    attempt.status === 400
+  ) {
+    attempt = await requestInvoice(undefined);
+  }
+
+  if (!attempt.ok || !attempt.data.id || !attempt.data.invoice_url) {
+    throw new Error(
+      attempt.data.message ||
+        `Xendit Invoice API error (${attempt.status}).`
+    );
+  }
+
+  const matchedVa =
+    attempt.data.available_banks?.find((b) =>
+      params.channel === "BCA_VA"
+        ? b.bank_code === "BCA"
+        : params.channel === "MANDIRI_VA"
+          ? b.bank_code === "MANDIRI"
+          : Boolean(b.bank_account_number)
+    )?.bank_account_number || null;
+
+  return {
+    invoiceId: attempt.data.id,
+    invoiceUrl: attempt.data.invoice_url,
+    vaNumber: matchedVa,
+  };
+}
+
+/**
+ * Queries official Xendit Invoices v2 API (`GET https://api.xendit.co/v2/invoices/{invoice_id}`)
+ * to verify real-time `PAID` / `SETTLED` / `EXPIRED` status.
+ */
+export async function fetchXenditInvoiceStatus(
+  invoiceId: string | null | undefined,
+  orderCode: string
+): Promise<{
+  paid: boolean;
+  expired: boolean;
+  rawStatus: string;
+  invoiceId: string | null;
+}> {
+  const secretKey = process.env.XENDIT_SECRET_KEY?.trim();
+  if (!secretKey) {
+    throw new Error("XENDIT_SECRET_KEY belum dikonfigurasi.");
+  }
+
+  const authHeader = Buffer.from(`${secretKey}:`).toString("base64");
+  const endpoint = invoiceId
+    ? `https://api.xendit.co/v2/invoices/${encodeURIComponent(invoiceId)}`
+    : `https://api.xendit.co/v2/invoices?external_id=${encodeURIComponent(orderCode)}`;
+
+  const res = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Basic ${authHeader}`,
+    },
+    cache: "no-store",
+  });
+
+  interface XenditStatusDoc {
+    id?: string;
+    status?: string;
+  }
+
+  const parsed = (await res.json()) as XenditStatusDoc | XenditStatusDoc[];
+  const doc = Array.isArray(parsed) ? parsed[0] : parsed;
+  const rawStatus = (doc?.status || "PENDING").toUpperCase();
+  const paid = rawStatus === "PAID" || rawStatus === "SETTLED";
+  const expired = rawStatus === "EXPIRED";
+
+  return {
+    paid,
+    expired,
+    rawStatus,
+    invoiceId: doc?.id || invoiceId || null,
+  };
+}
+
+/**
+ * Verifies official Xendit Webhook `x-callback-token` header using constant-time comparison.
+ */
+export function verifyXenditWebhookToken(
+  callbackTokenHeader: string | null
+): boolean {
+  const expectedToken =
+    process.env.XENDIT_WEBHOOK_VERIFICATION_TOKEN?.trim() || "";
+  if (!expectedToken || !callbackTokenHeader) return false;
+
+  const bufExpected = Buffer.from(expectedToken, "utf8");
+  const bufIncoming = Buffer.from(callbackTokenHeader.trim(), "utf8");
+  if (bufExpected.length !== bufIncoming.length) return false;
+  return crypto.timingSafeEqual(bufExpected, bufIncoming);
 }
 
 /**

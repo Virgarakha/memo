@@ -253,8 +253,16 @@ export function serializeBoardToSvg(
   widgets: CanvasWidget[],
   bgColor = "#fbfaf8"
 ): { svg: string; width: number; height: number } {
-  const map = new Map(widgets.map((w) => [w.id, w]));
-  if (widgets.length === 0) {
+  const fullMap = new Map(widgets.map((w) => [w.id, w]));
+  const visibleWidgets = widgets.filter((w) => {
+    if (w.style.hidden) return false;
+    if (w.parent_frame_id && fullMap.get(w.parent_frame_id)?.style.hidden) {
+      return false;
+    }
+    return true;
+  });
+  const map = new Map(visibleWidgets.map((w) => [w.id, w]));
+  if (visibleWidgets.length === 0) {
     const emptySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720"><rect width="1200" height="720" fill="${bgColor}"/><text x="600" y="360" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#64748b">${escapeXml(title)} (Empty Board)</text></svg>`;
     return { svg: emptySvg, width: 1200, height: 720 };
   }
@@ -264,7 +272,7 @@ export function serializeBoardToSvg(
   let maxX = -Infinity;
   let maxY = -Infinity;
 
-  for (const w of widgets) {
+  for (const w of visibleWidgets) {
     const b = getWidgetBounds(w, map);
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y - (w.type === "frame" ? 30 : 0));
@@ -278,7 +286,7 @@ export function serializeBoardToSvg(
   const vw = Math.max(600, Math.ceil(maxX - minX + pad * 2));
   const vh = Math.max(400, Math.ceil(maxY - minY + pad * 2));
 
-  const sorted = [...widgets].sort((a, b) => {
+  const sorted = [...visibleWidgets].sort((a, b) => {
     if (a.type === "frame" && b.type !== "frame") return -1;
     if (a.type !== "frame" && b.type === "frame") return 1;
     return a.z_index - b.z_index;

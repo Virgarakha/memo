@@ -1,13 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import type { CanvasWidget, WidgetStyle } from "@/types/memo";
+import type { CanvasWidget, PlanTier, WidgetStyle } from "@/types/memo";
+import {
+  canUsePlanFeature,
+  type PlanFeatureKey,
+} from "@/lib/plans-and-templates";
 import { generateUuid } from "@/lib/id";
 import {
   ArrowLeft,
   ArrowRight,
   CheckSquare,
   Columns3,
+  Crown,
   ExternalLink,
   FileText,
   GitCompareArrows,
@@ -33,6 +38,8 @@ import {
 interface FormatWidgetRendererProps {
   widget: CanvasWidget;
   canEdit: boolean;
+  teamPlan?: PlanTier;
+  onRequireUpgrade?: (feature: PlanFeatureKey) => void;
   isSelected: boolean;
   peerSelectionColor?: string;
   isPlayingTalktrack?: boolean;
@@ -81,6 +88,8 @@ function stopCanvasEvents(e: React.SyntheticEvent) {
 export default function FormatWidgetRenderer({
   widget,
   canEdit,
+  teamPlan = "free",
+  onRequireUpgrade,
   isSelected,
   peerSelectionColor,
   isPlayingTalktrack,
@@ -854,6 +863,8 @@ export default function FormatWidgetRenderer({
     };
     const screenIdx = Math.min(data.screens.length - 1, data.activeScreen || 0);
     const screen = data.screens[screenIdx] ?? data.screens[0];
+    const prototypeLockedOnPlan = !canUsePlanFeature(teamPlan, "prototype");
+    const canEditPrototype = editable && !prototypeLockedOnPlan;
 
     return (
       <div
@@ -872,6 +883,23 @@ export default function FormatWidgetRenderer({
           "bg-violet-100",
           "text-violet-700",
           "Prototype"
+        )}
+
+        {editable && prototypeLockedOnPlan && (
+          <button
+            type="button"
+            onPointerDown={stopCanvasEvents}
+            onClick={() => onRequireUpgrade?.("prototype")}
+            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border-b border-amber-200 flex items-center justify-between gap-2 text-[10.5px] font-bold text-amber-900 transition cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1 truncate">
+              <Crown className="w-3 h-3 text-amber-600 shrink-0" />
+              <span>Edit Prototype terkunci di Paket Free</span>
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-[#050038] text-[#ffd02f] text-[9.5px] shrink-0">
+              Upgrade
+            </span>
+          </button>
         )}
 
         {/* Screen Tabs */}
@@ -904,6 +932,10 @@ export default function FormatWidgetRenderer({
             <button
               type="button"
               onClick={() => {
+                if (prototypeLockedOnPlan) {
+                  onRequireUpgrade?.("prototype");
+                  return;
+                }
                 const nextScreens = [
                   ...data.screens,
                   {
@@ -941,7 +973,7 @@ export default function FormatWidgetRenderer({
               <p className="text-[10px] uppercase tracking-wider opacity-75 font-bold">
                 {data.appName}
               </p>
-              {editable ? (
+              {canEditPrototype ? (
                 <input
                   type="text"
                   value={screen.hero}
@@ -970,7 +1002,7 @@ export default function FormatWidgetRenderer({
                   key={iIdx}
                   className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-medium text-slate-700"
                 >
-                  {editable ? (
+                  {canEditPrototype ? (
                     <input
                       type="text"
                       value={it}
@@ -1635,25 +1667,37 @@ export default function FormatWidgetRenderer({
             <select
               disabled={!editable}
               value={data.targetFormat}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextFmt = e.target.value as
+                  | "table"
+                  | "doc"
+                  | "prototype";
+                if (
+                  nextFmt === "prototype" &&
+                  !canUsePlanFeature(teamPlan, "prototype")
+                ) {
+                  onRequireUpgrade?.("prototype");
+                  return;
+                }
                 onUpdateWidget(widget.id, {
                   style: {
                     ...widget.style,
                     flowData: {
                       ...data,
-                      targetFormat: e.target.value as
-                        | "table"
-                        | "doc"
-                        | "prototype",
+                      targetFormat: nextFmt,
                     },
                   },
-                })
-              }
+                });
+              }}
               className="px-2 py-1 rounded-lg border border-violet-200 bg-white text-xs font-bold text-violet-800"
             >
               <option value="table">Table</option>
               <option value="doc">Doc (PRD)</option>
-              <option value="prototype">UI Prototype</option>
+              <option value="prototype">
+                {canUsePlanFeature(teamPlan, "prototype")
+                  ? "UI Prototype"
+                  : "UI Prototype (PRO)"}
+              </option>
             </select>
           </div>
 

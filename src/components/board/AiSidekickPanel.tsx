@@ -28,13 +28,23 @@ import {
 import AppConnectorsModal, {
   ConnectorBrandIcon,
 } from "@/components/board/AppConnectorsModal";
-import type { CanvasWidget } from "@/types/memo";
+import {
+  canUsePlanFeature,
+  formatCategoryToPlanFeature,
+  FREE_AI_DAILY_PROMPT_LIMIT,
+  getAiDailyPromptLimit,
+  getPlanUpgradeReason,
+  isAiCanvasDropAllowedForPlan,
+  type PlanFeatureKey,
+} from "@/lib/plans-and-templates";
+import type { CanvasWidget, PlanTier } from "@/types/memo";
 import {
   ArrowRight,
   ArrowUp,
   Check,
   ChevronDown,
   Compass,
+  Crown,
   FileSpreadsheet,
   FileText,
   Layers,
@@ -75,6 +85,8 @@ interface AiSidekickPanelProps {
   allWidgets: CanvasWidget[];
   selectedIds: string[];
   canEdit: boolean;
+  teamPlan?: PlanTier;
+  onRequireUpgrade?: (feature: PlanFeatureKey) => void;
   forceExpandTick?: number;
   externalPromptRequest?: {
     id: string;
@@ -283,6 +295,8 @@ export default function AiSidekickPanel({
   onAiGenerationEnd,
   onDropArtifactToCanvas,
   onFocusWidgets,
+  teamPlan = "free",
+  onRequireUpgrade,
 }: AiSidekickPanelProps) {
   const threadsStorageKey = `memo:sidekick-threads-v2:${boardId}`;
   const legacyStorageKey = `memo:sidekick-chat-v1:${boardId}`;
@@ -349,6 +363,39 @@ export default function AiSidekickPanel({
   const [loading, setLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [aiQuota, setAiQuota] = useState<{
+    usedToday: number;
+    dailyLimit: number | null;
+    remainingToday: number | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchQuota() {
+      try {
+        const res = await fetch(
+          `/api/ai/sidekick?boardId=${encodeURIComponent(boardId)}`
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          quota?: {
+            usedToday: number;
+            dailyLimit: number | null;
+            remainingToday: number | null;
+          };
+        };
+        if (!cancelled && data.quota) {
+          setAiQuota(data.quota);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+    void fetchQuota();
+    return () => {
+      cancelled = true;
+    };
+  }, [boardId, teamPlan]);
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -364,7 +411,7 @@ export default function AiSidekickPanel({
     }
   }
 
-  const isExpanded = isPinnedOpen || loading;
+  const isExpanded = isPinnedOpen;
 
   useEffect(() => {
     if (forceExpandTick > 0) {
@@ -424,6 +471,13 @@ export default function AiSidekickPanel({
   }
 
   function openConnectorsModal(targetId: ConnectorId = "gdrive") {
+    if (!canUsePlanFeature(teamPlan, "app_connectors")) {
+      setShowPlusMenu(false);
+      setShowMoreMenu(false);
+      setShowThreadMenu(false);
+      onRequireUpgrade?.("app_connectors");
+      return;
+    }
     setModalConnectorId(targetId);
     setShowPlusMenu(false);
     setShowMoreMenu(false);
@@ -435,6 +489,10 @@ export default function AiSidekickPanel({
     connectorId: ConnectorId,
     fileId: string | null = null
   ) {
+    if (!canUsePlanFeature(teamPlan, "app_connectors")) {
+      onRequireUpgrade?.("app_connectors");
+      return;
+    }
     const state = connectorsState[connectorId];
     const catalog =
       CONNECTOR_CATALOG.find((c) => c.id === connectorId) ??
@@ -483,26 +541,60 @@ export default function AiSidekickPanel({
     }
   }, [messages.length, loading, isExpanded]);
 
-  // Close inner dropdowns when clicking outside
+  // Auto-collapse chat card & close inner dropdowns when clicking anywhere outside on the board / UI
   useEffect(() => {
     function onOutsidePointerDown(ev: PointerEvent) {
+      if (showConnectorsModal) return;
+      const targetNode = ev.target as HTMLElement | null;
       const el = dockRef.current;
-      if (el && el.contains(ev.target as Node)) return;
+      if (el && targetNode && el.contains(targetNode)) return;
+      if (targetNode?.closest?.("[data-sidekick-trigger]")) return;
       setShowThreadMenu(false);
       setShowMoreMenu(false);
       setShowPlusMenu(false);
+      setIsPinnedOpen(false);
+      inputRef.current?.blur();
     }
+
+    function onKeyDown(ev: KeyboardEvent) {
+      if (ev.key === "Escape" && !showConnectorsModal) {
+        setShowThreadMenu(false);
+        setShowMoreMenu(false);
+        setShowPlusMenu(false);
+        setIsPinnedOpen(false);
+      }
+    }
+
     window.addEventListener("pointerdown", onOutsidePointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [showConnectorsModal]);
 
   const effectiveScope: "selected" | "board" =
     contextMode === "auto" && selectedIds.length > 0 ? "selected" : "board";
 
   const quickPrompts = useMemo(() => {
-    if (connectorsState.gdrive.installed) {
+    if (!canUsePlanFeature(teamPlan, "ai_structured_generation")) {
+      if (effectiveScope === "selected" && selectedIds.length > 0) {
+        return [
+          "Perbaiki & rapikan teks di dalam objek ini",
+          "Terjemahkan isi objek ini ke Bahasa Inggris",
+          "Rangkum objek yang dipilih secara singkat",
+        ];
+      }
+      return [
+        "Rangkum isi board ini secara singkat",
+        "Brainstorm 4 sticky notes ide fitur utama",
+        "Buat 1 shape catatan kesimpulan diskusi",
+      ];
+    }
+    if (
+      canUsePlanFeature(teamPlan, "app_connectors") &&
+      connectorsState.gdrive.installed
+    ) {
       return [
         "/drive Pull the Q3 planning files into a one-page brief di board",
         "/drive Buat tabel backlog dari Spreadsheet Product Backlog",
@@ -530,6 +622,7 @@ export default function AiSidekickPanel({
     connectorsState.gdrive.installed,
     effectiveScope,
     selectedIds.length,
+    teamPlan,
   ]);
 
   function updateThreadMessages(
@@ -600,6 +693,33 @@ export default function AiSidekickPanel({
     const trimmed = rawPrompt.trim();
     if ((!trimmed && !attachedApp) || loading || !activeThread) return;
 
+    // 0. Gate forced formats, daily quota, & structured AI generation on Free Plan
+    if (forcedFormat && !isAiCanvasDropAllowedForPlan(teamPlan, forcedFormat)) {
+      const forcedGated =
+        formatCategoryToPlanFeature(forcedFormat) ?? "ai_structured_generation";
+      onRequireUpgrade?.(forcedGated);
+      return;
+    }
+
+    const effectiveDailyLimit =
+      aiQuota?.dailyLimit !== undefined
+        ? aiQuota.dailyLimit
+        : getAiDailyPromptLimit(teamPlan);
+    const effectiveRemaining =
+      aiQuota?.remainingToday !== undefined
+        ? aiQuota.remainingToday
+        : effectiveDailyLimit;
+
+    if (
+      effectiveDailyLimit !== null &&
+      effectiveRemaining !== null &&
+      effectiveRemaining <= 0
+    ) {
+      setIsPinnedOpen(true);
+      onRequireUpgrade?.("ai_daily_quota");
+      return;
+    }
+
     // 1. Detect explicit slash command inside rawPrompt (e.g. "/drive ...", "/notion ...")
     let detectedConnectorId: ConnectorId | null = null;
     const inlineSlashMatch = trimmed.match(
@@ -624,6 +744,10 @@ export default function AiSidekickPanel({
 
     // 2. If user invoked /drive (or another connector) BEFORE installing it -> prompt Install Modal!
     if (effectiveSelection) {
+      if (!canUsePlanFeature(teamPlan, "app_connectors")) {
+        onRequireUpgrade?.("app_connectors");
+        return;
+      }
       const connState = connectorsState[effectiveSelection.connectorId];
       const cat =
         CONNECTOR_CATALOG.find(
@@ -774,10 +898,13 @@ export default function AiSidekickPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          boardId,
           prompt: effectiveSelection
             ? `[Menggunakan plugin /${effectiveSelection.connectorId === "gdrive" ? "drive" : effectiveSelection.connectorId}: ${effectiveSelection.label}] ${cleanedPromptText}`
             : cleanedPromptText,
-          persona,
+          persona: canUsePlanFeature(teamPlan, "ai_personas")
+            ? persona
+            : "copilot",
           boardContext,
           externalAppContext,
           selectedTargets,
@@ -791,7 +918,40 @@ export default function AiSidekickPanel({
         followUpSuggestions?: string[];
         canvasDrop?: SidekickCanvasDrop | null;
         error?: string;
+        code?: string;
+        feature?: PlanFeatureKey;
+        quota?: {
+          usedToday: number;
+          dailyLimit: number | null;
+          remainingToday: number | null;
+        };
       };
+
+      if (data.quota) {
+        setAiQuota(data.quota);
+      }
+
+      if (
+        (res.status === 403 && data.code === "AI_FEATURE_LOCKED") ||
+        (res.status === 429 && data.code === "AI_QUOTA_EXCEEDED")
+      ) {
+        onAiGenerationEnd(false);
+        const gatedKey: PlanFeatureKey =
+          data.feature ??
+          (res.status === 429 ? "ai_daily_quota" : "ai_structured_generation");
+        const lockReply: SidekickChatMessage = {
+          id: generateUuid(),
+          role: "assistant",
+          content: data.error || getPlanUpgradeReason(gatedKey),
+          createdAt: new Date().toISOString(),
+          persona: "copilot",
+        };
+        updateThreadMessages(targetThreadId, (prevMsgs) => ({
+          messages: [...prevMsgs, lockReply],
+        }));
+        onRequireUpgrade?.(gatedKey);
+        return;
+      }
 
       if (!res.ok || data.error) {
         throw new Error(
@@ -800,7 +960,18 @@ export default function AiSidekickPanel({
       }
 
       let droppedIds: string[] | undefined;
-      if (canEdit && data.canvasDrop && data.canvasDrop.autoInsert) {
+      const isDropBlockedByPlan =
+        data.canvasDrop !== null &&
+        data.canvasDrop !== undefined &&
+        !isAiCanvasDropAllowedForPlan(teamPlan, data.canvasDrop.kind);
+      const dropGatedFeature: PlanFeatureKey | null = isDropBlockedByPlan
+        ? formatCategoryToPlanFeature(data.canvasDrop!.kind) ??
+          "ai_structured_generation"
+        : null;
+
+      if (isDropBlockedByPlan && dropGatedFeature) {
+        onRequireUpgrade?.(dropGatedFeature);
+      } else if (canEdit && data.canvasDrop && data.canvasDrop.autoInsert) {
         const createdIds = onDropArtifactToCanvas(data.canvasDrop);
         if (createdIds.length > 0) {
           droppedIds = createdIds;
@@ -813,11 +984,13 @@ export default function AiSidekickPanel({
         id: generateUuid(),
         role: "assistant",
         content:
-          data.reply || "Selesai! Hasil sudah saya tambahkan ke board.",
+          isDropBlockedByPlan && dropGatedFeature
+            ? getPlanUpgradeReason(dropGatedFeature)
+            : data.reply || "Selesai! Hasil sudah saya tambahkan ke board.",
         createdAt: new Date().toISOString(),
         persona,
         followUpSuggestions: data.followUpSuggestions ?? [],
-        canvasDrop: data.canvasDrop ?? null,
+        canvasDrop: isDropBlockedByPlan ? null : (data.canvasDrop ?? null),
         droppedWidgetIds: droppedIds,
       };
 
@@ -855,6 +1028,10 @@ export default function AiSidekickPanel({
   }, [externalPromptRequest]);
 
   function handleToggleVoiceInput() {
+    if (!canUsePlanFeature(teamPlan, "ai_voice_input")) {
+      onRequireUpgrade?.("ai_voice_input");
+      return;
+    }
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
@@ -895,6 +1072,15 @@ export default function AiSidekickPanel({
   }
 
   function handleStartNewChat() {
+    if (
+      !canUsePlanFeature(teamPlan, "ai_multi_thread") &&
+      (threads.length > 1 || (activeThread?.messages.length ?? 0) > 0)
+    ) {
+      setShowThreadMenu(false);
+      setShowMoreMenu(false);
+      onRequireUpgrade?.("ai_multi_thread");
+      return;
+    }
     const fresh = makeFreshThread();
     setThreads((prev) => [fresh, ...prev]);
     setActiveThreadId(fresh.id);
@@ -1030,10 +1216,17 @@ export default function AiSidekickPanel({
                         <button
                           type="button"
                           onClick={handleStartNewChat}
-                          className="w-full px-3 py-2 rounded-[10px] hover:bg-[#f3f3f0] text-[#4262ff] font-semibold flex items-center gap-2 cursor-pointer"
+                          className="w-full px-3 py-2 rounded-[10px] hover:bg-[#f3f3f0] text-[#4262ff] font-semibold flex items-center justify-between gap-2 cursor-pointer"
                         >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Chat baru</span>
+                          <span className="flex items-center gap-2">
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Chat baru</span>
+                          </span>
+                          {!canUsePlanFeature(teamPlan, "ai_multi_thread") && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
+                              PRO
+                            </span>
+                          )}
                         </button>
                         <div className="border-t border-[#ecece8] my-1" />
                         <div className="max-h-44 overflow-y-auto space-y-0.5">
@@ -1064,6 +1257,27 @@ export default function AiSidekickPanel({
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  {teamPlan === "free" && (
+                    <button
+                      type="button"
+                      onClick={() => onRequireUpgrade?.("ai_daily_quota")}
+                      title="Kuota AI Harian Paket Free (Klik untuk lihat detail paket)"
+                      className={`h-8 px-2.5 rounded-[10px] border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                        (aiQuota?.remainingToday ?? FREE_AI_DAILY_PROMPT_LIMIT) <=
+                        0
+                          ? "bg-rose-50 border-rose-200 text-rose-700"
+                          : "bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100"
+                      }`}
+                    >
+                      <Crown className="w-3 h-3 text-amber-600 shrink-0" />
+                      <span>
+                        {aiQuota
+                          ? `${aiQuota.remainingToday ?? 0}/${aiQuota.dailyLimit ?? FREE_AI_DAILY_PROMPT_LIMIT} AI`
+                          : `${FREE_AI_DAILY_PROMPT_LIMIT}/${FREE_AI_DAILY_PROMPT_LIMIT} AI`}
+                      </span>
+                    </button>
+                  )}
+
                   <div className="relative h-8 rounded-[10px] border border-[#e5e5e1] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] px-1 flex items-center gap-0.5">
                     <button
                       type="button"
@@ -1110,8 +1324,14 @@ export default function AiSidekickPanel({
                               <ConnectorBrandIcon id="gdrive" size={14} />
                               <span>App Connectors (/drive)</span>
                             </span>
-                            {connectorsState.gdrive.installed && (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            {!canUsePlanFeature(teamPlan, "app_connectors") ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
+                                PRO
+                              </span>
+                            ) : (
+                              connectorsState.gdrive.installed && (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              )
                             )}
                           </button>
                           <div className="border-t border-[#ecece8] my-1" />
@@ -1120,11 +1340,25 @@ export default function AiSidekickPanel({
                           </p>
                           {PERSONAS.map((p) => {
                             const Icon = p.icon;
+                            const personaLocked =
+                              p.id !== "copilot" &&
+                              !canUsePlanFeature(teamPlan, "ai_personas");
+                            const effectivePersona = canUsePlanFeature(
+                              teamPlan,
+                              "ai_personas"
+                            )
+                              ? persona
+                              : "copilot";
                             return (
                               <button
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  if (personaLocked) {
+                                    setShowMoreMenu(false);
+                                    onRequireUpgrade?.("ai_personas");
+                                    return;
+                                  }
                                   setPersona(p.id);
                                   setShowMoreMenu(false);
                                 }}
@@ -1134,8 +1368,14 @@ export default function AiSidekickPanel({
                                   <Icon className="w-3.5 h-3.5 text-[#4a4d57]" />
                                   <span>{p.label}</span>
                                 </span>
-                                {persona === p.id && (
-                                  <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                                {personaLocked ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
+                                    PRO
+                                  </span>
+                                ) : (
+                                  effectivePersona === p.id && (
+                                    <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                                  )
                                 )}
                               </button>
                             );
@@ -1597,11 +1837,13 @@ export default function AiSidekickPanel({
               type="button"
               onClick={handleToggleVoiceInput}
               title={
-                isListening
-                  ? "Mendengarkan... (Klik untuk berhenti)"
-                  : "Voice input"
+                !canUsePlanFeature(teamPlan, "ai_voice_input")
+                  ? "Voice input (PRO — Tersedia mulai Paket Starter)"
+                  : isListening
+                    ? "Mendengarkan... (Klik untuk berhenti)"
+                    : "Voice input"
               }
-              className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+              className={`relative w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
                 isListening
                   ? "bg-rose-100 text-rose-600 animate-pulse"
                   : "text-[#222428] hover:bg-[#f3f3f1]"
@@ -1611,6 +1853,11 @@ export default function AiSidekickPanel({
                 <MicOff className="w-[17px] h-[17px]" strokeWidth={1.75} />
               ) : (
                 <Mic className="w-[17px] h-[17px]" strokeWidth={1.75} />
+              )}
+              {!canUsePlanFeature(teamPlan, "ai_voice_input") && (
+                <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#ffd02f] border border-white flex items-center justify-center pointer-events-none">
+                  <Crown className="w-2 h-2 text-[#050038]" />
+                </span>
               )}
             </button>
 

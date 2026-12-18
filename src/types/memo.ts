@@ -201,9 +201,14 @@ export interface WidgetStyle {
   fontFamily?: "sans" | "display" | "hand" | "mono";
   textAlign?: "left" | "center" | "right";
   variant?: ShapeVariant;
-  // Custom Frame styling (Padding around wrapped content & Corner Radius)
+  // Custom Frame & Figma Layer properties
   framePadding?: number;
   borderRadius?: number;
+  clipContent?: boolean;
+  autoHug?: boolean;
+  layerName?: string;
+  groupName?: string;
+  hidden?: boolean;
   // Multi-select Group ID (Ctrl+G / Ctrl+Shift+G)
   groupId?: string | null;
   // Native Mind Map tree metadata

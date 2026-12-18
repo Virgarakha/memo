@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 import { BOARD_TEMPLATES } from "@/lib/templates";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
@@ -15,9 +16,18 @@ import {
 } from "lucide-react";
 
 export default async function LandingPage() {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
-  const isLoggedIn = Boolean(data?.claims?.sub);
+  const { configured } = getSupabaseEnv();
+  let isLoggedIn = false;
+
+  if (configured) {
+    try {
+      const supabase = await createClient();
+      const { data } = await supabase.auth.getClaims();
+      isLoggedIn = Boolean(data?.claims?.sub);
+    } catch {
+      isLoggedIn = false;
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[#fbf7ef] text-[#050038] flex flex-col">
