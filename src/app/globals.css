@@ -1,26 +1,80 @@
 @import "tailwindcss";
 
 :root {
+  /* Official Miro Brand & Product Design System Tokens */
+  --miro-navy: #050038;
+  --miro-ink: #1c1c1e;
+  --miro-ink-secondary: #656b81;
+  --miro-blue: #4262ff;
+  --miro-blue-hover: #3353ef;
+  --miro-blue-soft: #e8ecff;
+  --miro-yellow: #ffd02f;
+  --miro-yellow-hover: #ffca14;
+  --miro-canvas-bg: #f2f2f2;
+  --miro-surface-border: #e6e6e6;
+
   --background: #ffffff;
-  --foreground: #171717;
+  --foreground: #1c1c1e;
+
+  --font-miro-ui:
+    "Roobert", var(--font-noto-sans), var(--font-open-sans), -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-miro-display:
+    "Roobert", var(--font-figtree), var(--font-noto-sans), sans-serif;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-miro-ui);
+  --font-display: var(--font-miro-display);
+  --font-hand: var(--font-caveat);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-miro-ui);
+  letter-spacing: -0.006em;
+}
+
+.font-miro-display {
+  font-family: var(--font-miro-display);
+  letter-spacing: -0.025em;
+}
+
+.font-miro-hand {
+  font-family: var(--font-caveat), cursive;
+}
+
+/* Miro Floating Chrome Island (Top Bar, Left Creation Dock, Zoom Bar, Popovers) */
+.miro-island {
+  background-color: #ffffff;
+  border: 1px solid #e6e6e6;
+  box-shadow:
+    0 2px 10px rgba(5, 0, 56, 0.07),
+    0 0 1px rgba(5, 0, 56, 0.12);
+}
+
+.miro-popover {
+  background-color: #ffffff;
+  border: 1px solid #e8e8e8;
+  box-shadow:
+    0 8px 28px rgba(5, 0, 56, 0.12),
+    0 1px 3px rgba(5, 0, 56, 0.08);
+}
+
+/* Authentic Miro Paper Sticky Note Elevation */
+.miro-sticky-shadow {
+  box-shadow:
+    0 6px 14px -4px rgba(5, 0, 56, 0.16),
+    0 2px 4px -1px rgba(5, 0, 56, 0.08);
+}
+
+/* Prevent accidental text selection or browser bounce while dragging on canvas */
+.memo-canvas-surface {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }

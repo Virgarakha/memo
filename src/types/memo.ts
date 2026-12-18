@@ -1,0 +1,302 @@
+import type { Database } from "./database";
+
+export type Profile = Database["public"]["Tables"]["profiles"]["Row"];
+export type Team = Database["public"]["Tables"]["teams"]["Row"];
+export type TeamMember = Database["public"]["Tables"]["team_members"]["Row"];
+export type Space = Database["public"]["Tables"]["spaces"]["Row"];
+export type Board = Database["public"]["Tables"]["boards"]["Row"];
+export type BoardMember = Database["public"]["Tables"]["board_members"]["Row"];
+export type BoardComment = Database["public"]["Tables"]["board_comments"]["Row"];
+export type BoardAccessRequest = Database["public"]["Tables"]["board_access_requests"]["Row"];
+export type MarketplaceTemplate =
+  Database["public"]["Tables"]["marketplace_templates"]["Row"];
+export type TemplatePurchase =
+  Database["public"]["Tables"]["template_purchases"]["Row"];
+export type PlanSubscription =
+  Database["public"]["Tables"]["plan_subscriptions"]["Row"];
+export type BoardVersion =
+  Database["public"]["Tables"]["board_versions"]["Row"];
+export type AppNotification =
+  Database["public"]["Tables"]["notifications"]["Row"];
+export type TeamInvitation =
+  Database["public"]["Tables"]["team_invitations"]["Row"];
+export type PaymentOrder =
+  Database["public"]["Tables"]["payment_orders"]["Row"];
+export type CreatorPayout =
+  Database["public"]["Tables"]["creator_payouts"]["Row"];
+
+export type PlanTier = "free" | "starter" | "business";
+
+export type WidgetType =
+  | "sticky"
+  | "shape"
+  | "text"
+  | "frame"
+  | "connector"
+  | "pen"
+  | "image"
+  | "embed"
+  | "table"
+  | "kanban"
+  | "doc"
+  | "prototype"
+  | "timeline"
+  | "matrix"
+  | "journey"
+  | "engage"
+  | "talktrack"
+  | "flow";
+
+export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
+export type ConnectorRouting = "straight" | "curved" | "elbow";
+export type EffectiveRole = "owner" | "editor" | "commenter" | "viewer" | "none";
+export type AccessLevel = "none" | "view" | "comment" | "edit";
+
+export interface TableColumnDef {
+  id: string;
+  name: string;
+  kind: "text" | "status" | "priority" | "owner";
+}
+
+export interface TableWidgetData {
+  columns: TableColumnDef[];
+  rows: Array<Record<string, string>>;
+}
+
+export interface KanbanCardItem {
+  id: string;
+  text: string;
+  tag: string;
+}
+
+export interface KanbanColumnDef {
+  id: string;
+  title: string;
+  color: string;
+  cards: KanbanCardItem[];
+}
+
+export interface KanbanWidgetData {
+  columns: KanbanColumnDef[];
+}
+
+export interface DocBlockItem {
+  id: string;
+  kind: "heading" | "paragraph" | "todo";
+  text: string;
+  checked?: boolean;
+}
+
+export interface DocWidgetData {
+  subtitle: string;
+  blocks: DocBlockItem[];
+}
+
+export interface PrototypeScreenDef {
+  title: string;
+  hero: string;
+  items: string[];
+  cta: string;
+}
+
+export interface PrototypeWidgetData {
+  device: "mobile" | "desktop";
+  appName: string;
+  activeScreen: number;
+  screens: PrototypeScreenDef[];
+}
+
+export interface TimelineBarItem {
+  id: string;
+  lane: string;
+  label: string;
+  startCol: number;
+  span: number;
+  color: string;
+}
+
+export interface TimelineWidgetData {
+  periods: string[];
+  bars: TimelineBarItem[];
+}
+
+export interface MatrixQuadrantItem {
+  id: string;
+  title: string;
+  color: string;
+  items: string[];
+}
+
+export interface MatrixWidgetData {
+  xAxisLabel: string;
+  yAxisLabel: string;
+  quadrants: MatrixQuadrantItem[];
+}
+
+export interface JourneyWidgetData {
+  stages: string[];
+  rows: Array<{ label: string; cells: string[] }>;
+}
+
+export interface EngageOptionItem {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export interface EngageWidgetData {
+  question: string;
+  options: EngageOptionItem[];
+}
+
+export interface TalktrackKeyframe {
+  t: number;
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface TalktrackWidgetData {
+  durationMs: number;
+  recordedBy: string;
+  createdAt: string;
+  audioDataUrl?: string | null;
+  keyframes: TalktrackKeyframe[];
+}
+
+export interface FlowWidgetData {
+  targetFormat: "table" | "doc" | "prototype";
+  prompt: string;
+  status: "idle" | "done";
+  lastSummary?: string;
+}
+
+export interface EmbedWidgetData {
+  rawUrl: string;
+  embedUrl: string;
+  provider:
+    | "youtube"
+    | "figma"
+    | "loom"
+    | "vimeo"
+    | "gmaps"
+    | "gdocs"
+    | "pdf"
+    | "web";
+}
+
+export interface MindMapNodeMeta {
+  rootId: string;
+  parentId: string | null;
+  branchColor: string;
+  direction?: "right" | "left";
+}
+
+export interface WidgetStyle {
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  textColor?: string;
+  fontSize?: number;
+  fontFamily?: "sans" | "display" | "hand" | "mono";
+  textAlign?: "left" | "center" | "right";
+  variant?: ShapeVariant;
+  // Custom Frame styling (Padding around wrapped content & Corner Radius)
+  framePadding?: number;
+  borderRadius?: number;
+  // Multi-select Group ID (Ctrl+G / Ctrl+Shift+G)
+  groupId?: string | null;
+  // Native Mind Map tree metadata
+  mindMapNode?: MindMapNodeMeta;
+  // Rich Embed metadata (YouTube, Figma, Loom, PDF, etc.)
+  embedData?: EmbedWidgetData;
+  // Connector fields
+  fromId?: string | null;
+  toId?: string | null;
+  endX?: number;
+  endY?: number;
+  routing?: ConnectorRouting;
+  endArrow?: boolean;
+  startArrow?: boolean;
+  // Freehand pen points relative to (x, y)
+  points?: Array<[number, number]>;
+  // Reactions / Votes
+  votes?: number;
+  // Image widget fields
+  imageUrl?: string;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  uploading?: boolean;
+  // Miro Structured Formats Data
+  tableData?: TableWidgetData;
+  kanbanData?: KanbanWidgetData;
+  docData?: DocWidgetData;
+  prototypeData?: PrototypeWidgetData;
+  timelineData?: TimelineWidgetData;
+  matrixData?: MatrixWidgetData;
+  journeyData?: JourneyWidgetData;
+  engageData?: EngageWidgetData;
+  talktrackData?: TalktrackWidgetData;
+  flowData?: FlowWidgetData;
+}
+
+export interface CanvasWidget {
+  id: string;
+  board_id: string;
+  parent_frame_id: string | null;
+  type: WidgetType;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  z_index: number;
+  content: string;
+  style: WidgetStyle;
+  is_locked: boolean;
+  created_by: string | null;
+  author_name: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface BoardSessionInfo {
+  board_exists: boolean;
+  raw_role: EffectiveRole;
+  effective_role: EffectiveRole;
+  is_quota_locked: boolean;
+}
+
+export interface LivePresenceUser {
+  clientId: string;
+  userId: string | null;
+  name: string;
+  color: string;
+  isVisitor: boolean;
+  cursorX: number | null;
+  cursorY: number | null;
+  selectedIds: string[];
+  camera?: {
+    x: number;
+    y: number;
+    zoom: number;
+  };
+  isFollowingId?: string | null;
+}
+
+export type CanvasTool =
+  | "select"
+  | "hand"
+  | "sticky"
+  | "shape"
+  | "text"
+  | "connector"
+  | "frame"
+  | "pen"
+  | "comment";
+
+export interface HistoryCommand {
+  label: string;
+  before: CanvasWidget[];
+  after: CanvasWidget[];
+}

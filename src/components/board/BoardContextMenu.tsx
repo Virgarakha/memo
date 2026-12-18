@@ -1,0 +1,1371 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import type { FormatCategoryKey } from "@/lib/miro-formats";
+import type { CanvasWidget } from "@/types/memo";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  CheckSquare,
+  ChevronRight,
+  ClipboardPaste,
+  Code2,
+  Columns3,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Frame as FrameIcon,
+  GitCompareArrows,
+  Grid2x2,
+  Grid3x3,
+  Group,
+  ImagePlus,
+  LayoutGrid,
+  Link2,
+  Lock,
+  Map as MapIcon,
+  Maximize2,
+  MessageSquarePlus,
+  Network,
+  Pencil,
+  Play,
+  Presentation,
+  Scissors,
+  Smartphone,
+  Sparkles,
+  Square,
+  StickyNote,
+  Table2,
+  ThumbsUp,
+  Trash2,
+  Type as TypeIcon,
+  Ungroup,
+  Unlock,
+  Vote,
+  ZoomIn,
+} from "lucide-react";
+
+const QUICK_STICKY_COLORS = [
+  "#fff9b1",
+  "#f5d128",
+  "#d5f692",
+  "#a6ccf5",
+  "#ffcee0",
+  "#dfd8fd",
+];
+
+const QUICK_SHAPE_COLORS = [
+  "#e8ecff",
+  "#dcfce7",
+  "#fff9b1",
+  "#fae8ff",
+  "#fee2e2",
+  "#e0f2fe",
+];
+
+const QUICK_FORMATS: Array<{
+  category: FormatCategoryKey;
+  preset: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  colorClass: string;
+}> = [
+  {
+    category: "table",
+    preset: "simple",
+    label: "Table",
+    icon: Table2,
+    colorClass: "text-emerald-600",
+  },
+  {
+    category: "kanban",
+    preset: "kanban_default",
+    label: "Kanban Board",
+    icon: Columns3,
+    colorClass: "text-sky-600",
+  },
+  {
+    category: "doc",
+    preset: "default",
+    label: "Doc / Catatan",
+    icon: FileText,
+    colorClass: "text-blue-600",
+  },
+  {
+    category: "prototype",
+    preset: "mobile_app",
+    label: "Prototype Mobile",
+    icon: Smartphone,
+    colorClass: "text-violet-600",
+  },
+  {
+    category: "timeline",
+    preset: "roadmap_q",
+    label: "Timeline Roadmap",
+    icon: GitCompareArrows,
+    colorClass: "text-teal-600",
+  },
+  {
+    category: "matrix",
+    preset: "impact_effort",
+    label: "2x2 Matrix",
+    icon: Grid2x2,
+    colorClass: "text-amber-600",
+  },
+  {
+    category: "journey",
+    preset: "default",
+    label: "Customer Journey",
+    icon: MapIcon,
+    colorClass: "text-indigo-600",
+  },
+  {
+    category: "engage",
+    preset: "default",
+    label: "Live Voting Poll",
+    icon: Vote,
+    colorClass: "text-rose-600",
+  },
+];
+
+function formatWidgetTypeName(type: CanvasWidget["type"]): string {
+  switch (type) {
+    case "sticky":
+      return "Sticky Note";
+    case "shape":
+      return "Shape";
+    case "text":
+      return "Teks";
+    case "frame":
+      return "Frame / Slide";
+    case "image":
+      return "Gambar";
+    case "connector":
+      return "Connector";
+    case "pen":
+      return "Coretan Pen";
+    case "table":
+      return "Table";
+    case "kanban":
+      return "Kanban";
+    case "doc":
+      return "Document";
+    case "prototype":
+      return "Prototype";
+    case "timeline":
+      return "Timeline";
+    case "matrix":
+      return "Matrix";
+    case "journey":
+      return "Journey Map";
+    case "engage":
+      return "Live Poll";
+    case "talktrack":
+      return "Talktrack";
+    case "flow":
+      return "AI Flow";
+    case "embed":
+      return "Rich Embed";
+    default:
+      return "Objek";
+  }
+}
+
+export interface BoardContextMenuProps {
+  screenX: number;
+  screenY: number;
+  worldX: number;
+  worldY: number;
+  targetWidget: CanvasWidget | null;
+  selectedCount: number;
+  totalWidgetsCount: number;
+  framesCount: number;
+  canEdit: boolean;
+  canComment: boolean;
+  isVisitor: boolean;
+  hasCopiedItems: boolean;
+  backgroundStyle: string;
+  onClose: () => void;
+  // Clipboard & Quick Creation at (worldX, worldY)
+  onPasteAt: (worldX: number, worldY: number) => void;
+  onCreateStickyAt: (worldX: number, worldY: number) => void;
+  onCreateTextAt: (worldX: number, worldY: number) => void;
+  onCreateShapeAt: (worldX: number, worldY: number) => void;
+  onCreateSlideFrameAt: (worldX: number, worldY: number) => void;
+  onUploadImageAt: (worldX: number, worldY: number) => void;
+  onCreateFormatAt: (
+    category: FormatCategoryKey,
+    preset: string,
+    worldX: number,
+    worldY: number
+  ) => void;
+  onCreateCommentAt: (worldX: number, worldY: number) => void;
+  // Selection / Widget Actions
+  onEditWidget: (widgetId: string) => void;
+  onQuickColorChange: (fill: string) => void;
+  onVoteSticky: (widget: CanvasWidget) => void;
+  onFitImageRatio: () => void;
+  onPresentFrame: (frameId?: string) => void;
+  onTogglePlayTalktrack: (widget: CanvasWidget) => void;
+  onRunFlowNode: (widget: CanvasWidget) => void;
+  onCopy: () => void;
+  onCut: () => void;
+  onDuplicate: () => void;
+  onCopyWidgetLink: (widgetId: string) => void;
+  onBringToFront: () => void;
+  onSendToBack: () => void;
+  onToggleLock: () => void;
+  onDelete: () => void;
+  // Board / Viewport Actions
+  onOpenAiSidekick: () => void;
+  onSelectAll: () => void;
+  onFitToScreen: () => void;
+  onResetZoom100: () => void;
+  onCycleBackground: () => void;
+  onExportPng: () => void;
+  onExportPdf?: () => void;
+  onExportSingleFrame?: (frame: CanvasWidget, format: "pdf" | "png") => void;
+  onCreateMindMapAt?: (worldX: number, worldY: number) => void;
+  onOpenEmbedModal?: () => void;
+  onTidyUpSelected?: () => void;
+  onGroupSelected?: () => void;
+  onUngroupSelected?: () => void;
+  hasGroupedInSelection?: boolean;
+  onWrapInFrame?: (padding: number, borderRadius: number) => void;
+  onCreateCustomFrameAt?: (
+    worldX: number,
+    worldY: number,
+    padding: number,
+    borderRadius: number
+  ) => void;
+  onUpdateFrameStyle?: (
+    frameId: string,
+    patch: { padding?: number; borderRadius?: number }
+  ) => void;
+}
+
+export default function BoardContextMenu({
+  screenX,
+  screenY,
+  worldX,
+  worldY,
+  targetWidget,
+  selectedCount,
+  totalWidgetsCount,
+  framesCount,
+  canEdit,
+  canComment,
+  isVisitor,
+  hasCopiedItems,
+  backgroundStyle,
+  onClose,
+  onPasteAt,
+  onCreateStickyAt,
+  onCreateTextAt,
+  onCreateShapeAt,
+  onCreateSlideFrameAt,
+  onUploadImageAt,
+  onCreateFormatAt,
+  onCreateCommentAt,
+  onEditWidget,
+  onQuickColorChange,
+  onVoteSticky,
+  onFitImageRatio,
+  onPresentFrame,
+  onTogglePlayTalktrack,
+  onRunFlowNode,
+  onCopy,
+  onCut,
+  onDuplicate,
+  onCopyWidgetLink,
+  onBringToFront,
+  onSendToBack,
+  onToggleLock,
+  onDelete,
+  onOpenAiSidekick,
+  onSelectAll,
+  onFitToScreen,
+  onResetZoom100,
+  onCycleBackground,
+  onExportPng,
+  onExportPdf,
+  onExportSingleFrame,
+  onCreateMindMapAt,
+  onOpenEmbedModal,
+  onTidyUpSelected,
+  onGroupSelected,
+  onUngroupSelected,
+  hasGroupedInSelection = false,
+  onWrapInFrame,
+  onCreateCustomFrameAt,
+  onUpdateFrameStyle,
+}: BoardContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    flipSubmenuLeft: boolean;
+  }>({
+    left: screenX,
+    top: screenY,
+    flipSubmenuLeft: false,
+  });
+  const [openSubmenu, setOpenSubmenu] = useState<
+    "formats" | "slide_add" | "add_frame" | "frame_style" | null
+  >(null);
+  const [draftFramePadding, setDraftFramePadding] = useState<number>(
+    () => targetWidget?.style.framePadding ?? 32
+  );
+  const [draftFrameRadius, setDraftFrameRadius] = useState<number>(
+    () => targetWidget?.style.borderRadius ?? 16
+  );
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const clampedLeft = Math.max(12, Math.min(screenX, vw - rect.width - 12));
+    const clampedTop = Math.max(12, Math.min(screenY, vh - rect.height - 12));
+    const flipSubmenuLeft = clampedLeft + rect.width + 220 > vw;
+    setPos((prev) =>
+      prev.left === clampedLeft &&
+      prev.top === clampedTop &&
+      prev.flipSubmenuLeft === flipSubmenuLeft
+        ? prev
+        : {
+            left: clampedLeft,
+            top: clampedTop,
+            flipSubmenuLeft,
+          }
+    );
+  }, [screenX, screenY, targetWidget]);
+
+  function runAndClose(fn: () => void) {
+    fn();
+    onClose();
+  }
+
+  const isLocked = Boolean(targetWidget?.is_locked);
+  const canMutateTarget = canEdit && !isLocked;
+
+  return (
+    <motion.div
+      ref={menuRef}
+      initial={{ opacity: 0, scale: 0.94, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.96 }}
+      transition={{ type: "spring", stiffness: 520, damping: 32 }}
+      style={{ left: pos.left, top: pos.top, transformOrigin: "top left" }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="fixed z-50 w-60 rounded-[14px] miro-popover py-1.5 text-[13px] text-[#1c1c1e] select-none"
+    >
+      {/* =====================================================================
+          MODE A: RIGHT-CLICKED ON A WIDGET (OR MULTI-SELECTION)
+         ===================================================================== */}
+      {targetWidget ? (
+        <>
+          {/* Context Header Badge */}
+          <div className="px-3 py-1.5 flex items-center justify-between border-b border-slate-100">
+            <span className="text-[11px] font-bold text-slate-800 truncate">
+              {selectedCount > 1
+                ? `${selectedCount} Objek Dipilih`
+                : formatWidgetTypeName(targetWidget.type)}
+            </span>
+            {isLocked && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
+                <Lock className="w-2.5 h-2.5" />
+                Locked
+              </span>
+            )}
+          </div>
+
+          {/* Quick Color Swatches for Sticky / Shape */}
+          {canMutateTarget &&
+            (targetWidget.type === "sticky" ||
+              targetWidget.type === "shape") && (
+              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1">
+                {(targetWidget.type === "sticky"
+                  ? QUICK_STICKY_COLORS
+                  : QUICK_SHAPE_COLORS
+                ).map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() =>
+                      runAndClose(() => onQuickColorChange(color))
+                    }
+                    title={`Warna ${color}`}
+                    className={`w-5 h-5 rounded-full border transition hover:scale-115 cursor-pointer ${
+                      targetWidget.style.fill === color
+                        ? "ring-2 ring-indigo-600 border-white"
+                        : "border-slate-300"
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
+              </div>
+            )}
+
+          {/* Frame / Slide Special Section */}
+          {targetWidget.type === "frame" && (
+            <div className="py-1 border-b border-slate-100">
+              <MenuRow
+                icon={<Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600" />}
+                label="Presentasikan Slide Ini"
+                accent
+                onClick={() =>
+                  runAndClose(() => onPresentFrame(targetWidget.id))
+                }
+              />
+
+              {onExportSingleFrame && (
+                <>
+                  <MenuRow
+                    icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
+                    label="Export Slide ke PDF"
+                    onClick={() =>
+                      runAndClose(() => onExportSingleFrame(targetWidget, "pdf"))
+                    }
+                  />
+                  <MenuRow
+                    icon={<Download className="w-3.5 h-3.5 text-emerald-600" />}
+                    label="Export Slide ke HD PNG"
+                    onClick={() =>
+                      runAndClose(() => onExportSingleFrame(targetWidget, "png"))
+                    }
+                  />
+                </>
+              )}
+
+              {canEdit && (
+                <>
+                  {/* Live Frame Padding & Rounded Corner Settings Submenu */}
+                  {!isLocked && onUpdateFrameStyle && (
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setOpenSubmenu("frame_style")}
+                      onMouseLeave={() => setOpenSubmenu(null)}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenSubmenu((s) =>
+                            s === "frame_style" ? null : "frame_style"
+                          )
+                        }
+                        className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
+                          <span>Padding &amp; Rounded</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                          <span>
+                            {targetWidget.style.framePadding ?? 32}px • R
+                            {targetWidget.style.borderRadius ?? 8}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+
+                      {openSubmenu === "frame_style" && (
+                        <div
+                          className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                            pos.flipSubmenuLeft
+                              ? "right-full mr-1.5"
+                              : "left-full ml-1.5"
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                              <span>Padding Frame</span>
+                              <span className="text-[#4262ff] font-mono">
+                                {targetWidget.style.framePadding ?? 32}px
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                              {[0, 16, 32, 48, 64].map((pVal) => (
+                                <button
+                                  key={pVal}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateFrameStyle(targetWidget.id, {
+                                      padding: pVal,
+                                    })
+                                  }
+                                  className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                                    (targetWidget.style.framePadding ?? 32) ===
+                                    pVal
+                                      ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {pVal}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={96}
+                              step={4}
+                              value={targetWidget.style.framePadding ?? 32}
+                              onChange={(e) =>
+                                onUpdateFrameStyle(targetWidget.id, {
+                                  padding: Number(e.target.value),
+                                })
+                              }
+                              className="w-full accent-[#4262ff] cursor-pointer"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                              <span>Rounded (Radius)</span>
+                              <span className="text-[#4262ff] font-mono">
+                                {targetWidget.style.borderRadius ?? 8}px
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                              {[0, 8, 16, 24, 36].map((rVal) => (
+                                <button
+                                  key={rVal}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateFrameStyle(targetWidget.id, {
+                                      borderRadius: rVal,
+                                    })
+                                  }
+                                  className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                                    (targetWidget.style.borderRadius ?? 8) ===
+                                    rVal
+                                      ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {rVal}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={48}
+                              step={2}
+                              value={targetWidget.style.borderRadius ?? 8}
+                              onChange={(e) =>
+                                onUpdateFrameStyle(targetWidget.id, {
+                                  borderRadius: Number(e.target.value),
+                                })
+                              }
+                              className="w-full accent-[#4262ff] cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <MenuRow
+                    icon={<ClipboardPaste className="w-3.5 h-3.5 text-slate-500" />}
+                    label="Paste di Slide Ini"
+                    shortcut="Ctrl+V"
+                    onClick={() =>
+                      runAndClose(() => onPasteAt(worldX, worldY))
+                    }
+                  />
+
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setOpenSubmenu("slide_add")}
+                    onMouseLeave={() => setOpenSubmenu(null)}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenSubmenu((s) =>
+                          s === "slide_add" ? null : "slide_add"
+                        )
+                      }
+                      className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Tambah ke Slide Ini</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                    </button>
+
+                    {openSubmenu === "slide_add" && (
+                      <div
+                        className={`absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
+                          pos.flipSubmenuLeft
+                            ? "right-full mr-1.5"
+                            : "left-full ml-1.5"
+                        }`}
+                      >
+                        <MenuRow
+                          icon={<StickyNote className="w-3.5 h-3.5 text-amber-500" />}
+                          label="Sticky Note"
+                          onClick={() =>
+                            runAndClose(() => onCreateStickyAt(worldX, worldY))
+                          }
+                        />
+                        <MenuRow
+                          icon={<TypeIcon className="w-3.5 h-3.5 text-slate-600" />}
+                          label="Teks"
+                          onClick={() =>
+                            runAndClose(() => onCreateTextAt(worldX, worldY))
+                          }
+                        />
+                        <MenuRow
+                          icon={<Square className="w-3.5 h-3.5 text-indigo-600" />}
+                          label="Shape"
+                          onClick={() =>
+                            runAndClose(() => onCreateShapeAt(worldX, worldY))
+                          }
+                        />
+                        <MenuRow
+                          icon={<ImagePlus className="w-3.5 h-3.5 text-sky-600" />}
+                          label="Upload Gambar..."
+                          onClick={() =>
+                            runAndClose(() => onUploadImageAt(worldX, worldY))
+                          }
+                        />
+                        <div className="my-1 border-t border-slate-100" />
+                        {QUICK_FORMATS.slice(0, 4).map((fmt) => {
+                          const Icon = fmt.icon;
+                          return (
+                            <MenuRow
+                              key={fmt.category}
+                              icon={<Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />}
+                              label={fmt.label}
+                              onClick={() =>
+                                runAndClose(() =>
+                                  onCreateFormatAt(
+                                    fmt.category,
+                                    fmt.preset,
+                                    worldX,
+                                    worldY
+                                  )
+                                )
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Multi-Select Tidy Up & Group / Ungroup */}
+          {canEdit && (selectedCount >= 2 || hasGroupedInSelection) && (
+            <div className="py-1 border-b border-slate-100">
+              {selectedCount >= 2 && onTidyUpSelected && (
+                <MenuRow
+                  icon={<LayoutGrid className="w-3.5 h-3.5 text-[#4262ff]" />}
+                  label="Tidy Up Grid Rapi"
+                  accent
+                  onClick={() => runAndClose(onTidyUpSelected)}
+                />
+              )}
+              {selectedCount >= 2 && onGroupSelected && (
+                <MenuRow
+                  icon={<Group className="w-3.5 h-3.5 text-slate-700" />}
+                  label="Group Objek"
+                  shortcut="Ctrl+G"
+                  onClick={() => runAndClose(onGroupSelected)}
+                />
+              )}
+              {hasGroupedInSelection && onUngroupSelected && (
+                <MenuRow
+                  icon={<Ungroup className="w-3.5 h-3.5 text-slate-700" />}
+                  label="Ungroup Objek"
+                  shortcut="Ctrl+⇧+G"
+                  onClick={() => runAndClose(onUngroupSelected)}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Widget-Specific Edit Actions */}
+          <div className="py-1 border-b border-slate-100">
+            {/* Add Frame (Wrap Selection in Frame with Padding & Rounded Controls) */}
+            {canEdit && targetWidget.type !== "frame" && onWrapInFrame && (
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenSubmenu("add_frame")}
+                onMouseLeave={() => setOpenSubmenu(null)}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAndClose(() =>
+                      onWrapInFrame(draftFramePadding, draftFrameRadius)
+                    )
+                  }
+                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#eef2ff]/60 font-semibold text-[#1c1c1e] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
+                    <span>Add Frame</span>
+                  </span>
+                  <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
+                    <span>Ctrl+Alt+G</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+
+                {openSubmenu === "add_frame" && (
+                  <div
+                    className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                      pos.flipSubmenuLeft
+                        ? "right-full mr-1.5"
+                        : "left-full ml-1.5"
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span>Padding Frame</span>
+                        <span className="text-[#4262ff] font-mono">
+                          {draftFramePadding}px
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 16, 32, 48, 64].map((pVal) => (
+                          <button
+                            key={pVal}
+                            type="button"
+                            onClick={() => setDraftFramePadding(pVal)}
+                            className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                              draftFramePadding === pVal
+                                ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            {pVal}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={96}
+                        step={4}
+                        value={draftFramePadding}
+                        onChange={(e) =>
+                          setDraftFramePadding(Number(e.target.value))
+                        }
+                        className="w-full accent-[#4262ff] cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span>Rounded (Radius)</span>
+                        <span className="text-[#4262ff] font-mono">
+                          {draftFrameRadius}px
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 8, 16, 24, 36].map((rVal) => (
+                          <button
+                            key={rVal}
+                            type="button"
+                            onClick={() => setDraftFrameRadius(rVal)}
+                            className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                              draftFrameRadius === rVal
+                                ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            {rVal}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={48}
+                        step={2}
+                        value={draftFrameRadius}
+                        onChange={(e) =>
+                          setDraftFrameRadius(Number(e.target.value))
+                        }
+                        className="w-full accent-[#4262ff] cursor-pointer"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runAndClose(() =>
+                          onWrapInFrame(draftFramePadding, draftFrameRadius)
+                        )
+                      }
+                      className="w-full py-1.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Add Frame ({draftFramePadding}px • R{draftFrameRadius})
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <MenuRow
+              icon={<Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />}
+              label="Tanya Sidekick AI..."
+              shortcut="Ctrl+J"
+              accent
+              onClick={() => runAndClose(onOpenAiSidekick)}
+            />
+
+            {canMutateTarget &&
+              selectedCount === 1 &&
+              (targetWidget.type === "sticky" ||
+                targetWidget.type === "shape" ||
+                targetWidget.type === "text" ||
+                targetWidget.type === "frame" ||
+                targetWidget.type === "connector" ||
+                targetWidget.type === "image") && (
+                <MenuRow
+                  icon={<Pencil className="w-3.5 h-3.5 text-indigo-600" />}
+                  label={
+                    targetWidget.type === "image"
+                      ? "Edit Caption Gambar"
+                      : targetWidget.type === "frame"
+                        ? "Ubah Judul Slide / Frame"
+                        : "Edit Teks"
+                  }
+                  shortcut="Enter"
+                  onClick={() =>
+                    runAndClose(() => onEditWidget(targetWidget.id))
+                  }
+                />
+              )}
+
+            {targetWidget.type === "image" && (
+              <>
+                {canMutateTarget &&
+                  Boolean(targetWidget.style.naturalWidth) &&
+                  Boolean(targetWidget.style.naturalHeight) && (
+                    <MenuRow
+                      icon={<Maximize2 className="w-3.5 h-3.5 text-slate-500" />}
+                      label="Kembalikan Rasio Asli"
+                      onClick={() => runAndClose(onFitImageRatio)}
+                    />
+                  )}
+                {targetWidget.style.imageUrl && (
+                  <MenuRow
+                    icon={<ExternalLink className="w-3.5 h-3.5 text-slate-500" />}
+                    label="Buka Gambar Ukuran Penuh"
+                    onClick={() =>
+                      runAndClose(() => {
+                        window.open(
+                          targetWidget.style.imageUrl,
+                          "_blank",
+                          "noopener,noreferrer"
+                        );
+                      })
+                    }
+                  />
+                )}
+              </>
+            )}
+
+            {canEdit && targetWidget.type === "sticky" && (
+              <MenuRow
+                icon={<ThumbsUp className="w-3.5 h-3.5 text-amber-600" />}
+                label={`Tambah Vote (${(targetWidget.style.votes ?? 0) + 1})`}
+                onClick={() => runAndClose(() => onVoteSticky(targetWidget))}
+              />
+            )}
+
+            {targetWidget.type === "talktrack" && (
+              <MenuRow
+                icon={<Play className="w-3.5 h-3.5 text-teal-600" />}
+                label="Putar / Hentikan Talktrack"
+                onClick={() =>
+                  runAndClose(() => onTogglePlayTalktrack(targetWidget))
+                }
+              />
+            )}
+
+            {canMutateTarget && targetWidget.type === "flow" && (
+              <MenuRow
+                icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />}
+                label="Jalankan AI Flow"
+                onClick={() => runAndClose(() => onRunFlowNode(targetWidget))}
+              />
+            )}
+
+            {/* Clipboard & Link */}
+            <MenuRow
+              icon={<Copy className="w-3.5 h-3.5 text-slate-500" />}
+              label="Copy"
+              shortcut="Ctrl+C"
+              onClick={() => runAndClose(onCopy)}
+            />
+
+            {canMutateTarget && (
+              <MenuRow
+                icon={<Scissors className="w-3.5 h-3.5 text-slate-500" />}
+                label="Cut"
+                shortcut="Ctrl+X"
+                onClick={() => runAndClose(onCut)}
+              />
+            )}
+
+            {canEdit && (
+              <MenuRow
+                icon={<Copy className="w-3.5 h-3.5 text-indigo-500" />}
+                label="Duplicate"
+                shortcut="Ctrl+D"
+                onClick={() => runAndClose(onDuplicate)}
+              />
+            )}
+
+            <MenuRow
+              icon={<Link2 className="w-3.5 h-3.5 text-slate-500" />}
+              label="Copy Link ke Objek"
+              onClick={() =>
+                runAndClose(() => onCopyWidgetLink(targetWidget.id))
+              }
+            />
+          </div>
+
+          {/* Z-Order Layering */}
+          {canMutateTarget && targetWidget.type !== "frame" && (
+            <div className="py-1 border-b border-slate-100">
+              <MenuRow
+                icon={<ArrowUpToLine className="w-3.5 h-3.5 text-slate-500" />}
+                label="Bawa ke Paling Depan"
+                onClick={() => runAndClose(onBringToFront)}
+              />
+              <MenuRow
+                icon={<ArrowDownToLine className="w-3.5 h-3.5 text-slate-500" />}
+                label="Kirim ke Paling Belakang"
+                onClick={() => runAndClose(onSendToBack)}
+              />
+            </div>
+          )}
+
+          {/* Comment, Lock & Delete */}
+          <div className="py-1">
+            {canComment && (
+              <MenuRow
+                icon={<MessageSquarePlus className="w-3.5 h-3.5 text-slate-500" />}
+                label="Pin Komentar di Sini"
+                onClick={() =>
+                  runAndClose(() => onCreateCommentAt(worldX, worldY))
+                }
+              />
+            )}
+
+            {canEdit && (
+              <MenuRow
+                icon={
+                  isLocked ? (
+                    <Unlock className="w-3.5 h-3.5 text-amber-600" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                  )
+                }
+                label={isLocked ? "Buka Kunci (Unlock)" : "Kunci Objek (Lock)"}
+                disabled={isLocked && isVisitor}
+                onClick={() => runAndClose(onToggleLock)}
+              />
+            )}
+
+            {canMutateTarget && (
+              <MenuRow
+                icon={<Trash2 className="w-3.5 h-3.5 text-rose-600" />}
+                label="Hapus"
+                shortcut="Del"
+                danger
+                onClick={() => runAndClose(onDelete)}
+              />
+            )}
+          </div>
+        </>
+      ) : (
+        /* ===================================================================
+           MODE B: RIGHT-CLICKED ON EMPTY BOARD CANVAS
+           =================================================================== */
+        <>
+          <div className="py-1 border-b border-slate-100">
+            <MenuRow
+              icon={<Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />}
+              label="Buka Sidekick AI Chat"
+              shortcut="Ctrl+J"
+              accent
+              onClick={() => runAndClose(onOpenAiSidekick)}
+            />
+            {canEdit && (
+              <MenuRow
+                icon={
+                  <ClipboardPaste
+                    className={`w-3.5 h-3.5 ${
+                      hasCopiedItems ? "text-[#4262ff]" : "text-slate-500"
+                    }`}
+                  />
+                }
+                label="Paste di Sini"
+                shortcut="Ctrl+V"
+                accent={hasCopiedItems}
+                onClick={() => runAndClose(() => onPasteAt(worldX, worldY))}
+              />
+            )}
+          </div>
+
+          {canEdit && (
+            <div className="py-1 border-b border-slate-100">
+              <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Tambah di Sini
+              </p>
+              <MenuRow
+                icon={<StickyNote className="w-3.5 h-3.5 text-amber-500" />}
+                label="Sticky Note"
+                shortcut="N"
+                onClick={() =>
+                  runAndClose(() => onCreateStickyAt(worldX, worldY))
+                }
+              />
+              <MenuRow
+                icon={<TypeIcon className="w-3.5 h-3.5 text-slate-600" />}
+                label="Teks Baru"
+                shortcut="T"
+                onClick={() =>
+                  runAndClose(() => onCreateTextAt(worldX, worldY))
+                }
+              />
+              <MenuRow
+                icon={<Square className="w-3.5 h-3.5 text-indigo-600" />}
+                label="Shape"
+                shortcut="S"
+                onClick={() =>
+                  runAndClose(() => onCreateShapeAt(worldX, worldY))
+                }
+              />
+              {/* Add Frame on Empty Canvas (with Padding & Rounded Submenu) */}
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenSubmenu("add_frame")}
+                onMouseLeave={() => setOpenSubmenu(null)}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    runAndClose(() =>
+                      onCreateCustomFrameAt
+                        ? onCreateCustomFrameAt(
+                            worldX,
+                            worldY,
+                            draftFramePadding,
+                            draftFrameRadius
+                          )
+                        : onCreateSlideFrameAt(worldX, worldY)
+                    )
+                  }
+                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-semibold text-slate-800 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
+                    <span>Add Frame</span>
+                  </span>
+                  <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
+                    <span>F</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+
+                {openSubmenu === "add_frame" && (
+                  <div
+                    className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                      pos.flipSubmenuLeft
+                        ? "right-full mr-1.5"
+                        : "left-full ml-1.5"
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span>Padding Frame</span>
+                        <span className="text-[#4262ff] font-mono">
+                          {draftFramePadding}px
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 16, 32, 48, 64].map((pVal) => (
+                          <button
+                            key={pVal}
+                            type="button"
+                            onClick={() => setDraftFramePadding(pVal)}
+                            className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                              draftFramePadding === pVal
+                                ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            {pVal}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span>Rounded (Radius)</span>
+                        <span className="text-[#4262ff] font-mono">
+                          {draftFrameRadius}px
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 8, 16, 24, 36].map((rVal) => (
+                          <button
+                            key={rVal}
+                            type="button"
+                            onClick={() => setDraftFrameRadius(rVal)}
+                            className={`py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                              draftFrameRadius === rVal
+                                ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            {rVal}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runAndClose(() =>
+                          onCreateCustomFrameAt
+                            ? onCreateCustomFrameAt(
+                                worldX,
+                                worldY,
+                                draftFramePadding,
+                                draftFrameRadius
+                              )
+                            : onCreateSlideFrameAt(worldX, worldY)
+                        )
+                      }
+                      className="w-full py-1.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Buat Frame ({draftFramePadding}px • R{draftFrameRadius})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <MenuRow
+                icon={<ImagePlus className="w-3.5 h-3.5 text-sky-600" />}
+                label="Upload Gambar..."
+                onClick={() =>
+                  runAndClose(() => onUploadImageAt(worldX, worldY))
+                }
+              />
+              {onCreateMindMapAt && (
+                <MenuRow
+                  icon={<Network className="w-3.5 h-3.5 text-[#4262ff]" />}
+                  label="Mind Map (Tab/Enter)"
+                  onClick={() =>
+                    runAndClose(() => onCreateMindMapAt(worldX, worldY))
+                  }
+                />
+              )}
+              {onOpenEmbedModal && (
+                <MenuRow
+                  icon={<Code2 className="w-3.5 h-3.5 text-rose-500" />}
+                  label="Embed (YouTube, Figma, PDF)..."
+                  onClick={() => runAndClose(onOpenEmbedModal)}
+                />
+              )}
+
+              {/* Submenu: Miro Structured Formats */}
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenSubmenu("formats")}
+                onMouseLeave={() => setOpenSubmenu(null)}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenSubmenu((s) => (s === "formats" ? null : "formats"))
+                  }
+                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Table2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Tambah Format Miro</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+
+                {openSubmenu === "formats" && (
+                  <div
+                    className={`absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
+                      pos.flipSubmenuLeft
+                        ? "right-full mr-1.5"
+                        : "left-full ml-1.5"
+                    }`}
+                  >
+                    {QUICK_FORMATS.map((fmt) => {
+                      const Icon = fmt.icon;
+                      return (
+                        <MenuRow
+                          key={fmt.category}
+                          icon={
+                            <Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />
+                          }
+                          label={fmt.label}
+                          onClick={() =>
+                            runAndClose(() =>
+                              onCreateFormatAt(
+                                fmt.category,
+                                fmt.preset,
+                                worldX,
+                                worldY
+                              )
+                            )
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {canComment && (
+            <div className="py-1 border-b border-slate-100">
+              <MenuRow
+                icon={<MessageSquarePlus className="w-3.5 h-3.5 text-indigo-600" />}
+                label="Pin Komentar di Sini"
+                shortcut="M"
+                onClick={() =>
+                  runAndClose(() => onCreateCommentAt(worldX, worldY))
+                }
+              />
+            </div>
+          )}
+
+          {/* Board & View Controls */}
+          <div className="py-1">
+            {totalWidgetsCount > 0 && (
+              <MenuRow
+                icon={<CheckSquare className="w-3.5 h-3.5 text-slate-500" />}
+                label={`Pilih Semua (${totalWidgetsCount})`}
+                shortcut="Ctrl+A"
+                onClick={() => runAndClose(onSelectAll)}
+              />
+            )}
+
+            {framesCount > 0 && (
+              <MenuRow
+                icon={<Presentation className="w-3.5 h-3.5 text-indigo-600" />}
+                label={`Mulai Presentasi (${framesCount} Slide)`}
+                onClick={() => runAndClose(() => onPresentFrame())}
+              />
+            )}
+
+            <MenuRow
+              icon={<Maximize2 className="w-3.5 h-3.5 text-slate-500" />}
+              label="Fit Board ke Layar"
+              onClick={() => runAndClose(onFitToScreen)}
+            />
+
+            <MenuRow
+              icon={<ZoomIn className="w-3.5 h-3.5 text-slate-500" />}
+              label="Reset Zoom 100%"
+              onClick={() => runAndClose(onResetZoom100)}
+            />
+
+            {canEdit && (
+              <MenuRow
+                icon={<Grid3x3 className="w-3.5 h-3.5 text-slate-500" />}
+                label={`Ganti Grid (${backgroundStyle})`}
+                onClick={() => runAndClose(onCycleBackground)}
+              />
+            )}
+
+            {onExportPdf && (
+              <MenuRow
+                icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
+                label={
+                  framesCount > 0
+                    ? `Export ${framesCount} Slide ke PDF`
+                    : "Export Board ke PDF"
+                }
+                onClick={() => runAndClose(onExportPdf)}
+              />
+            )}
+
+            <MenuRow
+              icon={<Download className="w-3.5 h-3.5 text-slate-500" />}
+              label="Export Board ke PNG"
+              onClick={() => runAndClose(onExportPng)}
+            />
+          </div>
+        </>
+      )}
+    </motion.div>
+  );
+}
+
+function MenuRow({
+  icon,
+  label,
+  shortcut,
+  danger,
+  accent,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  shortcut?: string;
+  danger?: boolean;
+  accent?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`w-full px-3 py-1.5 flex items-center justify-between gap-3 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+        danger
+          ? "text-rose-600 hover:bg-rose-50 font-medium"
+          : accent
+            ? "text-[#4262ff] hover:bg-[#e8ecff] font-semibold"
+            : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-normal"
+      }`}
+    >
+      <span className="flex items-center gap-2.5 min-w-0 truncate">
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate">{label}</span>
+      </span>
+      {shortcut && (
+        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+          {shortcut}
+        </span>
+      )}
+    </button>
+  );
+}

@@ -1,0 +1,8249 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { copyTextSafe, generateUuid } from "@/lib/id";
+import {
+  extractAllImagesFromClipboard,
+  fitImageDisplaySize,
+  probeImageUrlDimensions,
+  processAndUploadImageBlob,
+} from "@/lib/image-paste";
+import { BOARD_TEMPLATES } from "@/lib/templates";
+import {
+  cloneTemplateWidgetsForBoard,
+  formatRupiah,
+  parsePortableTemplateJson,
+} from "@/lib/plans-and-templates";
+import ShareModal from "@/components/board/ShareModal";
+import PricingPlansModal from "@/components/pricing/PricingPlansModal";
+import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
+import BuyTemplateModal from "@/components/templates/BuyTemplateModal";
+import EmbedInsertModal from "@/components/board/EmbedInsertModal";
+import VersionHistoryModal from "@/components/board/VersionHistoryModal";
+import VoiceHuddleBar from "@/components/board/VoiceHuddleBar";
+import NotificationBell from "@/components/notifications/NotificationBell";
+import FormatsMenu from "@/components/board/FormatsMenu";
+import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
+import SlidePresentationOverlay from "@/components/board/SlidePresentationOverlay";
+import BoardContextMenu from "@/components/board/BoardContextMenu";
+import AiSidekickPanel from "@/components/board/AiSidekickPanel";
+import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
+import {
+  applyMultiSelectLayout,
+  computeSmartSnapAndGuides,
+  expandSelectionWithGroups,
+  type MultiAlignMode,
+  type SmartAlignmentGuide,
+} from "@/lib/canvas-alignment";
+import {
+  appendMindMapBranch,
+  buildInitialMindMapWidgets,
+} from "@/lib/mindmap";
+import {
+  exportBoardOrFramesToPdf,
+  exportSingleFrameAsset,
+} from "@/lib/pdf-export";
+import {
+  isRichMediaPasteUrl,
+  parseRichEmbedUrl,
+  uploadPdfForBoardEmbed,
+  type ParsedRichEmbed,
+} from "@/lib/embed-utils";
+import {
+  applySidekickUpdatesToWidgets,
+  buildWidgetsFromSidekickDrop,
+  type SidekickCanvasDrop,
+} from "@/lib/ai-sidekick";
+import {
+  buildFormatPreset,
+  runFlowNodeSynthesis,
+  type FormatCategoryKey,
+} from "@/lib/miro-formats";
+import {
+  buildConnectorSvgPath,
+  findContainingFrameId,
+  getWidgetAnchors,
+  getWidgetBounds,
+  rectsIntersect,
+  resolveConnectorEndpoints,
+  screenToWorld,
+  serializeBoardToSvg,
+  type Camera,
+  type Rect,
+} from "@/lib/canvas-geometry";
+import type { Database, Json } from "@/types/database";
+import type {
+  Board,
+  BoardAccessRequest,
+  BoardComment,
+  BoardMember,
+  BoardSessionInfo,
+  CanvasTool,
+  CanvasWidget,
+  ConnectorRouting,
+  HistoryCommand,
+  LivePresenceUser,
+  MarketplaceTemplate,
+  PlanTier,
+  Profile,
+  ShapeVariant,
+  Space,
+  Team,
+} from "@/types/memo";
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  ArrowUpRight,
+  Check,
+  Circle,
+  Code2,
+  Copy,
+  Crown,
+  Diamond,
+  Download,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  FileText,
+  Frame as FrameIcon,
+  GitFork,
+  Grid3x3,
+  Group,
+  Hand,
+  History,
+  Home,
+  ImagePlus,
+  LayoutGrid,
+  LayoutPanelLeft,
+  LayoutTemplate,
+  Loader2,
+  Lock,
+  Map as MapPinIcon,
+  Maximize2,
+  MessageCircleMore,
+  Minus,
+  MousePointer2,
+  Navigation,
+  Network,
+  Pencil,
+  PenTool,
+  Play,
+  Plus,
+  Presentation,
+  Redo2,
+  Shapes,
+  Share2,
+  SlidersHorizontal,
+  Smartphone,
+  SmilePlus,
+  Sparkles,
+  Square,
+  StickyNote,
+  ThumbsUp,
+  Timer,
+  Trash2,
+  Type as TypeIcon,
+  Undo2,
+  Ungroup,
+  Unlock,
+  Upload,
+  Video,
+  X,
+} from "lucide-react";
+
+interface CanvasWorkspaceProps {
+  initialBoard: Board;
+  initialWidgets: CanvasWidget[];
+  initialComments: BoardComment[];
+  sessionInfo: BoardSessionInfo;
+  currentProfile: Profile | null;
+  currentTeam?: Team | null;
+  currentSpace: Space | null;
+  siblingBoards: Board[];
+  initialMembers: BoardMember[];
+  initialAccessRequests: BoardAccessRequest[];
+  initialMarketplaceTemplates?: MarketplaceTemplate[];
+  initialPurchasedTemplateIds?: string[];
+  focusWidgetId: string | null;
+  embedViewOnly: boolean;
+}
+
+const STICKY_COLORS = [
+  "#fff9b1",
+  "#f5d128",
+  "#d5f692",
+  "#a6ccf5",
+  "#ffcee0",
+  "#dfd8fd",
+  "#ffd4a8",
+  "#ffffff",
+];
+
+const SHAPE_COLORS = [
+  "#e8ecff",
+  "#dcfce7",
+  "#fff9b1",
+  "#fae8ff",
+  "#fee2e2",
+  "#e0f2fe",
+  "#f2f2f3",
+  "#ffffff",
+];
+
+const STROKE_COLORS = [
+  "#1c1c1e",
+  "#4262ff",
+  "#16a34a",
+  "#ca8a04",
+  "#db2777",
+  "#dc2626",
+  "#0284c7",
+];
+
+function resolveWidgetFontFamily(
+  family?: CanvasWidget["style"]["fontFamily"]
+): string {
+  switch (family) {
+    case "display":
+      return "var(--font-miro-display)";
+    case "hand":
+      return "var(--font-caveat), cursive";
+    case "mono":
+      return "var(--font-jetbrains-mono), monospace";
+    default:
+      return "var(--font-miro-ui)";
+  }
+}
+
+const VISITOR_ANIMALS = [
+  "Panda",
+  "Falcon",
+  "Fox",
+  "Otter",
+  "Koala",
+  "Dolphin",
+  "Tiger",
+  "Lynx",
+];
+
+const VISITOR_COLORS = [
+  "#ec4899",
+  "#14b8a6",
+  "#f59e0b",
+  "#8b5cf6",
+  "#0ea5e9",
+  "#10b981",
+];
+
+const MEMO_CLIPBOARD_MARKER = "memo-internal-widgets-copy";
+const MEMO_CLIPBOARD_STORAGE_KEY = "memo:copied-widgets-v1";
+
+type DragInteraction =
+  | {
+      kind: "pan";
+      startScreenX: number;
+      startScreenY: number;
+      startCamX: number;
+      startCamY: number;
+    }
+  | {
+      kind: "move";
+      pointerId: number;
+      captured: boolean;
+      startWorldX: number;
+      startWorldY: number;
+      movingIds: string[];
+      snapshotBefore: CanvasWidget[];
+      initialPositions: Map<
+        string,
+        { x: number; y: number; endX?: number; endY?: number }
+      >;
+      hasMoved: boolean;
+    }
+  | {
+      kind: "resize";
+      widgetId: string;
+      startWorldX: number;
+      startWorldY: number;
+      startWidth: number;
+      startHeight: number;
+      snapshotBefore: CanvasWidget[];
+    }
+  | {
+      kind: "lasso";
+      startWorldX: number;
+      startWorldY: number;
+      currentWorldX: number;
+      currentWorldY: number;
+    }
+  | {
+      kind: "draw_box";
+      tool: "shape" | "frame";
+      widgetId: string;
+      startWorldX: number;
+      startWorldY: number;
+      snapshotBefore: CanvasWidget[];
+    }
+  | {
+      kind: "draw_connector";
+      widgetId: string;
+      fromId: string | null;
+      startX: number;
+      startY: number;
+      snapshotBefore: CanvasWidget[];
+    }
+  | {
+      kind: "draw_pen";
+      widgetId: string;
+      originX: number;
+      originY: number;
+      points: Array<[number, number]>;
+      snapshotBefore: CanvasWidget[];
+    };
+
+export default function CanvasWorkspace({
+  initialBoard,
+  initialWidgets,
+  initialComments,
+  sessionInfo,
+  currentProfile,
+  currentTeam = null,
+  currentSpace,
+  siblingBoards,
+  initialMembers,
+  initialAccessRequests,
+  initialMarketplaceTemplates = [],
+  initialPurchasedTemplateIds = [],
+  focusWidgetId,
+  embedViewOnly,
+}: CanvasWorkspaceProps) {
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const worldLayerRef = useRef<HTMLDivElement | null>(null);
+  const bgPatternRef = useRef<SVGPatternElement | null>(null);
+  const bgGridPathRef = useRef<SVGPathElement | null>(null);
+  const bgDotCircleRef = useRef<SVGCircleElement | null>(null);
+  const activeEditorRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(
+    null
+  );
+  const editStartedAtRef = useRef<number>(0);
+  const lastWidgetTapRef = useRef<{ id: string; time: number }>({
+    id: "",
+    time: 0,
+  });
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const lastPointerWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const copiedWidgetsRef = useRef<CanvasWidget[]>([]);
+  const lastPasteSpotRef = useRef<{ x: number; y: number; count: number }>({
+    x: 0,
+    y: 0,
+    count: 0,
+  });
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Stable session persona (supports both authenticated users & anonymous Visitors)
+  const [persona] = useState(() => {
+    const cid =
+      typeof crypto !== "undefined"
+        ? generateUuid()
+        : `client-${Math.random().toString(36).slice(2, 9)}`;
+    if (currentProfile) {
+      return {
+        clientId: cid,
+        userId: currentProfile.id,
+        email: currentProfile.email,
+        name:
+          currentProfile.full_name ||
+          currentProfile.email.split("@")[0] ||
+          "Member",
+        color: currentProfile.avatar_color || "#6366f1",
+        isVisitor: false,
+      };
+    }
+    const idx = Math.floor(Math.random() * VISITOR_ANIMALS.length);
+    return {
+      clientId: cid,
+      userId: null,
+      email: "",
+      name: `Visiting ${VISITOR_ANIMALS[idx]}`,
+      color: VISITOR_COLORS[idx % VISITOR_COLORS.length],
+      isVisitor: true,
+    };
+  });
+
+  const effectiveRole = embedViewOnly ? "viewer" : sessionInfo.effective_role;
+  const isOwnerOrAdmin = !embedViewOnly && sessionInfo.raw_role === "owner";
+  const canEdit =
+    !embedViewOnly &&
+    (effectiveRole === "owner" || effectiveRole === "editor");
+  const canComment =
+    !embedViewOnly && (canEdit || effectiveRole === "commenter");
+
+  const [board, setBoard] = useState<Board>(initialBoard);
+  const [widgets, setWidgets] = useState<CanvasWidget[]>(initialWidgets);
+  const widgetsRef = useRef<CanvasWidget[]>(initialWidgets);
+  useEffect(() => {
+    widgetsRef.current = widgets;
+  }, [widgets]);
+
+  const [comments, setComments] = useState<BoardComment[]>(initialComments);
+  const [members, setMembers] = useState<BoardMember[]>(initialMembers);
+  const [accessRequests, setAccessRequests] = useState<BoardAccessRequest[]>(
+    initialAccessRequests
+  );
+
+  // Camera & Viewport Dimensions
+  const [camera, setCamera] = useState<Camera>({ x: 80, y: 40, zoom: 0.92 });
+  const cameraRef = useRef<Camera>(camera);
+
+  const [viewportSize, setViewportSize] = useState({ width: 1280, height: 800 });
+
+  // Active Tool & Tool Preferences
+  const [activeTool, setActiveTool] = useState<CanvasTool>(
+    canEdit ? "select" : "hand"
+  );
+  const [stickyFill, setStickyFill] = useState("#fff9b1");
+  const [shapeVariant, setShapeVariant] = useState<ShapeVariant>("rounded");
+  const [penColor, setPenColor] = useState("#1c1c1e");
+  const [connectorRouting, setConnectorRouting] =
+    useState<ConnectorRouting>("curved");
+
+  // Selection & Inline Text Editing
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editingWidgetId, setEditingWidgetId] = useState<string | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [lassoRect, setLassoRect] = useState<Rect | null>(null);
+
+  // History Stacks (Per-User Local Undo / Redo)
+  const [undoStack, setUndoStack] = useState<HistoryCommand[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryCommand[]>([]);
+
+  // UI Drawers & Modals
+  const [showFormatsMenu, setShowFormatsMenu] = useState(false);
+  const [showSpaceSidebar, setShowSpaceSidebar] = useState(false);
+  const [showFramesPanel, setShowFramesPanel] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [showSidekickPanel, setShowSidekickPanel] = useState(!embedViewOnly);
+  const [sidekickExpandTick, setSidekickExpandTick] = useState(0);
+  const [aiCursor, setAiCursor] = useState<{
+    x: number;
+    y: number;
+    status: "thinking" | "building" | "done";
+    label: string;
+  } | null>(null);
+  const aiCursorTimersRef = useRef<number[]>([]);
+  const [sidekickExternalRequest, setSidekickExternalRequest] = useState<{
+    id: string;
+    prompt: string;
+    forcedFormat?: SidekickCanvasDrop["kind"] | null;
+  } | null>(null);
+  const [showCommentsPanel, setShowCommentsPanel] = useState(false);
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showGridMenu, setShowGridMenu] = useState(false);
+  const [showPublishTemplateModal, setShowPublishTemplateModal] =
+    useState(false);
+  const [showPricingModal, setShowPricingModal] = useState(false);
+  const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
+  const [smartGuides, setSmartGuides] = useState<SmartAlignmentGuide[]>([]);
+  const [notifRefreshTick, setNotifRefreshTick] = useState(0);
+  const [knownCollaborators, setKnownCollaborators] = useState<
+    Array<{ id: string; name: string; email: string; handle: string }>
+  >([]);
+  const [teamPlan, setTeamPlan] = useState<PlanTier>(
+    () => (currentTeam?.plan as PlanTier) || "free"
+  );
+  const [communityTemplates, setCommunityTemplates] = useState<
+    MarketplaceTemplate[]
+  >(initialMarketplaceTemplates);
+  const [purchasedTemplateIds, setPurchasedTemplateIds] = useState<Set<string>>(
+    () => new Set(initialPurchasedTemplateIds)
+  );
+  const [buyTemplateTarget, setBuyTemplateTarget] =
+    useState<MarketplaceTemplate | null>(null);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleInput, setTitleInput] = useState(initialBoard.title);
+
+  // Talktrack Walkthrough Recorder & Player State
+  const [isRecordingTalktrack, setIsRecordingTalktrack] = useState(false);
+  const [talktrackElapsedSec, setTalktrackElapsedSec] = useState(0);
+  const [playingTalktrackId, setPlayingTalktrackId] = useState<string | null>(
+    null
+  );
+  const talktrackRecordingRef = useRef<{
+    startedAt: number;
+    keyframes: Array<{ t: number; x: number; y: number; zoom: number }>;
+    samplerId: number | null;
+    mediaRecorder: MediaRecorder | null;
+    audioChunks: Blob[];
+    stream: MediaStream | null;
+  } | null>(null);
+  const talktrackPlayerRef = useRef<{
+    rafId: number | null;
+    audio: HTMLAudioElement | null;
+  }>({ rafId: null, audio: null });
+  const formatSaveTimersRef = useRef<Map<string, number>>(new Map());
+
+  // Comments Thread Popover
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+
+  // Presentation Mode (Frames Slide Walkthrough)
+  const [presentingIndex, setPresentingIndex] = useState<number | null>(null);
+
+  // Workshop Timer Countdown
+  const [timerRemainingSec, setTimerRemainingSec] = useState<number | null>(
+    null
+  );
+  const [showTimerMenu, setShowTimerMenu] = useState(false);
+
+  // Request Edit Access Banner State
+  const [editRequested, setEditRequested] = useState(false);
+
+  // Image Drag-Drop, Right-Click Context Menu & Clipboard Feedback Toast State
+  const [isDraggingImageOver, setIsDraggingImageOver] = useState(false);
+  const [clipboardToast, setClipboardToast] = useState<string | null>(null);
+  const [hasCopiedItems, setHasCopiedItems] = useState(false);
+  const pendingUploadWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    screenX: number;
+    screenY: number;
+    worldX: number;
+    worldY: number;
+    targetWidgetId: string | null;
+  } | null>(null);
+
+  const showClipboardFeedback = useCallback((msg: string) => {
+    setClipboardToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setClipboardToast(null);
+    }, 2400);
+  }, []);
+
+  // Realtime Multiplayer Presence & Follow Mode
+  const [peers, setPeers] = useState<Record<string, LivePresenceUser>>({});
+  const [followingClientId, setFollowingClientId] = useState<string | null>(
+    null
+  );
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const isChannelJoinedRef = useRef<boolean>(false);
+  const peerCountRef = useRef<number>(0);
+  const viewportRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
+    left: 0,
+    top: 0,
+    width: 1280,
+    height: 800,
+  });
+  const wheelRafRef = useRef<number | null>(null);
+  const panRafRef = useRef<number | null>(null);
+  const wheelIdleTimerRef = useRef<number | null>(null);
+  const pendingCameraRef = useRef<Camera | null>(null);
+  const lastCursorSentRef = useRef<number>(0);
+  const lastBroadcastSentRef = useRef<number>(0);
+  const interactionRef = useRef<DragInteraction | null>(null);
+
+  // Direct imperative DOM/SVG transform update for 120fps zero-blink panning without mid-gesture React re-renders
+  const applyCameraImperatively = useCallback((nextCam: Camera) => {
+    cameraRef.current = nextCam;
+    if (worldLayerRef.current) {
+      worldLayerRef.current.style.transform = `translate3d(${nextCam.x}px, ${nextCam.y}px, 0) scale(${nextCam.zoom})`;
+    }
+    if (bgPatternRef.current) {
+      bgPatternRef.current.setAttribute(
+        "patternTransform",
+        `translate(${nextCam.x} ${nextCam.y}) scale(${nextCam.zoom})`
+      );
+    }
+    if (bgGridPathRef.current) {
+      const crispStroke = 1 / Math.max(0.18, Math.min(2.5, nextCam.zoom));
+      bgGridPathRef.current.setAttribute("stroke-width", String(crispStroke));
+    }
+    if (bgDotCircleRef.current) {
+      const crispRadius =
+        1.25 / Math.max(0.32, Math.min(2, Math.sqrt(nextCam.zoom)));
+      bgDotCircleRef.current.setAttribute("r", String(crispRadius));
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    applyCameraImperatively(camera);
+  }, [camera, board.background_style, applyCameraImperatively]);
+
+  const startEditingWidget = useCallback((widgetId: string) => {
+    editStartedAtRef.current = performance.now();
+    interactionRef.current = null;
+    setSelectedIds([widgetId]);
+    setEditingWidgetId(widgetId);
+  }, []);
+
+  // Reliably focus & place caret at end after pointerdown/dblclick event cycle finishes
+  useEffect(() => {
+    if (!editingWidgetId) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = activeEditorRef.current;
+      if (el) {
+        el.focus({ preventScroll: true });
+        const len = el.value.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+          // Ignore input types without selection range
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [editingWidgetId]);
+
+  const widgetMap = useMemo(
+    () => new Map(widgets.map((w) => [w.id, w])),
+    [widgets]
+  );
+
+  const frames = useMemo(
+    () =>
+      widgets
+        .filter((w) => w.type === "frame")
+        .sort((a, b) => a.z_index - b.z_index || a.x - b.x),
+    [widgets]
+  );
+
+  // Measure viewport container & cache bounding rect to avoid forced layout reflows on pointermove/wheel
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const r = el.getBoundingClientRect();
+      viewportRectRef.current = {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+      };
+      setViewportSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    window.addEventListener("resize", updateSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateSize);
+    };
+  }, []);
+
+  // Center camera on ?moveToWidget=<id> if specified
+  const focusWidgetOnMount = useCallback(
+    (wId: string) => {
+      const target = widgetsRef.current.find((w) => w.id === wId);
+      const el = viewportRef.current;
+      if (!target || !el) return;
+      const zoom = target.type === "frame" ? Math.min(1, (el.clientWidth * 0.78) / Math.max(200, target.width)) : 1;
+      setCamera({
+        zoom,
+        x: el.clientWidth / 2 - (target.x + target.width / 2) * zoom,
+        y: el.clientHeight / 2 - (target.y + target.height / 2) * zoom,
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (focusWidgetId) {
+      focusWidgetOnMount(focusWidgetId);
+    }
+  }, [focusWidgetId, focusWidgetOnMount]);
+
+  // Synced Workshop Timer tick
+  useEffect(() => {
+    if (!board.timer_ends_at) {
+      setTimerRemainingSec(null);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(
+        0,
+        Math.ceil((new Date(board.timer_ends_at!).getTime() - Date.now()) / 1000)
+      );
+      setTimerRemainingSec(diff);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [board.timer_ends_at]);
+
+  // Follow Facilitator / Teammate Camera Sync
+  useEffect(() => {
+    if (!followingClientId) return;
+    const targetPeer = peers[followingClientId];
+    if (targetPeer?.camera) {
+      setCamera(targetPeer.camera);
+    }
+  }, [peers, followingClientId]);
+
+  // Load known board/team collaborators for @mention autocomplete & in-app notifications
+  useEffect(() => {
+    if (!currentProfile) return;
+    let cancelled = false;
+    async function loadCollaborators() {
+      const candidateIds = new Set<string>();
+      if (board.owner_id) candidateIds.add(board.owner_id);
+      members.forEach((m) => {
+        if (m.user_id) candidateIds.add(m.user_id);
+      });
+      comments.forEach((c) => {
+        if (c.author_id) candidateIds.add(c.author_id);
+      });
+
+      const invitedEmails = members
+        .map((m) => m.invited_email?.toLowerCase())
+        .filter((em): em is string => Boolean(em));
+
+      const collected = new Map<
+        string,
+        { id: string; name: string; email: string; handle: string }
+      >();
+
+      if (board.team_id) {
+        const { data: teamRows } = await supabase
+          .from("team_members")
+          .select("user_id")
+          .eq("team_id", board.team_id);
+        teamRows?.forEach((r) => candidateIds.add(r.user_id));
+      }
+
+      if (candidateIds.size > 0) {
+        const { data: profs } = await supabase
+          .from("profiles")
+          .select("id, full_name, email")
+          .in("id", Array.from(candidateIds));
+        profs?.forEach((p) => {
+          const cleanName = p.full_name || p.email.split("@")[0] || "Member";
+          const handle = (p.email.split("@")[0] || cleanName)
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]/g, "");
+          collected.set(p.id, {
+            id: p.id,
+            name: cleanName,
+            email: p.email,
+            handle: handle || "member",
+          });
+        });
+      }
+
+      if (invitedEmails.length > 0) {
+        const { data: emailProfs } = await supabase
+          .from("profiles")
+          .select("id, full_name, email")
+          .in("email", invitedEmails);
+        emailProfs?.forEach((p) => {
+          const cleanName = p.full_name || p.email.split("@")[0] || "Member";
+          const handle = (p.email.split("@")[0] || cleanName)
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]/g, "");
+          collected.set(p.id, {
+            id: p.id,
+            name: cleanName,
+            email: p.email,
+            handle: handle || "member",
+          });
+        });
+      }
+
+      if (!cancelled) {
+        setKnownCollaborators(Array.from(collected.values()));
+      }
+    }
+    void loadCollaborators();
+    return () => {
+      cancelled = true;
+    };
+  }, [board.owner_id, board.team_id, comments, currentProfile, members, supabase]);
+
+  // ============================================================================
+  // Supabase Realtime Channel: Strict-Mode Safe WebSocket + Zero REST Fallback
+  // ============================================================================
+  const sendRealtimeBroadcast = useCallback(
+    (event: string, payload: Record<string, unknown>) => {
+      const ch = channelRef.current;
+      // Guard strictly on active WebSocket join status so @supabase/realtime-js NEVER falls back to HTTP REST
+      if (!ch || !isChannelJoinedRef.current) return;
+      void ch.send({
+        type: "broadcast",
+        event,
+        payload,
+      });
+    },
+    []
+  );
+
+  const publishCursorBroadcast = useCallback(
+    (
+      cursorX: number | null,
+      cursorY: number | null,
+      selIds: string[],
+      cam: Camera
+    ) => {
+      // Skip completely when working solo (0 peers) or before WebSocket is SUBSCRIBED
+      if (!isChannelJoinedRef.current || peerCountRef.current === 0) return;
+      const now = performance.now();
+      if (now - lastCursorSentRef.current < 65) return;
+      lastCursorSentRef.current = now;
+      sendRealtimeBroadcast("peer_cursor", {
+        clientId: persona.clientId,
+        cursorX,
+        cursorY,
+        selectedIds: selIds,
+        camera: cam,
+      });
+    },
+    [persona.clientId, sendRealtimeBroadcast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+    const topicName = `memo-board:${board.id}`;
+
+    async function setupRealtime() {
+      // Drain any lingering channel with the same topic from React Strict Mode double-mount
+      const stale = supabase
+        .getChannels()
+        .filter((c) => c.topic === `realtime:${topicName}`);
+      if (stale.length > 0) {
+        await Promise.all(stale.map((c) => supabase.removeChannel(c)));
+      }
+      if (cancelled) return;
+
+      const channel = supabase.channel(topicName, {
+        config: {
+          presence: { key: persona.clientId },
+          broadcast: { self: false },
+        },
+      });
+      activeChannel = channel;
+      channelRef.current = channel;
+
+      channel
+        .on("presence", { event: "sync" }, () => {
+          if (cancelled) return;
+          const state = channel.presenceState<LivePresenceUser>();
+          setPeers((prev) => {
+            const nextPeers: Record<string, LivePresenceUser> = {};
+            Object.entries(state).forEach(([key, list]) => {
+              if (key !== persona.clientId && list && list[0]) {
+                const existing = prev[key];
+                nextPeers[key] = {
+                  ...list[0],
+                  cursorX: existing?.cursorX ?? list[0].cursorX ?? null,
+                  cursorY: existing?.cursorY ?? list[0].cursorY ?? null,
+                  selectedIds: existing?.selectedIds ?? list[0].selectedIds ?? [],
+                  camera: existing?.camera ?? list[0].camera,
+                };
+              }
+            });
+            peerCountRef.current = Object.keys(nextPeers).length;
+            return nextPeers;
+          });
+        })
+        .on("broadcast", { event: "peer_cursor" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (!cid || cid === persona.clientId) return;
+          setPeers((prev) => {
+            const target = prev[cid];
+            if (!target) return prev;
+            return {
+              ...prev,
+              [cid]: {
+                ...target,
+                cursorX: (payload.cursorX as number | null) ?? null,
+                cursorY: (payload.cursorY as number | null) ?? null,
+                selectedIds: (payload.selectedIds as string[]) ?? [],
+                camera: (payload.camera as Camera | undefined) ?? target.camera,
+              },
+            };
+          });
+        })
+        .on("broadcast", { event: "widgets_upsert" }, ({ payload }) => {
+          const incoming = (payload?.widgets ?? []) as CanvasWidget[];
+          if (incoming.length === 0) return;
+          const incomingMap = new Map(incoming.map((w) => [w.id, w]));
+          setWidgets((prev) => {
+            const updated = prev.map((w) => incomingMap.get(w.id) ?? w);
+            const existingIds = new Set(prev.map((w) => w.id));
+            const added = incoming.filter((w) => !existingIds.has(w.id));
+            return [...updated, ...added];
+          });
+        })
+        .on("broadcast", { event: "widgets_delete" }, ({ payload }) => {
+          const ids = new Set((payload?.ids ?? []) as string[]);
+          if (ids.size === 0) return;
+          setWidgets((prev) => prev.filter((w) => !ids.has(w.id)));
+        })
+        .on("broadcast", { event: "board_patch" }, ({ payload }) => {
+          if (payload?.patch) {
+            setBoard((prev) => ({
+              ...prev,
+              ...(payload.patch as Partial<Board>),
+            }));
+            if ((payload.patch as Partial<Board>).title) {
+              setTitleInput((payload.patch as Partial<Board>).title!);
+            }
+          }
+        })
+        .on("broadcast", { event: "bring_to_me" }, ({ payload }) => {
+          if (payload?.camera) {
+            setCamera(payload.camera as Camera);
+          }
+        })
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "board_comments",
+            filter: `board_id=eq.${board.id}`,
+          },
+          (chg) => {
+            if (chg.eventType === "INSERT" || chg.eventType === "UPDATE") {
+              const row = chg.new as BoardComment;
+              setComments((prev) => {
+                const exists = prev.some((c) => c.id === row.id);
+                return exists
+                  ? prev.map((c) => (c.id === row.id ? row : c))
+                  : [...prev, row];
+              });
+            } else if (chg.eventType === "DELETE") {
+              const oldId = (chg.old as { id?: string })?.id;
+              if (oldId) {
+                setComments((prev) => prev.filter((c) => c.id !== oldId));
+              }
+            }
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "board_access_requests",
+            filter: `board_id=eq.${board.id}`,
+          },
+          (chg) => {
+            if (chg.eventType === "INSERT" || chg.eventType === "UPDATE") {
+              const row = chg.new as BoardAccessRequest;
+              setAccessRequests((prev) => {
+                const exists = prev.some((r) => r.id === row.id);
+                return exists
+                  ? prev.map((r) => (r.id === row.id ? row : r))
+                  : [row, ...prev];
+              });
+            }
+          }
+        )
+        .subscribe(async (status) => {
+          if (cancelled) return;
+          isChannelJoinedRef.current = status === "SUBSCRIBED";
+          if (status === "SUBSCRIBED") {
+            // Announce room membership ONCE on join (cursors stream via lightweight broadcast)
+            await channel.track({
+              clientId: persona.clientId,
+              userId: persona.userId,
+              name: persona.name,
+              color: persona.color,
+              isVisitor: persona.isVisitor,
+              cursorX: null,
+              cursorY: null,
+              selectedIds: [],
+              camera: cameraRef.current,
+            } satisfies LivePresenceUser);
+          }
+        });
+    }
+
+    void setupRealtime();
+
+    return () => {
+      cancelled = true;
+      isChannelJoinedRef.current = false;
+      peerCountRef.current = 0;
+      channelRef.current = null;
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
+    };
+  }, [board.id, persona, supabase]);
+
+  // ============================================================================
+  // Persistence & Broadcast Helpers
+  // ============================================================================
+  const broadcastWidgetsUpsert = useCallback(
+    (items: CanvasWidget[], force = false) => {
+      if (
+        !isChannelJoinedRef.current ||
+        items.length === 0 ||
+        (!force && peerCountRef.current === 0)
+      ) {
+        return;
+      }
+      const now = performance.now();
+      if (!force && now - lastBroadcastSentRef.current < 40) return;
+      lastBroadcastSentRef.current = now;
+      sendRealtimeBroadcast("widgets_upsert", { widgets: items });
+    },
+    [sendRealtimeBroadcast]
+  );
+
+  const persistWidgetsUpsert = useCallback(
+    async (items: CanvasWidget[]) => {
+      if (!canEdit || items.length === 0) return;
+      // Upsert frames first so parent_frame_id references are valid
+      const sorted = [...items].sort((a, b) =>
+        a.type === "frame" && b.type !== "frame" ? -1 : 1
+      );
+      const payload: Database["public"]["Tables"]["board_widgets"]["Insert"][] =
+        sorted.map((w) => ({
+          id: w.id,
+          board_id: board.id,
+          parent_frame_id: w.parent_frame_id,
+          type: w.type,
+          x: w.x,
+          y: w.y,
+          width: w.width,
+          height: w.height,
+          rotation: w.rotation,
+          z_index: w.z_index,
+          content: w.content,
+          style: w.style as unknown as NonNullable<Json>,
+          is_locked: w.is_locked,
+          created_by: w.created_by,
+          author_name: w.author_name,
+        }));
+      await supabase.from("board_widgets").upsert(payload, { onConflict: "id" });
+    },
+    [board.id, canEdit, supabase]
+  );
+
+  const persistWidgetsDelete = useCallback(
+    async (ids: string[]) => {
+      if (!canEdit || ids.length === 0) return;
+      sendRealtimeBroadcast("widgets_delete", { ids });
+      await supabase.from("board_widgets").delete().in("id", ids);
+    },
+    [canEdit, sendRealtimeBroadcast, supabase]
+  );
+
+  const pushHistory = useCallback(
+    (label: string, before: CanvasWidget[], after: CanvasWidget[]) => {
+      setUndoStack((prev) => [...prev.slice(-39), { label, before, after }]);
+      setRedoStack([]);
+    },
+    []
+  );
+
+  const applyHistoryDiff = useCallback(
+    async (fromState: CanvasWidget[], toState: CanvasWidget[]) => {
+      const toIds = new Set(toState.map((w) => w.id));
+      const deletedIds = fromState
+        .filter((w) => !toIds.has(w.id))
+        .map((w) => w.id);
+
+      setWidgets(toState);
+      if (deletedIds.length > 0) {
+        await persistWidgetsDelete(deletedIds);
+      }
+      if (toState.length > 0) {
+        broadcastWidgetsUpsert(toState, true);
+        await persistWidgetsUpsert(toState);
+      }
+    },
+    [broadcastWidgetsUpsert, persistWidgetsDelete, persistWidgetsUpsert]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (!canEdit || undoStack.length === 0) return;
+    const cmd = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev, cmd]);
+    void applyHistoryDiff(cmd.after, cmd.before);
+  }, [applyHistoryDiff, canEdit, undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (!canEdit || redoStack.length === 0) return;
+    const cmd = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev, cmd]);
+    void applyHistoryDiff(cmd.before, cmd.after);
+  }, [applyHistoryDiff, canEdit, redoStack]);
+
+  // Delete selected unlocked widgets
+  const handleDeleteSelected = useCallback(() => {
+    if (!canEdit || selectedIds.length === 0) return;
+    const before = widgetsRef.current;
+    const deletableIds = new Set(
+      before
+        .filter(
+          (w) =>
+            selectedIds.includes(w.id) && (!w.is_locked || !persona.isVisitor)
+        )
+        .filter((w) => !w.is_locked)
+        .map((w) => w.id)
+    );
+    if (deletableIds.size === 0) return;
+
+    const after = before
+      .filter((w) => !deletableIds.has(w.id))
+      .map((w) =>
+        w.parent_frame_id && deletableIds.has(w.parent_frame_id)
+          ? { ...w, parent_frame_id: null }
+          : w
+      );
+
+    setWidgets(after);
+    setSelectedIds([]);
+    pushHistory("Delete", before, after);
+    void persistWidgetsDelete(Array.from(deletableIds));
+  }, [canEdit, persona.isVisitor, persistWidgetsDelete, pushHistory, selectedIds]);
+
+  // Resolve paste destination: pointer position if inside current viewport, else viewport center
+  const resolvePasteTargetWorld = useCallback(
+    (explicitPoint?: { x: number; y: number }): { x: number; y: number } => {
+      let base: { x: number; y: number };
+      if (explicitPoint) {
+        base = explicitPoint;
+      } else {
+        const cam = cameraRef.current;
+        const vr = viewportRectRef.current;
+        const viewLeft = -cam.x / cam.zoom;
+        const viewTop = -cam.y / cam.zoom;
+        const viewRight = viewLeft + (vr.width || 1280) / cam.zoom;
+        const viewBottom = viewTop + (vr.height || 800) / cam.zoom;
+        const ptr = lastPointerWorldRef.current;
+        if (
+          ptr &&
+          ptr.x >= viewLeft &&
+          ptr.x <= viewRight &&
+          ptr.y >= viewTop &&
+          ptr.y <= viewBottom
+        ) {
+          base = ptr;
+        } else {
+          base = {
+            x: Math.round((viewLeft + viewRight) / 2),
+            y: Math.round((viewTop + viewBottom) / 2),
+          };
+        }
+      }
+
+      const prev = lastPasteSpotRef.current;
+      if (Math.hypot(base.x - prev.x, base.y - prev.y) < 12) {
+        const nextCount = prev.count + 1;
+        lastPasteSpotRef.current = { x: base.x, y: base.y, count: nextCount };
+        return {
+          x: base.x + nextCount * 24,
+          y: base.y + nextCount * 24,
+        };
+      }
+      lastPasteSpotRef.current = { x: base.x, y: base.y, count: 0 };
+      return base;
+    },
+    []
+  );
+
+  // Insert an image Blob (from Ctrl+V screenshot/copied image, drag-drop, or file upload)
+  const insertImageBlobAt = useCallback(
+    async (
+      blob: Blob,
+      targetWorld?: { x: number; y: number },
+      offsetIdx = 0
+    ) => {
+      if (!canEdit) return;
+      const center = resolvePasteTargetWorld(targetWorld);
+      const cx = center.x + offsetIdx * 28;
+      const cy = center.y + offsetIdx * 28;
+      const widgetId = generateUuid();
+      const snapshotBefore = widgetsRef.current;
+
+      showClipboardFeedback("Menempelkan gambar ke board...");
+
+      try {
+        const { finalUrl, naturalWidth, naturalHeight } =
+          await processAndUploadImageBlob({
+            blob,
+            boardId: board.id,
+            widgetId,
+            supabase,
+            onPreviewReady: ({
+              previewUrl,
+              naturalWidth: nw,
+              naturalHeight: nh,
+              displayWidth,
+              displayHeight,
+            }) => {
+              const currentList = widgetsRef.current;
+              const maxZ =
+                currentList.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+              const currentFrames = currentList.filter(
+                (w) => w.type === "frame"
+              );
+              const x = Math.round(cx - displayWidth / 2);
+              const y = Math.round(cy - displayHeight / 2);
+              const parentFrameId = findContainingFrameId(
+                { x, y, width: displayWidth, height: displayHeight },
+                currentFrames
+              );
+              const optimisticWidget: CanvasWidget = {
+                id: widgetId,
+                board_id: board.id,
+                parent_frame_id: parentFrameId,
+                type: "image",
+                x,
+                y,
+                width: displayWidth,
+                height: displayHeight,
+                rotation: 0,
+                z_index: maxZ,
+                content: "",
+                style: {
+                  imageUrl: previewUrl,
+                  naturalWidth: nw,
+                  naturalHeight: nh,
+                  uploading: true,
+                },
+                is_locked: false,
+                created_by: persona.userId,
+                author_name: persona.name,
+              };
+              setWidgets((prev) => [...prev, optimisticWidget]);
+              setSelectedIds([widgetId]);
+              setActiveTool("select");
+            },
+          });
+
+        let committedWidget: CanvasWidget | null = null;
+        const nextList = widgetsRef.current.map((w) => {
+          if (w.id !== widgetId) return w;
+          committedWidget = {
+            ...w,
+            style: {
+              ...w.style,
+              imageUrl: finalUrl,
+              naturalWidth,
+              naturalHeight,
+              uploading: false,
+            },
+          };
+          return committedWidget;
+        });
+
+        setWidgets(nextList);
+        if (committedWidget) {
+          const saved: CanvasWidget = committedWidget;
+          pushHistory("Paste Image", snapshotBefore, nextList);
+          broadcastWidgetsUpsert([saved], true);
+          await persistWidgetsUpsert([saved]);
+          showClipboardFeedback("Gambar berhasil di-paste ke board ✓");
+        }
+      } catch (err) {
+        console.error("Failed pasting image:", err);
+        showClipboardFeedback("Gagal memproses gambar dari clipboard");
+      }
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      resolvePasteTargetWorld,
+      showClipboardFeedback,
+      supabase,
+    ]
+  );
+
+  // Insert a copied HTML <img> or direct image URL onto the board
+  const insertImageUrlAt = useCallback(
+    async (
+      url: string,
+      targetWorld?: { x: number; y: number },
+      offsetIdx = 0
+    ) => {
+      if (!canEdit) return;
+      const center = resolvePasteTargetWorld(targetWorld);
+      const cx = center.x + offsetIdx * 28;
+      const cy = center.y + offsetIdx * 28;
+      showClipboardFeedback("Memuat gambar ke board...");
+
+      const { naturalWidth, naturalHeight } =
+        await probeImageUrlDimensions(url);
+      const { width, height } = fitImageDisplaySize(
+        naturalWidth,
+        naturalHeight
+      );
+      const before = widgetsRef.current;
+      const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+      const currentFrames = before.filter((w) => w.type === "frame");
+      const x = Math.round(cx - width / 2);
+      const y = Math.round(cy - height / 2);
+      const parentFrameId = findContainingFrameId(
+        { x, y, width, height },
+        currentFrames
+      );
+
+      const imgWidget: CanvasWidget = {
+        id: generateUuid(),
+        board_id: board.id,
+        parent_frame_id: parentFrameId,
+        type: "image",
+        x,
+        y,
+        width,
+        height,
+        rotation: 0,
+        z_index: maxZ,
+        content: "",
+        style: {
+          imageUrl: url,
+          naturalWidth,
+          naturalHeight,
+          uploading: false,
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const after = [...before, imgWidget];
+      setWidgets(after);
+      setSelectedIds([imgWidget.id]);
+      setActiveTool("select");
+      pushHistory("Paste Image", before, after);
+      broadcastWidgetsUpsert([imgWidget], true);
+      await persistWidgetsUpsert([imgWidget]);
+      showClipboardFeedback("Gambar berhasil di-paste ke board ✓");
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      resolvePasteTargetWorld,
+      showClipboardFeedback,
+    ]
+  );
+
+  // Collect selected widgets (plus child widgets of any selected Frame) into internal clipboard
+  const snapshotSelectedWidgetsToClipboard = useCallback((): CanvasWidget[] => {
+    if (selectedIds.length === 0) return [];
+    const all = widgetsRef.current;
+    const pickedIds = new Set(selectedIds);
+    for (const w of all) {
+      if (w.parent_frame_id && pickedIds.has(w.parent_frame_id)) {
+        pickedIds.add(w.id);
+      }
+    }
+    const targets = all.filter((w) => pickedIds.has(w.id));
+    if (targets.length > 0) {
+      copiedWidgetsRef.current = targets;
+      setHasCopiedItems(true);
+      try {
+        sessionStorage.setItem(
+          MEMO_CLIPBOARD_STORAGE_KEY,
+          JSON.stringify(targets)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    return targets;
+  }, [selectedIds]);
+
+  const handleCopySelected = useCallback(() => {
+    const targets = snapshotSelectedWidgetsToClipboard();
+    if (targets.length === 0) return;
+    void copyTextSafe(MEMO_CLIPBOARD_MARKER);
+    showClipboardFeedback(
+      `${targets.length} item disalin (Ctrl+V untuk paste)`
+    );
+  }, [showClipboardFeedback, snapshotSelectedWidgetsToClipboard]);
+
+  const handleCutSelected = useCallback(() => {
+    const targets = snapshotSelectedWidgetsToClipboard();
+    if (targets.length === 0) return;
+    void copyTextSafe(MEMO_CLIPBOARD_MARKER);
+    handleDeleteSelected();
+    showClipboardFeedback(
+      `${targets.length} item dipotong (Ctrl+V untuk paste)`
+    );
+  }, [
+    handleDeleteSelected,
+    showClipboardFeedback,
+    snapshotSelectedWidgetsToClipboard,
+  ]);
+
+  const pasteCopiedBoardWidgets = useCallback(
+    (targetWorld?: { x: number; y: number }): boolean => {
+      if (!canEdit) return false;
+      let source = copiedWidgetsRef.current;
+      if (source.length === 0) {
+        try {
+          const raw = sessionStorage.getItem(MEMO_CLIPBOARD_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as CanvasWidget[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              source = parsed;
+              copiedWidgetsRef.current = parsed;
+            }
+          }
+        } catch {
+          // Ignore malformed storage JSON
+        }
+      }
+      if (source.length === 0) return false;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const w of source) {
+        minX = Math.min(minX, w.x);
+        minY = Math.min(minY, w.y);
+        maxX = Math.max(maxX, w.x + w.width);
+        maxY = Math.max(maxY, w.y + w.height);
+      }
+      const origCenterX = (minX + maxX) / 2;
+      const origCenterY = (minY + maxY) / 2;
+      const dest = resolvePasteTargetWorld(targetWorld);
+      const dx = Math.round(dest.x - origCenterX);
+      const dy = Math.round(dest.y - origCenterY);
+
+      const before = widgetsRef.current;
+      const currentFrames = before.filter((w) => w.type === "frame");
+      const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+      const idMap = new Map<string, string>();
+      const groupIdMap = new Map<string, string>();
+      source.forEach((w) => {
+        idMap.set(w.id, generateUuid());
+        if (w.style.groupId && !groupIdMap.has(w.style.groupId)) {
+          groupIdMap.set(w.style.groupId, generateUuid());
+        }
+      });
+
+      const clones: CanvasWidget[] = source.map((w, idx) => {
+        const nextStyle = { ...w.style };
+        if (nextStyle.groupId && groupIdMap.has(nextStyle.groupId)) {
+          nextStyle.groupId = groupIdMap.get(nextStyle.groupId);
+        }
+        if (nextStyle.mindMapNode) {
+          const mm = nextStyle.mindMapNode;
+          nextStyle.mindMapNode = {
+            ...mm,
+            rootId: idMap.get(mm.rootId) ?? mm.rootId,
+            parentId: mm.parentId ? (idMap.get(mm.parentId) ?? null) : null,
+          };
+        }
+        if (nextStyle.fromId && idMap.has(nextStyle.fromId)) {
+          nextStyle.fromId = idMap.get(nextStyle.fromId)!;
+        }
+        if (nextStyle.toId && idMap.has(nextStyle.toId)) {
+          nextStyle.toId = idMap.get(nextStyle.toId)!;
+        }
+        if (nextStyle.endX !== undefined) nextStyle.endX += dx;
+        if (nextStyle.endY !== undefined) nextStyle.endY += dy;
+
+        const nextX = w.x + dx;
+        const nextY = w.y + dy;
+        let nextParentFrameId: string | null = null;
+        if (w.type !== "frame") {
+          if (w.parent_frame_id && idMap.has(w.parent_frame_id)) {
+            nextParentFrameId = idMap.get(w.parent_frame_id)!;
+          } else {
+            nextParentFrameId = findContainingFrameId(
+              { x: nextX, y: nextY, width: w.width, height: w.height },
+              currentFrames
+            );
+          }
+        }
+
+        return {
+          ...w,
+          id: idMap.get(w.id)!,
+          board_id: board.id,
+          parent_frame_id: nextParentFrameId,
+          x: nextX,
+          y: nextY,
+          z_index: w.type === "frame" ? 1 : maxZ + idx + 1,
+          is_locked: false,
+          style: nextStyle,
+          created_by: persona.userId,
+          author_name: persona.name,
+        };
+      });
+
+      const after = [...before, ...clones];
+      setWidgets(after);
+      setSelectedIds(clones.map((c) => c.id));
+      setActiveTool("select");
+      pushHistory("Paste", before, after);
+      broadcastWidgetsUpsert(clones, true);
+      void persistWidgetsUpsert(clones);
+      showClipboardFeedback("Berhasil di-paste ke board ✓");
+      return true;
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      resolvePasteTargetWorld,
+      showClipboardFeedback,
+    ]
+  );
+
+  // Duplicate selected widgets
+  const handleDuplicateSelected = useCallback(() => {
+    if (!canEdit || selectedIds.length === 0) return;
+    const before = widgetsRef.current;
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const idMap = new Map<string, string>();
+    const groupIdMap = new Map<string, string>();
+    const targets = before.filter((w) => selectedIds.includes(w.id));
+    targets.forEach((w) => {
+      idMap.set(w.id, generateUuid());
+      if (w.style.groupId && !groupIdMap.has(w.style.groupId)) {
+        groupIdMap.set(w.style.groupId, generateUuid());
+      }
+    });
+
+    const clones: CanvasWidget[] = targets.map((w, idx) => {
+      const nextStyle = { ...w.style };
+      if (nextStyle.groupId && groupIdMap.has(nextStyle.groupId)) {
+        nextStyle.groupId = groupIdMap.get(nextStyle.groupId);
+      }
+      if (nextStyle.mindMapNode) {
+        const mm = nextStyle.mindMapNode;
+        nextStyle.mindMapNode = {
+          ...mm,
+          rootId: idMap.get(mm.rootId) ?? mm.rootId,
+          parentId: mm.parentId ? (idMap.get(mm.parentId) ?? null) : null,
+        };
+      }
+      if (nextStyle.fromId && idMap.has(nextStyle.fromId)) {
+        nextStyle.fromId = idMap.get(nextStyle.fromId)!;
+      }
+      if (nextStyle.toId && idMap.has(nextStyle.toId)) {
+        nextStyle.toId = idMap.get(nextStyle.toId)!;
+      }
+      if (nextStyle.endX !== undefined) nextStyle.endX += 28;
+      if (nextStyle.endY !== undefined) nextStyle.endY += 28;
+      return {
+        ...w,
+        id: idMap.get(w.id)!,
+        x: w.x + 28,
+        y: w.y + 28,
+        z_index: maxZ + idx + 1,
+        is_locked: false,
+        style: nextStyle,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+    });
+
+    const after = [...before, ...clones];
+    setWidgets(after);
+    setSelectedIds(clones.map((c) => c.id));
+    pushHistory("Duplicate", before, after);
+    broadcastWidgetsUpsert(clones, true);
+    void persistWidgetsUpsert(clones);
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    persistWidgetsUpsert,
+    persona.name,
+    persona.userId,
+    pushHistory,
+    selectedIds,
+  ]);
+
+  // ============================================================================
+  // Multi-Select Align, Distribute, Tidy Up, Group / Ungroup, Mind Map & Embed
+  // ============================================================================
+  const handleGroupSelected = useCallback(() => {
+    if (!canEdit || selectedIds.length < 2) return;
+    const before = widgetsRef.current;
+    const selSet = new Set(selectedIds);
+    const newGroupId = generateUuid();
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      if (!selSet.has(w.id) || w.is_locked || w.type === "frame") return w;
+      const updated: CanvasWidget = {
+        ...w,
+        style: { ...w.style, groupId: newGroupId },
+      };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length < 2) return;
+    setWidgets(after);
+    pushHistory("Group Objects", before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+    showClipboardFeedback(`${changed.length} objek digabungkan ke Group ✓`);
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    persistWidgetsUpsert,
+    pushHistory,
+    selectedIds,
+    showClipboardFeedback,
+  ]);
+
+  const handleUngroupSelected = useCallback(() => {
+    if (!canEdit || selectedIds.length === 0) return;
+    const before = widgetsRef.current;
+    const expanded = new Set(expandSelectionWithGroups(before, selectedIds));
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      if (!expanded.has(w.id) || !w.style.groupId || w.is_locked) return w;
+      const nextStyle = { ...w.style };
+      delete nextStyle.groupId;
+      const updated: CanvasWidget = { ...w, style: nextStyle };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length === 0) return;
+    setWidgets(after);
+    pushHistory("Ungroup Objects", before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+    showClipboardFeedback("Group dipisahkan (Ungrouped) ✓");
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    persistWidgetsUpsert,
+    pushHistory,
+    selectedIds,
+    showClipboardFeedback,
+  ]);
+
+  const handleMultiAlign = useCallback(
+    (mode: MultiAlignMode) => {
+      if (!canEdit || selectedIds.length < 2) return;
+      const before = widgetsRef.current;
+      const afterRaw = applyMultiSelectLayout(before, selectedIds, mode);
+      if (afterRaw === before) return;
+
+      const currentFrames = afterRaw.filter((w) => w.type === "frame");
+      const beforeMap = new Map(before.map((w) => [w.id, w]));
+      const changed: CanvasWidget[] = [];
+
+      const after = afterRaw.map((w) => {
+        const prev = beforeMap.get(w.id);
+        if (!prev || (prev.x === w.x && prev.y === w.y)) return w;
+        const nextParent =
+          w.type === "frame"
+            ? null
+            : findContainingFrameId(
+                { x: w.x, y: w.y, width: w.width, height: w.height },
+                currentFrames,
+                w.id
+              );
+        const updated = { ...w, parent_frame_id: nextParent };
+        changed.push(updated);
+        return updated;
+      });
+
+      if (changed.length === 0) return;
+      setWidgets(after);
+      pushHistory(
+        mode === "tidy-grid" ? "Tidy Up Grid" : `Align ${mode}`,
+        before,
+        after
+      );
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+      if (mode === "tidy-grid") {
+        showClipboardFeedback(
+          `✨ ${changed.length} objek dirapikan otomatis (Tidy Up) ✓`
+        );
+      }
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      selectedIds,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleCreateMindMap = useCallback(
+    async (explicitPoint?: { x: number; y: number }) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+      const cam = cameraRef.current;
+      const spawn = explicitPoint ?? {
+        x: Math.round((-cam.x + viewportSize.width * 0.42) / cam.zoom),
+        y: Math.round((-cam.y + viewportSize.height * 0.44) / cam.zoom),
+      };
+
+      const { widgets: created, rootId } = buildInitialMindMapWidgets(
+        board.id,
+        spawn.x,
+        spawn.y,
+        baseZ,
+        persona.userId,
+        persona.name
+      );
+
+      const currentFrames = before.filter((w) => w.type === "frame");
+      const normalized = created.map((w) => ({
+        ...w,
+        parent_frame_id: findContainingFrameId(
+          { x: w.x, y: w.y, width: w.width, height: w.height },
+          currentFrames
+        ),
+      }));
+
+      const after = [...before, ...normalized];
+      setWidgets(after);
+      setSelectedIds([rootId]);
+      setActiveTool("select");
+      pushHistory("Create Mind Map", before, after);
+      broadcastWidgetsUpsert(normalized, true);
+      await persistWidgetsUpsert(normalized);
+      showClipboardFeedback(
+        "Mind Map dibuat • Tekan Tab (Sub-cabang) atau Enter (Cabang sejajar)"
+      );
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      showClipboardFeedback,
+      viewportSize.height,
+      viewportSize.width,
+    ]
+  );
+
+  const handleAddMindMapNode = useCallback(
+    async (sourceWidget: CanvasWidget, mode: "child" | "sibling") => {
+      if (!canEdit || !sourceWidget.style.mindMapNode) return;
+      const before = widgetsRef.current;
+      const latestSource =
+        before.find((w) => w.id === sourceWidget.id) ?? sourceWidget;
+      const res = appendMindMapBranch(
+        before,
+        latestSource,
+        mode,
+        board.id,
+        persona.userId,
+        persona.name
+      );
+      if (!res) return;
+
+      setWidgets(res.nextWidgets);
+      setActiveTool("select");
+      startEditingWidget(res.createdNodeId);
+      pushHistory(
+        mode === "child" ? "Mind Map Child" : "Mind Map Sibling",
+        before,
+        res.nextWidgets
+      );
+      broadcastWidgetsUpsert(res.addedWidgets, true);
+      await persistWidgetsUpsert(res.addedWidgets);
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      startEditingWidget,
+    ]
+  );
+
+  const handleInsertEmbed = useCallback(
+    async (
+      parsed: ParsedRichEmbed,
+      explicitPoint?: { x: number; y: number }
+    ) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+      const center = resolvePasteTargetWorld(explicitPoint);
+      const x = Math.round(center.x - parsed.defaultWidth / 2);
+      const y = Math.round(center.y - parsed.defaultHeight / 2);
+      const currentFrames = before.filter((w) => w.type === "frame");
+      const parentFrameId = findContainingFrameId(
+        { x, y, width: parsed.defaultWidth, height: parsed.defaultHeight },
+        currentFrames
+      );
+
+      const embedWidget: CanvasWidget = {
+        id: generateUuid(),
+        board_id: board.id,
+        parent_frame_id: parentFrameId,
+        type: "embed",
+        x,
+        y,
+        width: parsed.defaultWidth,
+        height: parsed.defaultHeight,
+        rotation: 0,
+        z_index: maxZ,
+        content: parsed.title,
+        style: {
+          embedData: {
+            rawUrl: parsed.rawUrl,
+            embedUrl: parsed.embedUrl,
+            provider: parsed.provider,
+          },
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const after = [...before, embedWidget];
+      setWidgets(after);
+      setSelectedIds([embedWidget.id]);
+      setActiveTool("select");
+      pushHistory(`Embed ${parsed.provider}`, before, after);
+      broadcastWidgetsUpsert([embedWidget], true);
+      await persistWidgetsUpsert([embedWidget]);
+      showClipboardFeedback(`${parsed.title} disematkan ke board ✓`);
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      resolvePasteTargetWorld,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleExportPdf = useCallback(async () => {
+    setShowExportMenu(false);
+    showClipboardFeedback(
+      frames.length > 0
+        ? `Merender ${frames.length} Slide ke dokumen PDF...`
+        : "Merender board ke dokumen PDF..."
+    );
+    try {
+      await exportBoardOrFramesToPdf(board.title, frames, widgetsRef.current);
+      showClipboardFeedback("Dokumen PDF berhasil diunduh ✓");
+    } catch (err) {
+      console.error("Failed exporting PDF:", err);
+      showClipboardFeedback("Gagal mengekspor PDF.");
+    }
+  }, [board.title, frames, showClipboardFeedback]);
+
+  const handleExportSingleFrame = useCallback(
+    async (frame: CanvasWidget, format: "pdf" | "png") => {
+      showClipboardFeedback(
+        `Mengekspor "${frame.content || "Slide"}" ke ${format.toUpperCase()}...`
+      );
+      try {
+        await exportSingleFrameAsset(
+          board.title,
+          frame,
+          widgetsRef.current,
+          format
+        );
+        showClipboardFeedback(
+          `Slide berhasil diunduh sebagai .${format} ✓`
+        );
+      } catch (err) {
+        console.error("Failed exporting single frame:", err);
+        showClipboardFeedback(`Gagal mengekspor slide ke .${format}.`);
+      }
+    },
+    [board.title, showClipboardFeedback]
+  );
+
+  const handleRestoreVersionSnapshot = useCallback(
+    async (restoredWidgets: CanvasWidget[], versionLabel: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const oldIds = before.map((w) => w.id);
+
+      setWidgets(restoredWidgets);
+      setSelectedIds([]);
+      setEditingWidgetId(null);
+      pushHistory(`Restore: ${versionLabel}`, before, restoredWidgets);
+
+      if (oldIds.length > 0) {
+        await persistWidgetsDelete(oldIds);
+      }
+      if (restoredWidgets.length > 0) {
+        broadcastWidgetsUpsert(restoredWidgets, true);
+        await persistWidgetsUpsert(restoredWidgets);
+      }
+      showClipboardFeedback(`Versi "${versionLabel}" berhasil dipulihkan ✓`);
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsDelete,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isTyping =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(editingWidgetId);
+
+      if (e.code === "Space" && !isTyping) {
+        setSpacePressed(true);
+      }
+
+      if (presentingIndex !== null) {
+        // Keyboard navigation is handled directly inside SlidePresentationOverlay
+        return;
+      }
+
+      if (isTyping) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleDuplicateSelected();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
+        // Snapshot selected board widgets without calling preventDefault so native `copy` event also fires
+        snapshotSelectedWidgetsToClipboard();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelectedIds(widgetsRef.current.map((w) => w.id));
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setShowSidekickPanel((o) => !o);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroupSelected();
+        else handleGroupSelected();
+        return;
+      }
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+
+      if (e.key === "Escape") {
+        setContextMenu(null);
+        setSelectedIds([]);
+        setActiveTool(canEdit ? "select" : "hand");
+        setActiveCommentId(null);
+        return;
+      }
+
+      if (e.key === "Tab" && canEdit && selectedIds.length === 1) {
+        const target = widgetsRef.current.find((w) => w.id === selectedIds[0]);
+        if (target && !target.is_locked && target.style.mindMapNode) {
+          e.preventDefault();
+          void handleAddMindMapNode(target, "child");
+          return;
+        }
+      }
+
+      if (e.key === "Enter" && canEdit && selectedIds.length === 1) {
+        const target = widgetsRef.current.find((w) => w.id === selectedIds[0]);
+        if (target && !target.is_locked && target.style.mindMapNode && !e.shiftKey) {
+          e.preventDefault();
+          void handleAddMindMapNode(target, "sibling");
+          return;
+        }
+        if (target && !target.is_locked && target.type !== "pen") {
+          e.preventDefault();
+          startEditingWidget(target.id);
+          return;
+        }
+      }
+
+      // Single-key Miro tool shortcuts
+      const k = e.key.toLowerCase();
+      if (k === "v" && canEdit) setActiveTool("select");
+      if (k === "h") setActiveTool("hand");
+      if (k === "n" && canEdit) setActiveTool("sticky");
+      if (k === "s" && canEdit) setActiveTool("shape");
+      if (k === "t" && canEdit) setActiveTool("text");
+      if (k === "c" && canEdit) setActiveTool("connector");
+      if (k === "f" && canEdit) setActiveTool("frame");
+      if (k === "p" && canEdit) setActiveTool("pen");
+      if (k === "m" && canComment) setActiveTool("comment");
+    }
+
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.code === "Space") {
+        setSpacePressed(false);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    canComment,
+    canEdit,
+    editingWidgetId,
+    frames.length,
+    handleAddMindMapNode,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleGroupSelected,
+    handleRedo,
+    handleUndo,
+    handleUngroupSelected,
+    presentingIndex,
+    selectedIds,
+    snapshotSelectedWidgetsToClipboard,
+    startEditingWidget,
+  ]);
+
+  // Global Clipboard Copy / Cut / Paste Listeners (Supports Ctrl+C / Ctrl+V images, screenshots, URLs & board widgets)
+  useEffect(() => {
+    function isEditableTarget(target: EventTarget | null): boolean {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        el.isContentEditable
+      );
+    }
+
+    function onCopy(e: ClipboardEvent) {
+      if (presentingIndex !== null) return;
+      if (
+        isEditableTarget(e.target) ||
+        Boolean(editingWidgetId) ||
+        Boolean(window.getSelection()?.toString())
+      ) {
+        return;
+      }
+      const targets = snapshotSelectedWidgetsToClipboard();
+      if (targets.length === 0) return;
+      e.preventDefault();
+      e.clipboardData?.setData("text/plain", MEMO_CLIPBOARD_MARKER);
+      showClipboardFeedback(
+        `${targets.length} item disalin (Ctrl+V untuk paste)`
+      );
+    }
+
+    function onCut(e: ClipboardEvent) {
+      if (presentingIndex !== null || !canEdit) return;
+      if (
+        isEditableTarget(e.target) ||
+        Boolean(editingWidgetId) ||
+        Boolean(window.getSelection()?.toString())
+      ) {
+        return;
+      }
+      const targets = snapshotSelectedWidgetsToClipboard();
+      if (targets.length === 0) return;
+      e.preventDefault();
+      e.clipboardData?.setData("text/plain", MEMO_CLIPBOARD_MARKER);
+      handleDeleteSelected();
+      showClipboardFeedback(
+        `${targets.length} item dipotong (Ctrl+V untuk paste)`
+      );
+    }
+
+    function onPaste(e: ClipboardEvent) {
+      if (presentingIndex !== null || !canEdit) return;
+      const isTyping =
+        isEditableTarget(e.target) || Boolean(editingWidgetId);
+
+      // 1. Check for external copied image(s) (Screenshot, Browser "Copy Image", OS File Ctrl+C, HTML <img>, Image URL)
+      const extractedImages = extractAllImagesFromClipboard(e.clipboardData);
+      const hasBinaryImage = extractedImages.some((it) => it.kind === "blob");
+
+      // Allow normal text/URL paste when user is actively typing inside an input/textarea
+      if (isTyping && !hasBinaryImage) {
+        return;
+      }
+
+      if (extractedImages.length > 0) {
+        e.preventDefault();
+        if (editingWidgetId) {
+          setEditingWidgetId(null);
+        }
+        extractedImages.forEach((item, idx) => {
+          if (item.kind === "blob") {
+            void insertImageBlobAt(item.blob, undefined, idx);
+          } else {
+            void insertImageUrlAt(item.url, undefined, idx);
+          }
+        });
+        return;
+      }
+
+      if (isTyping) return;
+
+      // 2. Auto-detect Rich Media URL paste (YouTube, Figma, Loom, Vimeo, Google Docs/Maps, PDF)
+      const pastedPlain = e.clipboardData?.getData("text/plain")?.trim() ?? "";
+      if (
+        pastedPlain &&
+        pastedPlain !== MEMO_CLIPBOARD_MARKER &&
+        isRichMediaPasteUrl(pastedPlain)
+      ) {
+        const parsedEmbed = parseRichEmbedUrl(pastedPlain);
+        if (parsedEmbed) {
+          e.preventDefault();
+          void handleInsertEmbed(parsedEmbed);
+          return;
+        }
+      }
+
+      // 3. Fallback to internal copied board widgets (including copied board images!)
+      if (pasteCopiedBoardWidgets()) {
+        e.preventDefault();
+      }
+    }
+
+    window.addEventListener("copy", onCopy);
+    window.addEventListener("cut", onCut);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("copy", onCopy);
+      window.removeEventListener("cut", onCut);
+      window.removeEventListener("paste", onPaste);
+    };
+  }, [
+    canEdit,
+    editingWidgetId,
+    handleDeleteSelected,
+    handleInsertEmbed,
+    insertImageBlobAt,
+    insertImageUrlAt,
+    pasteCopiedBoardWidgets,
+    presentingIndex,
+    showClipboardFeedback,
+    snapshotSelectedWidgetsToClipboard,
+  ]);
+
+  // Launch Miro-style Dedicated Slide Presentation Page (starts from selected Slide/Frame or its parent Slide!)
+  const handleStartPresentation = useCallback(
+    (explicitFrameId?: string) => {
+      if (frames.length === 0) return;
+      setEditingWidgetId(null);
+      setShowFormatsMenu(false);
+
+      if (explicitFrameId) {
+        const idx = frames.findIndex((f) => f.id === explicitFrameId);
+        setPresentingIndex(idx >= 0 ? idx : 0);
+        return;
+      }
+
+      // 1. If a Slide / Frame is directly selected, start presenting THAT Slide
+      for (const selId of selectedIds) {
+        const directIdx = frames.findIndex((f) => f.id === selId);
+        if (directIdx >= 0) {
+          setPresentingIndex(directIdx);
+          return;
+        }
+      }
+
+      // 2. If a widget inside a Slide / Frame is selected, start presenting its parent/containing Slide
+      for (const selId of selectedIds) {
+        const w = widgetMap.get(selId);
+        if (!w) continue;
+        const parentId =
+          w.parent_frame_id ??
+          findContainingFrameId(
+            { x: w.x, y: w.y, width: w.width, height: w.height },
+            frames
+          );
+        if (parentId) {
+          const parentIdx = frames.findIndex((f) => f.id === parentId);
+          if (parentIdx >= 0) {
+            setPresentingIndex(parentIdx);
+            return;
+          }
+        }
+      }
+
+      // 3. Default to first Slide
+      setPresentingIndex(0);
+    },
+    [frames, selectedIds, widgetMap]
+  );
+
+  // ============================================================================
+  // Non-Passive Native Wheel Zoom / Pan (Eliminates passive preventDefault warning & jank)
+  // ============================================================================
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    function onNativeWheel(e: WheelEvent) {
+      e.preventDefault();
+      setContextMenu(null);
+      setFollowingClientId(null);
+
+      const baseCam = pendingCameraRef.current ?? cameraRef.current;
+      const rect = viewportRectRef.current;
+
+      let nextCam: Camera;
+      if (e.ctrlKey || e.metaKey) {
+        const zoomFactor = Math.exp(-e.deltaY * 0.0045);
+        const nextZoom = Math.min(
+          3.5,
+          Math.max(0.15, baseCam.zoom * zoomFactor)
+        );
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        const worldX = (mouseX - baseCam.x) / baseCam.zoom;
+        const worldY = (mouseY - baseCam.y) / baseCam.zoom;
+        nextCam = {
+          zoom: nextZoom,
+          x: mouseX - worldX * nextZoom,
+          y: mouseY - worldY * nextZoom,
+        };
+      } else {
+        nextCam = {
+          ...baseCam,
+          x: baseCam.x - e.deltaX,
+          y: baseCam.y - e.deltaY,
+        };
+      }
+
+      pendingCameraRef.current = nextCam;
+      cameraRef.current = nextCam;
+
+      if (wheelRafRef.current === null) {
+        wheelRafRef.current = window.requestAnimationFrame(() => {
+          wheelRafRef.current = null;
+          if (pendingCameraRef.current) {
+            applyCameraImperatively(pendingCameraRef.current);
+            pendingCameraRef.current = null;
+          }
+        });
+      }
+
+      // Commit React state only after wheel scrolling settles to prevent mid-scroll VDOM blinking
+      if (wheelIdleTimerRef.current !== null) {
+        window.clearTimeout(wheelIdleTimerRef.current);
+      }
+      wheelIdleTimerRef.current = window.setTimeout(() => {
+        wheelIdleTimerRef.current = null;
+        setCamera(cameraRef.current);
+      }, 95);
+    }
+
+    el.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onNativeWheel);
+      if (wheelRafRef.current !== null) {
+        window.cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
+      }
+      if (wheelIdleTimerRef.current !== null) {
+        window.clearTimeout(wheelIdleTimerRef.current);
+        wheelIdleTimerRef.current = null;
+      }
+    };
+  }, [applyCameraImperatively]);
+
+  function findHitWidgetAtPoint(wx: number, wy: number): CanvasWidget | null {
+    const nonFrames = [...widgetsRef.current]
+      .filter((w) => w.type !== "frame" && w.type !== "connector" && w.type !== "pen")
+      .sort((a, b) => b.z_index - a.z_index);
+    for (const w of nonFrames) {
+      if (wx >= w.x && wx <= w.x + w.width && wy >= w.y && wy <= w.y + w.height) {
+        return w;
+      }
+    }
+    const frameHits = [...widgetsRef.current]
+      .filter((w) => w.type === "frame")
+      .sort((a, b) => b.z_index - a.z_index);
+    for (const f of frameHits) {
+      if (wx >= f.x && wx <= f.x + f.width && wy >= f.y && wy <= f.y + f.height) {
+        return f;
+      }
+    }
+    return null;
+  }
+
+  function handleSurfacePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    setContextMenu(null);
+    if (e.button === 2) return;
+    const el = viewportRef.current;
+    if (!el) return;
+
+    // Clicking empty surface closes open menus/editors
+    setShowExportMenu(false);
+    setShowGridMenu(false);
+    setShowTimerMenu(false);
+    if (editingWidgetId) {
+      setEditingWidgetId(null);
+    }
+
+    const rect = el.getBoundingClientRect();
+    viewportRectRef.current = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    const activeCam = cameraRef.current;
+    const world = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      activeCam
+    );
+    lastPointerWorldRef.current = {
+      x: Math.round(world.x),
+      y: Math.round(world.y),
+    };
+
+    // Middle mouse, Spacebar, Hand tool, or Viewer mode -> Pan camera
+    if (
+      e.button === 1 ||
+      spacePressed ||
+      activeTool === "hand" ||
+      (!canEdit && activeTool !== "comment")
+    ) {
+      setFollowingClientId(null);
+      interactionRef.current = {
+        kind: "pan",
+        startScreenX: e.clientX,
+        startScreenY: e.clientY,
+        startCamX: activeCam.x,
+        startCamY: activeCam.y,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Comment Pin Tool
+    if (activeTool === "comment" && canComment) {
+      void handleCreateCommentPin(world.x, world.y);
+      setActiveTool(canEdit ? "select" : "hand");
+      return;
+    }
+
+    if (!canEdit) return;
+
+    const before = widgetsRef.current;
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+
+    // Sticky Note Tool
+    if (activeTool === "sticky") {
+      e.preventDefault();
+      const wId = generateUuid();
+      const width = 210;
+      const height = 195;
+      const x = Math.round(world.x - width / 2);
+      const y = Math.round(world.y - height / 2);
+      const parentFrameId = findContainingFrameId(
+        { x, y, width, height },
+        frames
+      );
+      const newSticky: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: parentFrameId,
+        type: "sticky",
+        x,
+        y,
+        width,
+        height,
+        rotation: 0,
+        z_index: maxZ,
+        content: "",
+        style: {
+          fill: stickyFill,
+          textColor: "#1e293b",
+          fontSize: 15,
+          votes: 0,
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      const after = [...before, newSticky];
+      setWidgets(after);
+      setActiveTool("select");
+      startEditingWidget(wId);
+      pushHistory("Create Sticky", before, after);
+      broadcastWidgetsUpsert([newSticky], true);
+      void persistWidgetsUpsert([newSticky]);
+      return;
+    }
+
+    // Text Tool
+    if (activeTool === "text") {
+      e.preventDefault();
+      const wId = generateUuid();
+      const width = 280;
+      const height = 56;
+      const x = Math.round(world.x);
+      const y = Math.round(world.y - 18);
+      const parentFrameId = findContainingFrameId(
+        { x, y, width, height },
+        frames
+      );
+      const newText: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: parentFrameId,
+        type: "text",
+        x,
+        y,
+        width,
+        height,
+        rotation: 0,
+        z_index: maxZ,
+        content: "",
+        style: {
+          textColor: "#0f172a",
+          fontSize: 22,
+          textAlign: "left",
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      const after = [...before, newText];
+      setWidgets(after);
+      setActiveTool("select");
+      startEditingWidget(wId);
+      pushHistory("Create Text", before, after);
+      broadcastWidgetsUpsert([newText], true);
+      void persistWidgetsUpsert([newText]);
+      return;
+    }
+
+    // Shape or Frame Drag-to-Draw
+    if (activeTool === "shape" || activeTool === "frame") {
+      const wId = generateUuid();
+      const isFrame = activeTool === "frame";
+      const newBox: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: isFrame
+          ? null
+          : findContainingFrameId(
+              { x: world.x, y: world.y, width: 10, height: 10 },
+              frames
+            ),
+        type: isFrame ? "frame" : "shape",
+        x: Math.round(world.x),
+        y: Math.round(world.y),
+        width: isFrame ? 40 : 20,
+        height: isFrame ? 40 : 20,
+        rotation: 0,
+        z_index: isFrame ? 1 : maxZ,
+        content: isFrame ? `Frame ${frames.length + 1}` : "",
+        style: isFrame
+          ? { fill: "#ffffff", stroke: "#cbd5e1" }
+          : {
+              variant: shapeVariant,
+              fill: "#e0e7ff",
+              stroke: "#4f46e5",
+              strokeWidth: 2,
+              textColor: "#1e1b4b",
+              fontSize: 15,
+            },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      setWidgets([...before, newBox]);
+      setSelectedIds([wId]);
+      interactionRef.current = {
+        kind: "draw_box",
+        tool: activeTool,
+        widgetId: wId,
+        startWorldX: world.x,
+        startWorldY: world.y,
+        snapshotBefore: before,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Smart Connector Drag-to-Connect
+    if (activeTool === "connector") {
+      const hitSource = findHitWidgetAtPoint(world.x, world.y);
+      const wId = generateUuid();
+      const newConn: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: hitSource?.parent_frame_id ?? null,
+        type: "connector",
+        x: Math.round(world.x),
+        y: Math.round(world.y),
+        width: 10,
+        height: 10,
+        rotation: 0,
+        z_index: maxZ,
+        content: "",
+        style: {
+          fromId: hitSource?.id ?? null,
+          toId: null,
+          endX: Math.round(world.x),
+          endY: Math.round(world.y),
+          stroke: "#4f46e5",
+          strokeWidth: 2.5,
+          routing: connectorRouting,
+          endArrow: true,
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      setWidgets([...before, newConn]);
+      setSelectedIds([wId]);
+      interactionRef.current = {
+        kind: "draw_connector",
+        widgetId: wId,
+        fromId: hitSource?.id ?? null,
+        startX: world.x,
+        startY: world.y,
+        snapshotBefore: before,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Freehand Pen Tool
+    if (activeTool === "pen") {
+      const wId = generateUuid();
+      const originX = Math.round(world.x);
+      const originY = Math.round(world.y);
+      const newPen: CanvasWidget = {
+        id: wId,
+        board_id: board.id,
+        parent_frame_id: findContainingFrameId(
+          { x: originX, y: originY, width: 4, height: 4 },
+          frames
+        ),
+        type: "pen",
+        x: originX,
+        y: originY,
+        width: 8,
+        height: 8,
+        rotation: 0,
+        z_index: maxZ,
+        content: "",
+        style: {
+          stroke: penColor,
+          strokeWidth: 3,
+          points: [[0, 0]],
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      setWidgets([...before, newPen]);
+      interactionRef.current = {
+        kind: "draw_pen",
+        widgetId: wId,
+        originX,
+        originY,
+        points: [[0, 0]],
+        snapshotBefore: before,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Select Mode on empty background -> Start Lasso Selection
+    if (!e.shiftKey) {
+      setSelectedIds([]);
+    }
+    interactionRef.current = {
+      kind: "lasso",
+      startWorldX: world.x,
+      startWorldY: world.y,
+      currentWorldX: world.x,
+      currentWorldY: world.y,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function handleWidgetPointerDown(
+    e: React.PointerEvent,
+    widget: CanvasWidget
+  ) {
+    setContextMenu(null);
+    if (e.button === 2) {
+      return; // Right-click opens BoardContextMenu via onContextMenu without starting a move drag
+    }
+    if (spacePressed || activeTool === "hand" || e.button === 1) {
+      return; // Bubble up to surface pan handler
+    }
+    if (activeTool === "connector" && canEdit) {
+      return; // Bubble up so connector starts anchored on this widget!
+    }
+    if (activeTool === "comment" && canComment) {
+      return; // Allow pinning comment right onto a widget!
+    }
+
+    e.stopPropagation();
+
+    // If user is already editing this widget, let native text selection/caret work untouched
+    if (editingWidgetId === widget.id) {
+      return;
+    }
+
+    // Fast double-click / double-tap detector (< 380ms on the same widget)
+    const now = performance.now();
+    const isDoubleTap =
+      lastWidgetTapRef.current.id === widget.id &&
+      now - lastWidgetTapRef.current.time < 380;
+    lastWidgetTapRef.current = { id: widget.id, time: now };
+
+    const isMaskedSticky =
+      board.private_mode_active &&
+      widget.type === "sticky" &&
+      widget.author_name !== persona.name &&
+      (widget.created_by ? widget.created_by !== persona.userId : true);
+
+    if (
+      isDoubleTap &&
+      canEdit &&
+      !widget.is_locked &&
+      widget.type !== "pen" &&
+      !isMaskedSticky
+    ) {
+      e.preventDefault();
+      lastWidgetTapRef.current = { id: "", time: 0 };
+      startEditingWidget(widget.id);
+      return;
+    }
+
+    const rect = viewportRectRef.current;
+    const world = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      cameraRef.current
+    );
+
+    if (editingWidgetId && editingWidgetId !== widget.id) {
+      setEditingWidgetId(null);
+    }
+
+    let nextSelected = selectedIds;
+    if (e.shiftKey) {
+      nextSelected = selectedIds.includes(widget.id)
+        ? selectedIds.filter((id) => id !== widget.id)
+        : [...selectedIds, widget.id];
+      setSelectedIds(nextSelected);
+    } else if (!selectedIds.includes(widget.id)) {
+      nextSelected = expandSelectionWithGroups(widgetsRef.current, [widget.id]);
+      setSelectedIds(nextSelected);
+    }
+
+    if (!canEdit || widget.is_locked) return;
+
+    // Collect moving IDs: if a Frame is selected, include all its unlocked child widgets!
+    const before = widgetsRef.current;
+    const movingSet = new Set<string>(
+      nextSelected.filter((id) => {
+        const item = widgetMap.get(id);
+        return item && !item.is_locked;
+      })
+    );
+    for (const w of before) {
+      if (
+        w.parent_frame_id &&
+        movingSet.has(w.parent_frame_id) &&
+        !w.is_locked
+      ) {
+        movingSet.add(w.id);
+      }
+    }
+
+    const initialPositions = new Map<
+      string,
+      { x: number; y: number; endX?: number; endY?: number }
+    >();
+    before.forEach((w) => {
+      if (movingSet.has(w.id)) {
+        initialPositions.set(w.id, {
+          x: w.x,
+          y: w.y,
+          endX: w.style.endX,
+          endY: w.style.endY,
+        });
+      }
+    });
+
+    // IMPORTANT: Do NOT setPointerCapture eagerly on pointerdown, or the browser cancels native click/dblclick!
+    // Pointer capture is acquired lazily in pointermove once drag exceeds 3px.
+    interactionRef.current = {
+      kind: "move",
+      pointerId: e.pointerId,
+      captured: false,
+      startWorldX: world.x,
+      startWorldY: world.y,
+      movingIds: Array.from(movingSet),
+      snapshotBefore: before,
+      initialPositions,
+      hasMoved: false,
+    };
+  }
+
+  function handleResizePointerDown(
+    e: React.PointerEvent,
+    widget: CanvasWidget
+  ) {
+    e.stopPropagation();
+    if (!canEdit || widget.is_locked) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = viewportRectRef.current;
+    const world = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      cameraRef.current
+    );
+    interactionRef.current = {
+      kind: "resize",
+      widgetId: widget.id,
+      startWorldX: world.x,
+      startWorldY: world.y,
+      startWidth: widget.width,
+      startHeight: widget.height,
+      snapshotBefore: widgetsRef.current,
+    };
+    el.setPointerCapture(e.pointerId);
+  }
+
+  function handleSurfacePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const rect = viewportRectRef.current;
+    const cam = cameraRef.current;
+    const world = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      cam
+    );
+    lastPointerWorldRef.current = {
+      x: Math.round(world.x),
+      y: Math.round(world.y),
+    };
+
+    // Lightweight WebSocket cursor broadcast (skipped completely when solo or unsubscribed)
+    publishCursorBroadcast(
+      Math.round(world.x),
+      Math.round(world.y),
+      selectedIds,
+      cam
+    );
+
+    const inter = interactionRef.current;
+    if (!inter) return;
+
+    if (inter.kind === "pan") {
+      const nextCam: Camera = {
+        zoom: cameraRef.current.zoom,
+        x: inter.startCamX + (e.clientX - inter.startScreenX),
+        y: inter.startCamY + (e.clientY - inter.startScreenY),
+      };
+      pendingCameraRef.current = nextCam;
+      cameraRef.current = nextCam;
+      if (panRafRef.current === null) {
+        panRafRef.current = window.requestAnimationFrame(() => {
+          panRafRef.current = null;
+          if (pendingCameraRef.current) {
+            applyCameraImperatively(pendingCameraRef.current);
+          }
+        });
+      }
+      return;
+    }
+
+    if (inter.kind === "move") {
+      const rawDx = Math.round(world.x - inter.startWorldX);
+      const rawDy = Math.round(world.y - inter.startWorldY);
+      if (!inter.hasMoved && Math.abs(rawDx) <= 3 && Math.abs(rawDy) <= 3) {
+        return;
+      }
+      inter.hasMoved = true;
+      if (!inter.captured) {
+        inter.captured = true;
+        try {
+          viewportRef.current?.setPointerCapture(inter.pointerId);
+        } catch {
+          // Ignore if pointer already released
+        }
+      }
+      const movingSet = new Set(inter.movingIds);
+
+      // Compute Smart Alignment Guides & Snap-to-Object (hold Alt to temporarily bypass snap)
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const w of inter.snapshotBefore) {
+        if (!movingSet.has(w.id) || w.type === "connector" || w.type === "pen") {
+          continue;
+        }
+        const init = inter.initialPositions.get(w.id);
+        if (!init) continue;
+        minX = Math.min(minX, init.x + rawDx);
+        minY = Math.min(minY, init.y + rawDy);
+        maxX = Math.max(maxX, init.x + rawDx + w.width);
+        maxY = Math.max(maxY, init.y + rawDy + w.height);
+      }
+
+      let dx = rawDx;
+      let dy = rawDy;
+      if (minX < Infinity && !e.altKey) {
+        const snapThreshold = Math.max(4, Math.round(7 / Math.max(0.35, cam.zoom)));
+        const snapRes = computeSmartSnapAndGuides(
+          {
+            x: minX,
+            y: minY,
+            width: Math.max(1, maxX - minX),
+            height: Math.max(1, maxY - minY),
+          },
+          widgetsRef.current,
+          movingSet,
+          snapThreshold
+        );
+        dx = rawDx + snapRes.snapDx;
+        dy = rawDy + snapRes.snapDy;
+        setSmartGuides(snapRes.guides);
+      } else {
+        setSmartGuides([]);
+      }
+
+      const changed: CanvasWidget[] = [];
+      const next = widgetsRef.current.map((w) => {
+        if (!movingSet.has(w.id)) return w;
+        const init = inter.initialPositions.get(w.id);
+        if (!init) return w;
+        const nextStyle =
+          w.type === "connector"
+            ? {
+                ...w.style,
+                endX:
+                  init.endX !== undefined ? init.endX + dx : w.style.endX,
+                endY:
+                  init.endY !== undefined ? init.endY + dy : w.style.endY,
+              }
+            : w.style;
+        const updated = {
+          ...w,
+          x: init.x + dx,
+          y: init.y + dy,
+          style: nextStyle,
+        };
+        changed.push(updated);
+        return updated;
+      });
+      setWidgets(next);
+      broadcastWidgetsUpsert(changed);
+      return;
+    }
+
+    if (inter.kind === "resize") {
+      const nextW = Math.max(
+        72,
+        Math.round(inter.startWidth + (world.x - inter.startWorldX))
+      );
+      const nextH = Math.max(
+        48,
+        Math.round(inter.startHeight + (world.y - inter.startWorldY))
+      );
+      let resizedWidget: CanvasWidget | null = null;
+      const next = widgetsRef.current.map((w) => {
+        if (w.id !== inter.widgetId) return w;
+        resizedWidget = { ...w, width: nextW, height: nextH };
+        return resizedWidget;
+      });
+      setWidgets(next);
+      if (resizedWidget) broadcastWidgetsUpsert([resizedWidget]);
+      return;
+    }
+
+    if (inter.kind === "lasso") {
+      inter.currentWorldX = world.x;
+      inter.currentWorldY = world.y;
+      const box: Rect = {
+        x: Math.min(inter.startWorldX, world.x),
+        y: Math.min(inter.startWorldY, world.y),
+        width: Math.abs(world.x - inter.startWorldX),
+        height: Math.abs(world.y - inter.startWorldY),
+      };
+      setLassoRect(box);
+      return;
+    }
+
+    if (inter.kind === "draw_box") {
+      const x = Math.round(Math.min(inter.startWorldX, world.x));
+      const y = Math.round(Math.min(inter.startWorldY, world.y));
+      const width = Math.max(24, Math.round(Math.abs(world.x - inter.startWorldX)));
+      const height = Math.max(24, Math.round(Math.abs(world.y - inter.startWorldY)));
+      let drawn: CanvasWidget | null = null;
+      const next = widgetsRef.current.map((w) => {
+        if (w.id !== inter.widgetId) return w;
+        drawn = { ...w, x, y, width, height };
+        return drawn;
+      });
+      setWidgets(next);
+      if (drawn) broadcastWidgetsUpsert([drawn]);
+      return;
+    }
+
+    if (inter.kind === "draw_connector") {
+      const hitTarget = findHitWidgetAtPoint(world.x, world.y);
+      const toId =
+        hitTarget && hitTarget.id !== inter.fromId ? hitTarget.id : null;
+      let drawn: CanvasWidget | null = null;
+      const next = widgetsRef.current.map((w) => {
+        if (w.id !== inter.widgetId) return w;
+        drawn = {
+          ...w,
+          style: {
+            ...w.style,
+            toId,
+            endX: Math.round(world.x),
+            endY: Math.round(world.y),
+          },
+        };
+        return drawn;
+      });
+      setWidgets(next);
+      if (drawn) broadcastWidgetsUpsert([drawn]);
+      return;
+    }
+
+    if (inter.kind === "draw_pen") {
+      const relX = Math.round((world.x - inter.originX) * 10) / 10;
+      const relY = Math.round((world.y - inter.originY) * 10) / 10;
+      const last = inter.points[inter.points.length - 1];
+      if (!last || Math.hypot(relX - last[0], relY - last[1]) >= 2.5) {
+        inter.points.push([relX, relY]);
+        let maxAbsX = 8;
+        let maxAbsY = 8;
+        for (const pt of inter.points) {
+          maxAbsX = Math.max(maxAbsX, Math.abs(pt[0]) + 12);
+          maxAbsY = Math.max(maxAbsY, Math.abs(pt[1]) + 12);
+        }
+        let drawn: CanvasWidget | null = null;
+        const next = widgetsRef.current.map((w) => {
+          if (w.id !== inter.widgetId) return w;
+          drawn = {
+            ...w,
+            width: maxAbsX,
+            height: maxAbsY,
+            style: { ...w.style, points: [...inter.points] },
+          };
+          return drawn;
+        });
+        setWidgets(next);
+        if (drawn) broadcastWidgetsUpsert([drawn]);
+      }
+    }
+  }
+
+  function handleSurfacePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const inter = interactionRef.current;
+    interactionRef.current = null;
+    if (smartGuides.length > 0) {
+      setSmartGuides([]);
+    }
+    if (!inter) return;
+
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer was not captured
+    }
+
+    if (inter.kind === "pan") {
+      if (panRafRef.current !== null) {
+        window.cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+      applyCameraImperatively(cameraRef.current);
+      setCamera(cameraRef.current);
+      pendingCameraRef.current = null;
+      return;
+    }
+
+    if (inter.kind === "lasso") {
+      if (lassoRect && (lassoRect.width > 6 || lassoRect.height > 6)) {
+        const hits = widgetsRef.current
+          .filter((w) =>
+            rectsIntersect(lassoRect, getWidgetBounds(w, widgetMap))
+          )
+          .map((w) => w.id);
+        setSelectedIds(hits);
+      }
+      setLassoRect(null);
+      return;
+    }
+
+    if (inter.kind === "move") {
+      if (!inter.hasMoved) return;
+      // Frame Auto-Parenting on drop!
+      const currentFrames = widgetsRef.current.filter(
+        (w) => w.type === "frame"
+      );
+      const movingSet = new Set(inter.movingIds);
+      const changed: CanvasWidget[] = [];
+      const after = widgetsRef.current.map((w) => {
+        if (!movingSet.has(w.id)) return w;
+        if (w.type === "frame") {
+          changed.push(w);
+          return w;
+        }
+        const newParent = findContainingFrameId(
+          { x: w.x, y: w.y, width: w.width, height: w.height },
+          currentFrames,
+          w.id
+        );
+        const updated = { ...w, parent_frame_id: newParent };
+        changed.push(updated);
+        return updated;
+      });
+      setWidgets(after);
+      pushHistory("Move", inter.snapshotBefore, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+      return;
+    }
+
+    if (inter.kind === "resize") {
+      const target = widgetsRef.current.find((w) => w.id === inter.widgetId);
+      if (target) {
+        pushHistory("Resize", inter.snapshotBefore, widgetsRef.current);
+        broadcastWidgetsUpsert([target], true);
+        void persistWidgetsUpsert([target]);
+      }
+      return;
+    }
+
+    if (inter.kind === "draw_box") {
+      const currentFrames = widgetsRef.current.filter(
+        (w) => w.type === "frame" && w.id !== inter.widgetId
+      );
+      const after = widgetsRef.current.map((w) => {
+        if (w.id !== inter.widgetId) return w;
+        // Click without drag gives clean default dimensions
+        const isTiny = w.width < 36 && w.height < 36;
+        const width = isTiny ? (inter.tool === "frame" ? 640 : 190) : w.width;
+        const height = isTiny ? (inter.tool === "frame" ? 420 : 110) : w.height;
+        return {
+          ...w,
+          width,
+          height,
+          parent_frame_id:
+            inter.tool === "frame"
+              ? null
+              : findContainingFrameId(
+                  { x: w.x, y: w.y, width, height },
+                  currentFrames
+                ),
+        };
+      });
+
+      const finalItem = after.find((w) => w.id === inter.widgetId) ?? null;
+
+      // If a Frame was drawn around existing orphan widgets, auto-parent them into the new Frame!
+      let normalizedAfter = after;
+      const createdFrame = inter.tool === "frame" ? finalItem : null;
+      if (createdFrame) {
+        normalizedAfter = after.map((w) => {
+          if (
+            w.id === createdFrame.id ||
+            w.type === "frame" ||
+            w.parent_frame_id
+          ) {
+            return w;
+          }
+          const cx = w.x + w.width / 2;
+          const cy = w.y + w.height / 2;
+          if (
+            cx >= createdFrame.x &&
+            cx <= createdFrame.x + createdFrame.width &&
+            cy >= createdFrame.y &&
+            cy <= createdFrame.y + createdFrame.height
+          ) {
+            return { ...w, parent_frame_id: createdFrame.id };
+          }
+          return w;
+        });
+      }
+
+      setWidgets(normalizedAfter);
+      setActiveTool("select");
+      if (inter.tool === "shape" && finalItem) {
+        startEditingWidget(finalItem.id);
+      }
+      pushHistory("Create", inter.snapshotBefore, normalizedAfter);
+      const toSave = normalizedAfter.filter(
+        (w) =>
+          w.id === inter.widgetId ||
+          (createdFrame !== null && w.parent_frame_id === createdFrame.id)
+      );
+      broadcastWidgetsUpsert(toSave, true);
+      void persistWidgetsUpsert(toSave);
+      return;
+    }
+
+    if (inter.kind === "draw_connector") {
+      const conn = widgetsRef.current.find((w) => w.id === inter.widgetId);
+      setActiveTool("select");
+      if (conn) {
+        pushHistory("Connect", inter.snapshotBefore, widgetsRef.current);
+        broadcastWidgetsUpsert([conn], true);
+        void persistWidgetsUpsert([conn]);
+      }
+      return;
+    }
+
+    if (inter.kind === "draw_pen") {
+      const stroke = widgetsRef.current.find((w) => w.id === inter.widgetId);
+      if (stroke) {
+        pushHistory("Draw Pen", inter.snapshotBefore, widgetsRef.current);
+        broadcastWidgetsUpsert([stroke], true);
+        void persistWidgetsUpsert([stroke]);
+      }
+    }
+  }
+
+  // ============================================================================
+  // Widget Property Mutations (Text, Color, Variant, Vote, Lock, Z-Order)
+  // ============================================================================
+  function mutateSelectedWidgets(
+    label: string,
+    updater: (w: CanvasWidget) => CanvasWidget
+  ) {
+    if (!canEdit || selectedIds.length === 0) return;
+    const before = widgetsRef.current;
+    const selSet = new Set(selectedIds);
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      if (!selSet.has(w.id)) return w;
+      if (w.is_locked && persona.isVisitor) return w;
+      const next = updater(w);
+      changed.push(next);
+      return next;
+    });
+    if (changed.length === 0) return;
+    setWidgets(after);
+    pushHistory(label, before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+  }
+
+  function handleWidgetTextChange(
+    widgetId: string,
+    text: string,
+    measuredScrollHeight?: number
+  ) {
+    if (!canEdit) return;
+    let target: CanvasWidget | null = null;
+    const next = widgetsRef.current.map((w) => {
+      if (w.id !== widgetId) return w;
+      let nextHeight = w.height;
+      if (typeof measuredScrollHeight === "number" && measuredScrollHeight > 0) {
+        if (w.type === "text") {
+          nextHeight = Math.max(36, Math.ceil(measuredScrollHeight + 12));
+        } else if (w.type === "shape") {
+          nextHeight = Math.max(w.height, Math.ceil(measuredScrollHeight + 28));
+        } else if (w.type === "sticky") {
+          nextHeight = Math.max(w.height, Math.ceil(measuredScrollHeight + 62));
+        }
+      }
+      target = { ...w, content: text, height: nextHeight };
+      return target;
+    });
+    setWidgets(next);
+    if (target) broadcastWidgetsUpsert([target]);
+  }
+
+  function handleWidgetTextCommit(widgetId: string) {
+    setEditingWidgetId(null);
+    const target = widgetsRef.current.find((w) => w.id === widgetId);
+    if (target) {
+      broadcastWidgetsUpsert([target], true);
+      void persistWidgetsUpsert([target]);
+    }
+  }
+
+  function handleWidgetTextBlur(
+    widgetId: string,
+    e: React.FocusEvent<HTMLTextAreaElement | HTMLInputElement>
+  ) {
+    // Guard against stray synthetic pointerup/click blur right after mounting the editor
+    if (performance.now() - editStartedAtRef.current < 240) {
+      const el = e.currentTarget;
+      window.requestAnimationFrame(() => {
+        el.focus({ preventScroll: true });
+      });
+      return;
+    }
+    handleWidgetTextCommit(widgetId);
+  }
+
+  function handleVoteSticky(widget: CanvasWidget, e?: React.MouseEvent) {
+    e?.stopPropagation();
+    if (!canEdit) return;
+    const nextVotes = (widget.style.votes ?? 0) + 1;
+    const updated: CanvasWidget = {
+      ...widget,
+      style: { ...widget.style, votes: nextVotes },
+    };
+    setWidgets((prev) =>
+      prev.map((w) => (w.id === widget.id ? updated : w))
+    );
+    broadcastWidgetsUpsert([updated], true);
+    void persistWidgetsUpsert([updated]);
+  }
+
+  // ============================================================================
+  // Comments, Facilitation (Private Mode, Timer, Bring to Me), Templates & Export
+  // ============================================================================
+  async function handleCreateCommentPin(x: number, y: number) {
+    if (!canComment) return;
+    const newComment: BoardComment = {
+      id: generateUuid(),
+      board_id: board.id,
+      parent_id: null,
+      x: Math.round(x),
+      y: Math.round(y),
+      content: "Tulis komentar...",
+      resolved: false,
+      author_id: persona.userId,
+      author_name: persona.name,
+      author_color: persona.color,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    setComments((prev) => [...prev, newComment]);
+    setActiveCommentId(newComment.id);
+    setReplyText("");
+    await supabase.from("board_comments").insert({
+      id: newComment.id,
+      board_id: newComment.board_id,
+      parent_id: null,
+      x: newComment.x,
+      y: newComment.y,
+      content: newComment.content,
+      author_id: newComment.author_id,
+      author_name: newComment.author_name,
+      author_color: newComment.author_color,
+    });
+  }
+
+  async function dispatchCommentNotifications(
+    commentText: string,
+    rootComment: BoardComment,
+    isReply: boolean
+  ) {
+    if (!persona.userId) return;
+    const lowered = commentText.toLowerCase();
+    const mentionedRecipientIds = new Set<string>();
+
+    for (const col of knownCollaborators) {
+      if (col.id === persona.userId) continue;
+      const byHandle = lowered.includes(`@${col.handle.toLowerCase()}`);
+      const firstToken = col.name.split(" ")[0]?.toLowerCase() || "";
+      const byFirst =
+        firstToken.length >= 2 && lowered.includes(`@${firstToken}`);
+      const byFullName = lowered.includes(`@${col.name.toLowerCase()}`);
+      if (byHandle || byFirst || byFullName) {
+        mentionedRecipientIds.add(col.id);
+      }
+    }
+
+    const rowsToInsert: Database["public"]["Tables"]["notifications"]["Insert"][] =
+      [];
+
+    for (const recId of mentionedRecipientIds) {
+      rowsToInsert.push({
+        recipient_id: recId,
+        actor_id: persona.userId,
+        actor_name: persona.name,
+        board_id: board.id,
+        team_id: board.team_id,
+        kind: "mention",
+        title: `${persona.name} menyebut Anda (@mention) di "${board.title}"`,
+        body: commentText.slice(0, 160),
+        link_url: `/board/${board.id}`,
+      });
+    }
+
+    // Notify thread author on replies (if not already @mentioned)
+    if (
+      isReply &&
+      rootComment.author_id &&
+      rootComment.author_id !== persona.userId &&
+      !mentionedRecipientIds.has(rootComment.author_id)
+    ) {
+      rowsToInsert.push({
+        recipient_id: rootComment.author_id,
+        actor_id: persona.userId,
+        actor_name: persona.name,
+        board_id: board.id,
+        team_id: board.team_id,
+        kind: "comment_reply",
+        title: `${persona.name} membalas komentar Anda di "${board.title}"`,
+        body: commentText.slice(0, 160),
+        link_url: `/board/${board.id}`,
+      });
+    } else if (
+      !isReply &&
+      board.owner_id &&
+      board.owner_id !== persona.userId &&
+      !mentionedRecipientIds.has(board.owner_id)
+    ) {
+      rowsToInsert.push({
+        recipient_id: board.owner_id,
+        actor_id: persona.userId,
+        actor_name: persona.name,
+        board_id: board.id,
+        team_id: board.team_id,
+        kind: "comment_reply",
+        title: `${persona.name} menambahkan komentar di "${board.title}"`,
+        body: commentText.slice(0, 160),
+        link_url: `/board/${board.id}`,
+      });
+    }
+
+    if (rowsToInsert.length > 0) {
+      await supabase.from("notifications").insert(rowsToInsert);
+      setNotifRefreshTick((t) => t + 1);
+    }
+  }
+
+  async function handleAddCommentReply(rootComment: BoardComment, e: React.FormEvent) {
+    e.preventDefault();
+    const cleanText = replyText.trim();
+    if (!canComment || !cleanText) return;
+
+    // If root still has placeholder, update root; otherwise add reply thread row
+    if (rootComment.content === "Tulis komentar...") {
+      const updated = { ...rootComment, content: cleanText };
+      setComments((prev) =>
+        prev.map((c) => (c.id === rootComment.id ? updated : c))
+      );
+      setReplyText("");
+      await supabase
+        .from("board_comments")
+        .update({ content: updated.content })
+        .eq("id", rootComment.id);
+      void dispatchCommentNotifications(cleanText, updated, false);
+      return;
+    }
+
+    const reply: BoardComment = {
+      id: generateUuid(),
+      board_id: board.id,
+      parent_id: rootComment.id,
+      x: rootComment.x,
+      y: rootComment.y,
+      content: cleanText,
+      resolved: false,
+      author_id: persona.userId,
+      author_name: persona.name,
+      author_color: persona.color,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    setComments((prev) => [...prev, reply]);
+    setReplyText("");
+    await supabase.from("board_comments").insert({
+      id: reply.id,
+      board_id: reply.board_id,
+      parent_id: reply.parent_id,
+      x: reply.x,
+      y: reply.y,
+      content: reply.content,
+      author_id: reply.author_id,
+      author_name: reply.author_name,
+      author_color: reply.author_color,
+    });
+    void dispatchCommentNotifications(cleanText, rootComment, true);
+  }
+
+  async function handleToggleResolveComment(comment: BoardComment) {
+    const nextResolved = !comment.resolved;
+    setComments((prev) =>
+      prev.map((c) =>
+        c.id === comment.id ? { ...c, resolved: nextResolved } : c
+      )
+    );
+    if (nextResolved) setActiveCommentId(null);
+    await supabase
+      .from("board_comments")
+      .update({ resolved: nextResolved })
+      .eq("id", comment.id);
+  }
+
+  async function handlePatchBoard(patch: Partial<Board>) {
+    setBoard((prev) => ({ ...prev, ...patch }));
+    sendRealtimeBroadcast("board_patch", { patch });
+    if (canEdit || isOwnerOrAdmin) {
+      await supabase.from("boards").update(patch).eq("id", board.id);
+    }
+  }
+
+  function handleStartTimer(minutes: number | null) {
+    setShowTimerMenu(false);
+    const endsAt = minutes
+      ? new Date(Date.now() + minutes * 60 * 1000).toISOString()
+      : null;
+    void handlePatchBoard({ timer_ends_at: endsAt });
+  }
+
+  function handleBringEveryoneToMe() {
+    sendRealtimeBroadcast("bring_to_me", { camera: cameraRef.current });
+  }
+
+  // ============================================================================
+  // Miro Formats, Sidekicks, Executable Flows & Talktrack Recorder/Player
+  // ============================================================================
+  function getViewportSpawnOrigin(): { x: number; y: number } {
+    const cam = cameraRef.current;
+    return {
+      x: Math.round((-cam.x + viewportSize.width * 0.22) / cam.zoom),
+      y: Math.round((-cam.y + viewportSize.height * 0.2) / cam.zoom),
+    };
+  }
+
+  async function handleInsertFormatPreset(
+    category: FormatCategoryKey,
+    presetKey: string
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const spawn = getViewportSpawnOrigin();
+    const created = buildFormatPreset(category, presetKey, {
+      boardId: board.id,
+      originX: spawn.x,
+      originY: spawn.y,
+      baseZ,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (created.length === 0) return;
+
+    const after = [...before, ...created];
+    setWidgets(after);
+    setSelectedIds(created.map((c) => c.id));
+    setActiveTool("select");
+    pushHistory(`Add ${category}`, before, after);
+    broadcastWidgetsUpsert(created, true);
+    await persistWidgetsUpsert(created);
+  }
+
+  function clearAiCursorTimers() {
+    for (const id of aiCursorTimersRef.current) {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    }
+    aiCursorTimersRef.current = [];
+  }
+
+  useEffect(() => {
+    return () => {
+      for (const id of aiCursorTimersRef.current) {
+        window.clearTimeout(id);
+        window.clearInterval(id);
+      }
+      aiCursorTimersRef.current = [];
+    };
+  }, []);
+
+  function resolveSidekickSpawnOrigin(): { x: number; y: number } {
+    const all = widgetsRef.current;
+    if (selectedIds.length > 0) {
+      const selItems = all.filter((w) => selectedIds.includes(w.id));
+      if (selItems.length > 0) {
+        const minX = selItems.reduce((m, w) => Math.min(m, w.x), Infinity);
+        const maxY = selItems.reduce(
+          (m, w) => Math.max(m, w.y + w.height),
+          -Infinity
+        );
+        return { x: Math.round(minX), y: Math.round(maxY + 88) };
+      }
+    }
+    const existingFrames = all.filter((w) => w.type === "frame");
+    if (existingFrames.length > 0) {
+      const firstFrame = existingFrames[0];
+      const belowY = all.reduce(
+        (m, w) =>
+          w.x < firstFrame.x + firstFrame.width
+            ? Math.max(m, w.y + w.height)
+            : m,
+        firstFrame.y + firstFrame.height
+      );
+      return { x: Math.round(firstFrame.x), y: Math.round(belowY + 96) };
+    }
+    if (all.length > 0) {
+      const maxX = all.reduce((m, w) => Math.max(m, w.x + w.width), 0);
+      return { x: Math.round(maxX + 96), y: 80 };
+    }
+    return getViewportSpawnOrigin();
+  }
+
+  function frameWorldBoundsForSidekick(targetItems: CanvasWidget[]) {
+    const el = viewportRef.current;
+    const measurable = targetItems.filter((w) => w.type !== "connector");
+    const items = measurable.length > 0 ? measurable : targetItems;
+    if (!el || items.length === 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const w of items) {
+      minX = Math.min(minX, w.x);
+      minY = Math.min(minY, w.y);
+      maxX = Math.max(maxX, w.x + w.width);
+      maxY = Math.max(maxY, w.y + w.height);
+    }
+
+    // Frame generated objects in the upper-center viewport above the bottom-center chat card
+    const usableW = Math.max(320, el.clientWidth - 140);
+    const usableH = Math.max(240, el.clientHeight - 360);
+    const boxW = Math.max(280, maxX - minX + 180);
+    const boxH = Math.max(240, maxY - minY + 180);
+
+    const zoom = Math.min(
+      1,
+      Math.max(0.22, Math.min(usableW / boxW, usableH / boxH))
+    );
+    const centerScreenY = Math.max(150, (el.clientHeight - 300) / 2 + 24);
+    setCamera({
+      zoom,
+      x: el.clientWidth / 2 - ((minX + maxX) / 2) * zoom,
+      y: centerScreenY - ((minY + maxY) / 2) * zoom,
+    });
+  }
+
+  function handleFocusSidekickWidgets(widgetIds: string[]) {
+    if (widgetIds.length === 0) return;
+    const idSet = new Set(widgetIds);
+    const targets = widgetsRef.current.filter((w) => idSet.has(w.id));
+    if (targets.length === 1) {
+      focusWidgetOnMount(targets[0].id);
+      return;
+    }
+    if (targets.length > 1) {
+      frameWorldBoundsForSidekick(targets);
+    }
+  }
+
+  function handleAiGenerationStart() {
+    if (!canEdit) return;
+    clearAiCursorTimers();
+
+    const selectedWidgets =
+      selectedIds.length > 0
+        ? widgetsRef.current.filter(
+            (w) =>
+              selectedIds.includes(w.id) &&
+              w.type !== "connector" &&
+              w.type !== "pen"
+          )
+        : [];
+
+    let anchorX: number;
+    let anchorY: number;
+    if (selectedWidgets.length > 0) {
+      const minX = selectedWidgets.reduce((m, w) => Math.min(m, w.x), Infinity);
+      const minY = selectedWidgets.reduce((m, w) => Math.min(m, w.y), Infinity);
+      const maxX = selectedWidgets.reduce(
+        (m, w) => Math.max(m, w.x + w.width),
+        -Infinity
+      );
+      const maxY = selectedWidgets.reduce(
+        (m, w) => Math.max(m, w.y + w.height),
+        -Infinity
+      );
+      anchorX = Math.round((minX + maxX) / 2);
+      anchorY = Math.round((minY + maxY) / 2);
+    } else {
+      const spawn = resolveSidekickSpawnOrigin();
+      anchorX = spawn.x + 140;
+      anchorY = spawn.y + 110;
+    }
+
+    setAiCursor({
+      x: anchorX,
+      y: anchorY,
+      status: "thinking",
+      label: "Generating...",
+    });
+
+    const el = viewportRef.current;
+    if (el) {
+      const curZoom = Math.min(0.95, Math.max(0.45, cameraRef.current.zoom));
+      const centerScreenY = Math.max(150, (el.clientHeight - 300) / 2 + 24);
+      setCamera({
+        zoom: curZoom,
+        x: el.clientWidth / 2 - anchorX * curZoom,
+        y: centerScreenY - anchorY * curZoom,
+      });
+    }
+
+    let step = 0;
+    const orbitId = window.setInterval(() => {
+      step += 0.65;
+      setAiCursor({
+        x: Math.round(anchorX + Math.cos(step) * 56),
+        y: Math.round(anchorY + Math.sin(step * 1.3) * 38),
+        status: "thinking",
+        label: "Generating...",
+      });
+    }, 260);
+    aiCursorTimersRef.current.push(orbitId);
+  }
+
+  function handleAiGenerationEnd(hadCanvasDrop: boolean) {
+    if (!hadCanvasDrop) {
+      clearAiCursorTimers();
+      setAiCursor(null);
+    }
+  }
+
+  function handleDropSidekickArtifactToCanvas(
+    drop: SidekickCanvasDrop
+  ): string[] {
+    if (!canEdit) return [];
+    clearAiCursorTimers();
+
+    const before = widgetsRef.current;
+
+    // A. IN-PLACE UPDATE ON SELECTED WIDGET(S) (Text, Shape, Sticky, Doc, Table, Kanban)
+    if (drop.kind === "update_selected") {
+      const { nextWidgets, updatedWidgets } = applySidekickUpdatesToWidgets(
+        drop,
+        before,
+        selectedIds
+      );
+      if (updatedWidgets.length === 0) {
+        setAiCursor(null);
+        return [];
+      }
+
+      const updatedIds = updatedWidgets.map((u) => u.id);
+      setWidgets(nextWidgets);
+      setSelectedIds(updatedIds);
+      setEditingWidgetId(null);
+      setActiveTool("select");
+      pushHistory(
+        `Sidekick Edit: ${drop.summaryTitle || "Update Objek"}`,
+        before,
+        nextWidgets
+      );
+      broadcastWidgetsUpsert(updatedWidgets, true);
+      void persistWidgetsUpsert(updatedWidgets);
+      frameWorldBoundsForSidekick(updatedWidgets);
+
+      const lastItem = updatedWidgets[updatedWidgets.length - 1];
+      setAiCursor({
+        x: Math.round(lastItem.x + lastItem.width * 0.72),
+        y: Math.round(lastItem.y + lastItem.height * 0.65),
+        status: "building",
+        label: "Updating...",
+      });
+
+      const doneId = window.setTimeout(() => {
+        setAiCursor({
+          x: Math.round(lastItem.x + lastItem.width + 18),
+          y: Math.round(lastItem.y + lastItem.height + 16),
+          status: "done",
+          label: "Done!",
+        });
+      }, 280);
+      aiCursorTimersRef.current.push(doneId);
+
+      const fadeId = window.setTimeout(() => {
+        setAiCursor(null);
+      }, 9_000);
+      aiCursorTimersRef.current.push(fadeId);
+
+      return updatedIds;
+    }
+
+    // B. CREATE NEW ARTIFACT WIDGET(S) ON CANVAS
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const spawn = resolveSidekickSpawnOrigin();
+    const created = buildWidgetsFromSidekickDrop(drop, {
+      boardId: board.id,
+      originX: spawn.x,
+      originY: spawn.y,
+      baseZ,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (created.length === 0) {
+      setAiCursor(null);
+      return [];
+    }
+
+    const createdIds = created.map((c) => c.id);
+    const finalAfter = [...before, ...created];
+
+    // Persist & record Undo/Redo immediately so database state is 100% safe
+    pushHistory(`Sidekick: ${drop.summaryTitle}`, before, finalAfter);
+    void persistWidgetsUpsert(created);
+    setActiveTool("select");
+    frameWorldBoundsForSidekick(created);
+
+    const nonConnectors = created.filter((w) => w.type !== "connector");
+    const connectors = created.filter((w) => w.type === "connector");
+    const stepItems = nonConnectors.length > 0 ? nonConnectors : created;
+    const stepMs = Math.max(
+      75,
+      Math.min(135, Math.round(1150 / Math.max(1, stepItems.length)))
+    );
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const w of stepItems) {
+      minX = Math.min(minX, w.x);
+      maxX = Math.max(maxX, w.x + w.width);
+      maxY = Math.max(maxY, w.y + w.height);
+    }
+
+    const revealedIds = new Set<string>();
+    stepItems.forEach((item, idx) => {
+      const tid = window.setTimeout(() => {
+        revealedIds.add(item.id);
+        const readyConnectors = connectors.filter(
+          (c) =>
+            c.style.fromId &&
+            c.style.toId &&
+            revealedIds.has(c.style.fromId) &&
+            revealedIds.has(c.style.toId)
+        );
+        const partialCreated = [
+          ...stepItems.filter((s) => revealedIds.has(s.id)),
+          ...readyConnectors,
+        ];
+        const currentNonCreated = widgetsRef.current.filter(
+          (w) => !createdIds.includes(w.id)
+        );
+        setWidgets([...currentNonCreated, ...partialCreated]);
+        broadcastWidgetsUpsert([item, ...readyConnectors], true);
+        setAiCursor({
+          x: Math.round(item.x + item.width * 0.75),
+          y: Math.round(item.y + item.height * 0.75),
+          status: "building",
+          label: "Generating...",
+        });
+      }, idx * stepMs);
+      aiCursorTimersRef.current.push(tid);
+    });
+
+    // Finalize & park the Miro yellow "✦ Done!" cursor right beside the generated diagram!
+    const doneTimer = window.setTimeout(
+      () => {
+        const currentNonCreated = widgetsRef.current.filter(
+          (w) => !createdIds.includes(w.id)
+        );
+        setWidgets([...currentNonCreated, ...created]);
+        broadcastWidgetsUpsert(created, true);
+        setSelectedIds([]);
+        setAiCursor({
+          x: Math.round(minX + (maxX - minX) * 0.7 + 44),
+          y: Math.round(maxY + 36),
+          status: "done",
+          label: "Done!",
+        });
+      },
+      stepItems.length * stepMs + 80
+    );
+    aiCursorTimersRef.current.push(doneTimer);
+
+    const fadeTimer = window.setTimeout(
+      () => {
+        setAiCursor(null);
+      },
+      stepItems.length * stepMs + 10_000
+    );
+    aiCursorTimersRef.current.push(fadeTimer);
+
+    return createdIds;
+  }
+
+  async function handleGenerateWithSidekicks(
+    category: FormatCategoryKey,
+    prompt: string
+  ) {
+    if (!canEdit) return;
+    const formatMap: Partial<Record<FormatCategoryKey, SidekickCanvasDrop["kind"]>> = {
+      table: "table",
+      kanban: "kanban",
+      doc: "doc",
+      prototype: "prototype",
+      timeline: "timeline",
+      matrix: "matrix",
+      journey: "journey",
+      slides: "slides",
+      diagram: "flowchart",
+    };
+    const forced = formatMap[category] ?? null;
+    setShowSidekickPanel(true);
+    setSidekickExternalRequest({
+      id: generateUuid(),
+      prompt,
+      forcedFormat: forced,
+    });
+  }
+
+  function handleInlineFormatPatch(
+    widgetId: string,
+    patch: {
+      content?: string;
+      style?: CanvasWidget["style"];
+      width?: number;
+      height?: number;
+    }
+  ) {
+    if (!canEdit) return;
+    let updatedItem: CanvasWidget | null = null;
+    const next = widgetsRef.current.map((w) => {
+      if (w.id !== widgetId) return w;
+      updatedItem = {
+        ...w,
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+        ...(patch.style !== undefined ? { style: patch.style } : {}),
+        ...(patch.width !== undefined ? { width: patch.width } : {}),
+        ...(patch.height !== undefined ? { height: patch.height } : {}),
+      };
+      return updatedItem;
+    });
+    setWidgets(next);
+
+    if (updatedItem) {
+      const snapshot: CanvasWidget = updatedItem;
+      broadcastWidgetsUpsert([snapshot]);
+      const prevTimer = formatSaveTimersRef.current.get(widgetId);
+      if (prevTimer) window.clearTimeout(prevTimer);
+      const timerId = window.setTimeout(() => {
+        formatSaveTimersRef.current.delete(widgetId);
+        const latest = widgetsRef.current.find((w) => w.id === widgetId);
+        if (latest) {
+          broadcastWidgetsUpsert([latest], true);
+          void persistWidgetsUpsert([latest]);
+        }
+      }, 320);
+      formatSaveTimersRef.current.set(widgetId, timerId);
+    }
+  }
+
+  async function handleRunFlowNode(flowWidget: CanvasWidget) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const { updatedFlow, generatedArtifact } = runFlowNodeSynthesis(
+      flowWidget,
+      before,
+      {
+        boardId: board.id,
+        originX: flowWidget.x,
+        originY: flowWidget.y + flowWidget.height + 44,
+        baseZ,
+        userId: persona.userId,
+        authorName: persona.name,
+      }
+    );
+
+    const linkConnector: CanvasWidget = {
+      id: generateUuid(),
+      board_id: board.id,
+      parent_frame_id: null,
+      type: "connector",
+      x: flowWidget.x + flowWidget.width / 2,
+      y: flowWidget.y + flowWidget.height,
+      width: 20,
+      height: 44,
+      rotation: 0,
+      z_index: baseZ + 2,
+      content: "Output",
+      style: {
+        fromId: flowWidget.id,
+        toId: generatedArtifact.id,
+        stroke: "#9333ea",
+        strokeWidth: 2.5,
+        routing: "curved",
+        endArrow: true,
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const after = before
+      .map((w) => (w.id === flowWidget.id ? updatedFlow : w))
+      .concat([generatedArtifact, linkConnector]);
+
+    setWidgets(after);
+    setSelectedIds([generatedArtifact.id]);
+    pushHistory("Run Flow", before, after);
+    const toSync = [updatedFlow, generatedArtifact, linkConnector];
+    broadcastWidgetsUpsert(toSync, true);
+    await persistWidgetsUpsert(toSync);
+  }
+
+  async function handleStartTalktrackRecording() {
+    if (!canEdit || isRecordingTalktrack) return;
+    let stream: MediaStream | null = null;
+    let mediaRecorder: MediaRecorder | null = null;
+    const audioChunks: Blob[] = [];
+
+    try {
+      if (typeof navigator !== "undefined" && navigator.mediaDevices) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) audioChunks.push(ev.data);
+        };
+        mediaRecorder.start();
+      }
+    } catch {
+      // Microphone is optional; gracefully record visual camera tour without mic
+      stream = null;
+      mediaRecorder = null;
+    }
+
+    const startedAt = performance.now();
+    const initialCam = cameraRef.current;
+    const keyframes = [
+      { t: 0, x: initialCam.x, y: initialCam.y, zoom: initialCam.zoom },
+    ];
+
+    const samplerId = window.setInterval(() => {
+      const t = Math.round(performance.now() - startedAt);
+      const c = cameraRef.current;
+      keyframes.push({
+        t,
+        x: Math.round(c.x),
+        y: Math.round(c.y),
+        zoom: Math.round(c.zoom * 1000) / 1000,
+      });
+      setTalktrackElapsedSec(Math.floor(t / 1000));
+    }, 180);
+
+    talktrackRecordingRef.current = {
+      startedAt,
+      keyframes,
+      samplerId,
+      mediaRecorder,
+      audioChunks,
+      stream,
+    };
+    setTalktrackElapsedSec(0);
+    setIsRecordingTalktrack(true);
+  }
+
+  async function handleFinishTalktrackRecording(save: boolean) {
+    const rec = talktrackRecordingRef.current;
+    talktrackRecordingRef.current = null;
+    setIsRecordingTalktrack(false);
+    if (!rec) return;
+
+    if (rec.samplerId !== null) window.clearInterval(rec.samplerId);
+
+    let audioDataUrl: string | null = null;
+    if (rec.mediaRecorder && rec.mediaRecorder.state !== "inactive") {
+      audioDataUrl = await new Promise<string | null>((resolve) => {
+        rec.mediaRecorder!.onstop = () => {
+          if (!save || rec.audioChunks.length === 0) {
+            resolve(null);
+            return;
+          }
+          const blob = new Blob(rec.audioChunks, { type: "audio/webm" });
+          // Cap inline audio storage to ~450KB so JSONB payload stays fast
+          if (blob.size > 450_000) {
+            resolve(null);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === "string" ? reader.result : null);
+          reader.readAsDataURL(blob);
+        };
+        rec.mediaRecorder!.stop();
+      });
+    }
+    rec.stream?.getTracks().forEach((tr) => tr.stop());
+
+    if (!save || !canEdit) return;
+
+    const durationMs = Math.max(1000, Math.round(performance.now() - rec.startedAt));
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const spawn = getViewportSpawnOrigin();
+
+    const talktrackCard: CanvasWidget = {
+      id: generateUuid(),
+      board_id: board.id,
+      parent_frame_id: null,
+      type: "talktrack",
+      x: spawn.x,
+      y: spawn.y,
+      width: 310,
+      height: 185,
+      rotation: 0,
+      z_index: baseZ + 1,
+      content: `Board Walkthrough #${before.filter((w) => w.type === "talktrack").length + 1}`,
+      style: {
+        talktrackData: {
+          durationMs,
+          recordedBy: persona.name,
+          createdAt: new Date().toISOString(),
+          audioDataUrl,
+          keyframes: rec.keyframes,
+        },
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const after = [...before, talktrackCard];
+    setWidgets(after);
+    setSelectedIds([talktrackCard.id]);
+    pushHistory("Record Talktrack", before, after);
+    broadcastWidgetsUpsert([talktrackCard], true);
+    await persistWidgetsUpsert([talktrackCard]);
+  }
+
+  function handleTogglePlayTalktrack(talktrackWidget: CanvasWidget) {
+    if (playingTalktrackId === talktrackWidget.id) {
+      if (talktrackPlayerRef.current.rafId !== null) {
+        window.cancelAnimationFrame(talktrackPlayerRef.current.rafId);
+      }
+      talktrackPlayerRef.current.audio?.pause();
+      talktrackPlayerRef.current = { rafId: null, audio: null };
+      setPlayingTalktrackId(null);
+      setCamera(cameraRef.current);
+      return;
+    }
+
+    const data = talktrackWidget.style.talktrackData;
+    if (!data || data.keyframes.length === 0) return;
+
+    // Stop any previous playback
+    if (talktrackPlayerRef.current.rafId !== null) {
+      window.cancelAnimationFrame(talktrackPlayerRef.current.rafId);
+    }
+    talktrackPlayerRef.current.audio?.pause();
+
+    let audio: HTMLAudioElement | null = null;
+    if (data.audioDataUrl) {
+      audio = new Audio(data.audioDataUrl);
+      void audio.play().catch(() => {});
+    }
+
+    setPlayingTalktrackId(talktrackWidget.id);
+    const startPlay = performance.now();
+    const framesList = data.keyframes;
+    const totalDur = Math.max(
+      data.durationMs,
+      framesList[framesList.length - 1].t
+    );
+
+    const step = () => {
+      const elapsed = performance.now() - startPlay;
+      if (elapsed >= totalDur) {
+        const last = framesList[framesList.length - 1];
+        applyCameraImperatively({ x: last.x, y: last.y, zoom: last.zoom });
+        setCamera({ x: last.x, y: last.y, zoom: last.zoom });
+        setPlayingTalktrackId(null);
+        talktrackPlayerRef.current = { rafId: null, audio: null };
+        return;
+      }
+
+      // Linear keyframe interpolation for silky 60fps walkthrough replay
+      let idx = 0;
+      while (idx < framesList.length - 2 && framesList[idx + 1].t < elapsed) {
+        idx++;
+      }
+      const k0 = framesList[idx];
+      const k1 = framesList[Math.min(framesList.length - 1, idx + 1)];
+      const span = Math.max(1, k1.t - k0.t);
+      const alpha = Math.min(1, Math.max(0, (elapsed - k0.t) / span));
+      applyCameraImperatively({
+        x: k0.x + (k1.x - k0.x) * alpha,
+        y: k0.y + (k1.y - k0.y) * alpha,
+        zoom: k0.zoom + (k1.zoom - k0.zoom) * alpha,
+      });
+
+      talktrackPlayerRef.current.rafId = window.requestAnimationFrame(step);
+    };
+
+    talktrackPlayerRef.current = {
+      rafId: window.requestAnimationFrame(step),
+      audio,
+    };
+  }
+
+  async function handleInsertTemplate(templateKey: string) {
+    if (!canEdit) return;
+    setShowTemplatesDrawer(false);
+    const tpl = BOARD_TEMPLATES.find((t) => t.key === templateKey);
+    if (!tpl || tpl.key === "blank") return;
+
+    const before = widgetsRef.current;
+    // Offset new template to the right of existing content
+    const maxX = before.reduce((m, w) => Math.max(m, w.x + w.width), 0);
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const offsetX = before.length > 0 ? maxX + 120 : 0;
+
+    const built = tpl.buildWidgets(board.id, persona.userId, persona.name);
+    const added: CanvasWidget[] = built.map((item, idx) => ({
+      id: item.id ?? generateUuid(),
+      board_id: board.id,
+      parent_frame_id: item.parent_frame_id ?? null,
+      type: item.type as CanvasWidget["type"],
+      x: (item.x ?? 0) + offsetX,
+      y: item.y ?? 0,
+      width: item.width ?? 200,
+      height: item.height ?? 200,
+      rotation: 0,
+      z_index: maxZ + idx + 1,
+      content: item.content ?? "",
+      style: (item.style ?? {}) as CanvasWidget["style"],
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    }));
+
+    const after = [...before, ...added];
+    setWidgets(after);
+    pushHistory("Insert Template", before, after);
+    broadcastWidgetsUpsert(added, true);
+    await persistWidgetsUpsert(added);
+    if (added[0]) focusWidgetOnMount(added[0].id);
+  }
+
+  function isCommunityTemplateUnlocked(tpl: MarketplaceTemplate): boolean {
+    if (!tpl.is_paid || tpl.price_idr <= 0) return true;
+    if (currentProfile && tpl.creator_id === currentProfile.id) return true;
+    if (teamPlan === "business") return true;
+    return purchasedTemplateIds.has(tpl.id);
+  }
+
+  async function handleInsertCommunityTemplate(tpl: MarketplaceTemplate) {
+    if (!canEdit) return;
+    if (!isCommunityTemplateUnlocked(tpl)) {
+      if (!currentProfile) {
+        showClipboardFeedback("Silakan login untuk membeli template berbayar.");
+        return;
+      }
+      setShowTemplatesDrawer(false);
+      setBuyTemplateTarget(tpl);
+      return;
+    }
+
+    setShowTemplatesDrawer(false);
+    const before = widgetsRef.current;
+    const maxX = before.reduce((m, w) => Math.max(m, w.x + w.width), 0);
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const offsetX = before.length > 0 ? maxX + 120 : 0;
+
+    const { framesInsert, restInsert } = cloneTemplateWidgetsForBoard(
+      tpl.widgets_payload,
+      board.id,
+      persona.userId,
+      persona.name,
+      { x: offsetX, y: 0 }
+    );
+
+    const allInserted = [...framesInsert, ...restInsert].map((item, idx) => ({
+      id: item.id ?? generateUuid(),
+      board_id: board.id,
+      parent_frame_id: item.parent_frame_id ?? null,
+      type: item.type as CanvasWidget["type"],
+      x: item.x ?? 0,
+      y: item.y ?? 0,
+      width: item.width ?? 200,
+      height: item.height ?? 180,
+      rotation: item.rotation ?? 0,
+      z_index: maxZ + idx + 1,
+      content: item.content ?? "",
+      style: (item.style ?? {}) as CanvasWidget["style"],
+      is_locked: Boolean(item.is_locked),
+      created_by: persona.userId,
+      author_name: persona.name,
+    }));
+
+    if (allInserted.length === 0) return;
+    const after = [...before, ...allInserted];
+    setWidgets(after);
+    pushHistory(`Insert ${tpl.title}`, before, after);
+    broadcastWidgetsUpsert(allInserted, true);
+    await persistWidgetsUpsert(allInserted);
+    if (allInserted[0]) focusWidgetOnMount(allInserted[0].id);
+    showClipboardFeedback(`Template "${tpl.title}" ditambahkan ✓`);
+  }
+
+  function handleFitToScreen() {
+    const el = viewportRef.current;
+    if (!el || widgets.length === 0) {
+      setCamera({ x: 80, y: 60, zoom: 1 });
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const w of widgets) {
+      const b = getWidgetBounds(w, widgetMap);
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.width);
+      maxY = Math.max(maxY, b.y + b.height);
+    }
+    const contentW = Math.max(300, maxX - minX + 160);
+    const contentH = Math.max(300, maxY - minY + 160);
+    const zoom = Math.min(
+      1.25,
+      Math.max(
+        0.2,
+        Math.min(el.clientWidth / contentW, el.clientHeight / contentH)
+      )
+    );
+    setCamera({
+      zoom,
+      x: el.clientWidth / 2 - ((minX + maxX) / 2) * zoom,
+      y: el.clientHeight / 2 - ((minY + maxY) / 2) * zoom,
+    });
+  }
+
+  function handleExportSvg() {
+    setShowExportMenu(false);
+    const { svg } = serializeBoardToSvg(board.title, widgets);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    downloadBlob(blob, `${slugify(board.title)}.svg`);
+  }
+
+  function handleExportPng() {
+    setShowExportMenu(false);
+    const { svg, width, height } = serializeBoardToSvg(board.title, widgets);
+    const img = new Image();
+    const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.min(8192, width * scale);
+      canvas.height = Math.min(8192, height * scale);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) downloadBlob(pngBlob, `${slugify(board.title)}.png`);
+        }, "image/png");
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  }
+
+  function handleExportJson() {
+    setShowExportMenu(false);
+    const payload = {
+      version: 1,
+      title: board.title,
+      exportedAt: new Date().toISOString(),
+      widgets,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    downloadBlob(blob, `${slugify(board.title)}.memo.json`);
+  }
+
+  async function handleImportJsonFile(e: React.ChangeEvent<HTMLInputElement>) {
+    setShowExportMenu(false);
+    const file = e.target.files?.[0];
+    if (!file || !canEdit) return;
+    try {
+      const text = await file.text();
+      const pkg = parsePortableTemplateJson(text);
+      if (pkg.widgets.length === 0) return;
+
+      const before = widgetsRef.current;
+      const maxX = before.reduce((m, w) => Math.max(m, w.x + w.width), 0);
+      const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+      const offsetX = before.length > 0 ? maxX + 120 : 0;
+
+      const { framesInsert, restInsert } = cloneTemplateWidgetsForBoard(
+        pkg.widgets,
+        board.id,
+        persona.userId,
+        persona.name,
+        { x: offsetX, y: 0 }
+      );
+
+      const imported: CanvasWidget[] = [...framesInsert, ...restInsert].map(
+        (item, idx) => ({
+          id: item.id ?? generateUuid(),
+          board_id: board.id,
+          parent_frame_id: item.parent_frame_id ?? null,
+          type: item.type as CanvasWidget["type"],
+          x: item.x ?? 0,
+          y: item.y ?? 0,
+          width: item.width ?? 200,
+          height: item.height ?? 180,
+          rotation: item.rotation ?? 0,
+          z_index: maxZ + idx + 1,
+          content: item.content ?? "",
+          style: (item.style ?? {}) as CanvasWidget["style"],
+          is_locked: Boolean(item.is_locked),
+          created_by: persona.userId,
+          author_name: persona.name,
+        })
+      );
+
+      const after = [...before, ...imported];
+      setWidgets(after);
+      pushHistory("Import Template JSON", before, after);
+      broadcastWidgetsUpsert(imported, true);
+      await persistWidgetsUpsert(imported);
+      showClipboardFeedback(`Template "${pkg.title}" berhasil di-import ✓`);
+    } catch (err) {
+      console.error("Failed importing JSON backup:", err);
+      showClipboardFeedback("File template .json tidak valid.");
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  function handleUploadImageFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []).filter((f) =>
+      f.type.startsWith("image/")
+    );
+    const targetPoint = pendingUploadWorldRef.current ?? undefined;
+    pendingUploadWorldRef.current = null;
+    files.forEach((file, idx) => {
+      void insertImageBlobAt(file, targetPoint, idx);
+    });
+    e.target.value = "";
+  }
+
+  // ============================================================================
+  // Right-Click Context Menu Open & Quick Actions
+  // ============================================================================
+  function handleOpenContextMenu(
+    e: React.MouseEvent,
+    explicitWidget?: CanvasWidget | null
+  ) {
+    const targetEl = e.target as HTMLElement | null;
+    const tag = targetEl?.tagName;
+    // Allow native browser text menu ONLY when right-clicking an actively focused input/textarea
+    if (
+      (tag === "INPUT" || tag === "TEXTAREA") &&
+      typeof document !== "undefined" &&
+      document.activeElement === targetEl
+    ) {
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    setShowExportMenu(false);
+    setShowGridMenu(false);
+    setShowTimerMenu(false);
+    setShowFormatsMenu(false);
+    setShowTemplatesDrawer(false);
+
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    viewportRectRef.current = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    const world = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      cameraRef.current
+    );
+    const wx = Math.round(world.x);
+    const wy = Math.round(world.y);
+    lastPointerWorldRef.current = { x: wx, y: wy };
+
+    const hit =
+      explicitWidget !== undefined
+        ? explicitWidget
+        : findHitWidgetAtPoint(world.x, world.y);
+
+    if (hit) {
+      if (!selectedIds.includes(hit.id)) {
+        setSelectedIds([hit.id]);
+      }
+      setContextMenu({
+        screenX: e.clientX,
+        screenY: e.clientY,
+        worldX: wx,
+        worldY: wy,
+        targetWidgetId: hit.id,
+      });
+    } else {
+      setContextMenu({
+        screenX: e.clientX,
+        screenY: e.clientY,
+        worldX: wx,
+        worldY: wy,
+        targetWidgetId: null,
+      });
+    }
+  }
+
+  async function handleContextPasteAt(worldX: number, worldY: number) {
+    if (!canEdit) return;
+    const point = { x: worldX, y: worldY };
+    lastPointerWorldRef.current = point;
+
+    // 1. Try reading system clipboard directly (works in Secure Contexts like localhost/HTTPS)
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.read === "function"
+    ) {
+      try {
+        const items = await navigator.clipboard.read();
+        const foundBlobs: Blob[] = [];
+        let plainText: string | null = null;
+
+        for (const item of items) {
+          const imgMime = item.types.find((t) => t.startsWith("image/"));
+          if (imgMime) {
+            const blob = await item.getType(imgMime);
+            foundBlobs.push(blob);
+          } else if (item.types.includes("text/plain") && plainText === null) {
+            const textBlob = await item.getType("text/plain");
+            plainText = (await textBlob.text()).trim();
+          }
+        }
+
+        if (foundBlobs.length > 0) {
+          foundBlobs.forEach((b, idx) => {
+            void insertImageBlobAt(b, point, idx);
+          });
+          return;
+        }
+
+        if (plainText === MEMO_CLIPBOARD_MARKER) {
+          if (pasteCopiedBoardWidgets(point)) return;
+        } else if (
+          plainText &&
+          /^(https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s"'<>]*)?|data:image\/)/i.test(
+            plainText
+          )
+        ) {
+          await insertImageUrlAt(plainText, point, 0);
+          return;
+        } else if (plainText && isRichMediaPasteUrl(plainText)) {
+          const parsedEmbed = parseRichEmbedUrl(plainText);
+          if (parsedEmbed) {
+            await handleInsertEmbed(parsedEmbed, point);
+            return;
+          }
+        }
+      } catch {
+        // Browser may block programmatic clipboard.read() on non-HTTPS LAN or without permission; fall through
+      }
+    }
+
+    // 2. Fallback to internal copied board widgets (works everywhere including HTTP LAN)
+    if (pasteCopiedBoardWidgets(point)) {
+      return;
+    }
+
+    showClipboardFeedback(
+      "Tekan Ctrl+V untuk menempel gambar dari luar ke titik ini"
+    );
+  }
+
+  function handleQuickCreateStickyAt(worldX: number, worldY: number) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+    const wId = generateUuid();
+    const width = 210;
+    const height = 195;
+    const x = Math.round(worldX - width / 2);
+    const y = Math.round(worldY - height / 2);
+    const parentFrameId = findContainingFrameId(
+      { x, y, width, height },
+      frames
+    );
+    const newSticky: CanvasWidget = {
+      id: wId,
+      board_id: board.id,
+      parent_frame_id: parentFrameId,
+      type: "sticky",
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      z_index: maxZ,
+      content: "",
+      style: {
+        fill: stickyFill,
+        textColor: "#1e293b",
+        fontSize: 15,
+        votes: 0,
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+    const after = [...before, newSticky];
+    setWidgets(after);
+    setActiveTool("select");
+    startEditingWidget(wId);
+    pushHistory("Create Sticky", before, after);
+    broadcastWidgetsUpsert([newSticky], true);
+    void persistWidgetsUpsert([newSticky]);
+  }
+
+  function handleQuickCreateTextAt(worldX: number, worldY: number) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+    const wId = generateUuid();
+    const width = 280;
+    const height = 56;
+    const x = Math.round(worldX);
+    const y = Math.round(worldY - 18);
+    const parentFrameId = findContainingFrameId(
+      { x, y, width, height },
+      frames
+    );
+    const newText: CanvasWidget = {
+      id: wId,
+      board_id: board.id,
+      parent_frame_id: parentFrameId,
+      type: "text",
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      z_index: maxZ,
+      content: "",
+      style: {
+        textColor: "#0f172a",
+        fontSize: 22,
+        textAlign: "left",
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+    const after = [...before, newText];
+    setWidgets(after);
+    setActiveTool("select");
+    startEditingWidget(wId);
+    pushHistory("Create Text", before, after);
+    broadcastWidgetsUpsert([newText], true);
+    void persistWidgetsUpsert([newText]);
+  }
+
+  function handleQuickCreateShapeAt(worldX: number, worldY: number) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+    const wId = generateUuid();
+    const width = 190;
+    const height = 110;
+    const x = Math.round(worldX - width / 2);
+    const y = Math.round(worldY - height / 2);
+    const parentFrameId = findContainingFrameId(
+      { x, y, width, height },
+      frames
+    );
+    const newShape: CanvasWidget = {
+      id: wId,
+      board_id: board.id,
+      parent_frame_id: parentFrameId,
+      type: "shape",
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      z_index: maxZ,
+      content: "",
+      style: {
+        variant: shapeVariant,
+        fill: "#e0e7ff",
+        stroke: "#4f46e5",
+        strokeWidth: 2,
+        textColor: "#1e1b4b",
+        fontSize: 15,
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+    const after = [...before, newShape];
+    setWidgets(after);
+    setActiveTool("select");
+    startEditingWidget(wId);
+    pushHistory("Create Shape", before, after);
+    broadcastWidgetsUpsert([newShape], true);
+    void persistWidgetsUpsert([newShape]);
+  }
+
+  function handleQuickCreateSlideFrameAt(worldX: number, worldY: number) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const wId = generateUuid();
+    const width = 960;
+    const height = 540;
+    const x = Math.round(worldX - width / 2);
+    const y = Math.round(worldY - height / 2);
+    const newFrame: CanvasWidget = {
+      id: wId,
+      board_id: board.id,
+      parent_frame_id: null,
+      type: "frame",
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      z_index: 1,
+      content: `Slide ${frames.length + 1}`,
+      style: { fill: "#ffffff", stroke: "#cbd5e1" },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const changed: CanvasWidget[] = [newFrame];
+    const after = [...before, newFrame].map((w) => {
+      if (w.id === wId || w.type === "frame" || w.parent_frame_id) return w;
+      const cx = w.x + w.width / 2;
+      const cy = w.y + w.height / 2;
+      if (cx >= x && cx <= x + width && cy >= y && cy <= y + height) {
+        const adopted = { ...w, parent_frame_id: wId };
+        changed.push(adopted);
+        return adopted;
+      }
+      return w;
+    });
+
+    setWidgets(after);
+    setSelectedIds([wId]);
+    setActiveTool("select");
+    pushHistory("Create Slide Frame", before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+  }
+
+  async function handleQuickCreateFormatAt(
+    category: FormatCategoryKey,
+    presetKey: string,
+    worldX: number,
+    worldY: number
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const rawCreated = buildFormatPreset(category, presetKey, {
+      boardId: board.id,
+      originX: Math.round(worldX),
+      originY: Math.round(worldY),
+      baseZ,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (rawCreated.length === 0) return;
+
+    const created = rawCreated.map((w) =>
+      w.type === "frame" || w.parent_frame_id
+        ? w
+        : {
+            ...w,
+            parent_frame_id: findContainingFrameId(
+              { x: w.x, y: w.y, width: w.width, height: w.height },
+              frames
+            ),
+          }
+    );
+
+    const after = [...before, ...created];
+    setWidgets(after);
+    setSelectedIds(created.map((c) => c.id));
+    setActiveTool("select");
+    pushHistory(`Add ${category}`, before, after);
+    broadcastWidgetsUpsert(created, true);
+    await persistWidgetsUpsert(created);
+  }
+
+  function handleCopyWidgetLink(widgetId: string) {
+    if (typeof window === "undefined") return;
+    const link = `${window.location.origin}/board/${board.id}?moveToWidget=${encodeURIComponent(widgetId)}`;
+    void copyTextSafe(link);
+    showClipboardFeedback("Link langsung ke objek berhasil disalin ✓");
+  }
+
+  function handleBringSelectedToFront() {
+    const maxZ = widgetsRef.current.reduce((m, w) => Math.max(m, w.z_index), 0);
+    let step = 1;
+    mutateSelectedWidgets("Bring to Front", (w) =>
+      w.type === "frame" ? w : { ...w, z_index: maxZ + step++ }
+    );
+  }
+
+  function handleSendSelectedToBack() {
+    const minNonFrameZ = widgetsRef.current
+      .filter((w) => w.type !== "frame")
+      .reduce((m, w) => Math.min(m, w.z_index), 10);
+    const nextBackZ = Math.max(2, minNonFrameZ - 1);
+    mutateSelectedWidgets("Send to Back", (w) =>
+      w.type === "frame" ? w : { ...w, z_index: nextBackZ }
+    );
+  }
+
+  function handleCycleBackground() {
+    const order: Array<"dots" | "grid" | "blank"> = ["dots", "grid", "blank"];
+    const nextBg =
+      order[
+        (order.indexOf(board.background_style as "dots" | "grid" | "blank") +
+          1) %
+          order.length
+      ];
+    void handlePatchBoard({ background_style: nextBg });
+  }
+
+  function handleCanvasDragOver(e: React.DragEvent<HTMLDivElement>) {
+    if (!canEdit) return;
+    if (Array.from(e.dataTransfer.types).includes("Files")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!isDraggingImageOver) setIsDraggingImageOver(true);
+    }
+  }
+
+  function handleCanvasDragLeave(e: React.DragEvent<HTMLDivElement>) {
+    if (e.currentTarget === e.target) {
+      setIsDraggingImageOver(false);
+    }
+  }
+
+  function handleCanvasDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDraggingImageOver(false);
+    if (!canEdit) return;
+    const allFiles = Array.from(e.dataTransfer.files ?? []);
+    const imageFiles = allFiles.filter((f) => f.type.startsWith("image/"));
+    const pdfFiles = allFiles.filter(
+      (f) =>
+        f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
+    );
+    if (imageFiles.length === 0 && pdfFiles.length === 0) return;
+    const rect = viewportRectRef.current;
+    const dropWorld = screenToWorld(
+      e.clientX,
+      e.clientY,
+      rect.left,
+      rect.top,
+      cameraRef.current
+    );
+    const point = { x: Math.round(dropWorld.x), y: Math.round(dropWorld.y) };
+    lastPointerWorldRef.current = point;
+    imageFiles.forEach((file, idx) => {
+      void insertImageBlobAt(file, point, idx);
+    });
+    pdfFiles.forEach((pdfFile, idx) => {
+      showClipboardFeedback(`Mengunggah dokumen PDF "${pdfFile.name}"...`);
+      void uploadPdfForBoardEmbed(supabase, board.id, pdfFile)
+        .then((parsed) =>
+          handleInsertEmbed(parsed, {
+            x: point.x + idx * 36,
+            y: point.y + idx * 36,
+          })
+        )
+        .catch(() => {
+          showClipboardFeedback("Gagal mengunggah file PDF.");
+        });
+    });
+  }
+
+  async function handleRequestEditorUpgrade() {
+    if (!persona.userId || !persona.email) {
+      router.push(`/login?next=${encodeURIComponent(`/board/${board.id}`)}`);
+      return;
+    }
+    setEditRequested(true);
+    await supabase.from("board_access_requests").upsert(
+      {
+        board_id: board.id,
+        requester_id: persona.userId,
+        requester_email: persona.email.toLowerCase(),
+        requested_role: "editor",
+        message: "Meminta upgrade hak akses menjadi Editor dari dalam board.",
+        status: "pending",
+      },
+      { onConflict: "board_id,requester_id" }
+    );
+    if (board.owner_id && board.owner_id !== persona.userId) {
+      await supabase.from("notifications").insert({
+        recipient_id: board.owner_id,
+        actor_id: persona.userId,
+        actor_name: persona.name,
+        board_id: board.id,
+        team_id: board.team_id,
+        kind: "access_request",
+        title: `${persona.name} meminta akses Edit di "${board.title}"`,
+        body: `Buka menu Share di board untuk menyetujui permintaan (${persona.email}).`,
+        link_url: `/board/${board.id}`,
+      });
+    }
+  }
+
+  // ============================================================================
+  // Viewport Culling & Scene Graph Ordering
+  // ============================================================================
+  const visibleWorldRect = useMemo<Rect>(() => {
+    const pad = 1200 / camera.zoom;
+    return {
+      x: -camera.x / camera.zoom - pad,
+      y: -camera.y / camera.zoom - pad,
+      width: viewportSize.width / camera.zoom + pad * 2,
+      height: viewportSize.height / camera.zoom + pad * 2,
+    };
+  }, [camera, viewportSize]);
+
+  const culledWidgets = useMemo(() => {
+    const selSet = new Set(selectedIds);
+    // Keep all widgets stably mounted when board has <= 350 items so zero DOM nodes mount/unmount during panning
+    const list =
+      widgets.length <= 350
+        ? widgets
+        : widgets.filter(
+            (w) =>
+              selSet.has(w.id) ||
+              w.id === editingWidgetId ||
+              rectsIntersect(visibleWorldRect, getWidgetBounds(w, widgetMap))
+          );
+    return [...list].sort((a, b) => {
+      if (a.type === "frame" && b.type !== "frame") return -1;
+      if (a.type !== "frame" && b.type === "frame") return 1;
+      return a.z_index - b.z_index;
+    });
+  }, [widgets, selectedIds, editingWidgetId, visibleWorldRect, widgetMap]);
+
+  // Finite SVG bounding box for connectors & pen strokes (prevents Chromium 1x1 overflow-visible SVG GPU tile blink)
+  const vectorLayerBounds = useMemo<Rect>(() => {
+    let minX = -1000;
+    let minY = -1000;
+    let maxX = 2400;
+    let maxY = 1800;
+    for (const w of widgets) {
+      if (w.type !== "connector" && w.type !== "pen") continue;
+      const b = getWidgetBounds(w, widgetMap);
+      minX = Math.min(minX, b.x - 400);
+      minY = Math.min(minY, b.y - 400);
+      maxX = Math.max(maxX, b.x + b.width + 400);
+      maxY = Math.max(maxY, b.y + b.height + 400);
+    }
+    return {
+      x: Math.floor(minX),
+      y: Math.floor(minY),
+      width: Math.max(2000, Math.ceil(maxX - minX)),
+      height: Math.max(1600, Math.ceil(maxY - minY)),
+    };
+  }, [widgets, widgetMap]);
+
+  // Peer selections map: widgetId -> peer color & name
+  const peerSelectionByWidget = useMemo(() => {
+    const map = new Map<string, { color: string; name: string }>();
+    Object.values(peers).forEach((p) => {
+      (p.selectedIds ?? []).forEach((id) => {
+        map.set(id, { color: p.color, name: p.name });
+      });
+    });
+    return map;
+  }, [peers]);
+
+  const primarySelected =
+    selectedIds.length > 0 ? widgetMap.get(selectedIds[0]) ?? null : null;
+
+  const hasGroupedInSelection = useMemo(
+    () => selectedIds.some((id) => Boolean(widgetMap.get(id)?.style.groupId)),
+    [selectedIds, widgetMap]
+  );
+
+  const pendingRequestCount = accessRequests.filter(
+    (r) => r.status === "pending"
+  ).length;
+
+  const rootComments = useMemo(
+    () => comments.filter((c) => !c.parent_id && !c.resolved),
+    [comments]
+  );
+
+  const peerList = Object.values(peers);
+
+  return (
+    <div className="fixed inset-0 overflow-hidden bg-[#f2f2f2] text-[#1c1c1e] select-none flex flex-col">
+      {/* Hidden File Input for JSON Import & Image Upload */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleImportJsonFile}
+        className="hidden"
+      />
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={handleUploadImageFiles}
+        className="hidden"
+      />
+
+      {/* ========================================================================
+          1. TOP MIRO CHROME BAR (Board Bar Left + Collaboration Bar Right)
+         ======================================================================== */}
+      {!embedViewOnly && (
+        <header className="absolute top-3 left-3 right-3 z-30 pointer-events-none flex items-center justify-between gap-3">
+          {/* Top-Left Miro Board Bar */}
+          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2.5 flex items-center gap-1.5">
+            <Link
+              href={persona.isVisitor ? "/" : "/dashboard"}
+              title="Kembali ke Dashboard"
+              className="px-1.5 py-1 rounded-[7px] hover:bg-[#f2f2f3] transition flex items-center"
+            >
+              <MiroBrandLogo size="sm" showWordmark />
+            </Link>
+
+            {!persona.isVisitor && siblingBoards.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSpaceSidebar((o) => !o)}
+                title="Buka Space & Board Switcher"
+                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                  showSpaceSidebar
+                    ? "bg-[#e8ecff] text-[#4262ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <LayoutPanelLeft className="w-[17px] h-[17px]" />
+              </button>
+            )}
+
+            <div className="h-5 w-px bg-[#e6e6e6] mx-0.5" />
+
+            {editingTitle && (canEdit || isOwnerOrAdmin) ? (
+              <input
+                type="text"
+                autoFocus
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                onBlur={() => {
+                  setEditingTitle(false);
+                  if (titleInput.trim()) {
+                    void handlePatchBoard({ title: titleInput.trim() });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    setEditingTitle(false);
+                    if (titleInput.trim()) {
+                      void handlePatchBoard({ title: titleInput.trim() });
+                    }
+                  }
+                }}
+                className="px-2 py-0.5 text-[14px] font-semibold rounded-[6px] border border-[#4262ff] focus:outline-none w-48"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (canEdit || isOwnerOrAdmin) setEditingTitle(true);
+                }}
+                className="px-2 py-1 rounded-[6px] hover:bg-[#f2f2f3] text-[14px] font-semibold text-[#1c1c1e] truncate max-w-[180px] sm:max-w-[240px] cursor-pointer"
+              >
+                {board.title}
+              </button>
+            )}
+
+            {currentSpace && (
+              <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-[#f2f2f3] text-[11px] font-medium text-[#656b81]">
+                <span>{currentSpace.icon}</span>
+                <span className="max-w-[110px] truncate">
+                  {currentSpace.name}
+                </span>
+              </span>
+            )}
+
+            {/* Board Grid Settings Popover */}
+            {canEdit && (
+              <div className="relative">
+                <button
+                  type="button"
+                  title="Pengaturan Grid Board"
+                  onClick={() => setShowGridMenu((o) => !o)}
+                  className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                    showGridMenu
+                      ? "bg-[#e8ecff] text-[#4262ff]"
+                      : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                  }`}
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                </button>
+
+                <AnimatePresence>
+                  {showGridMenu && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                      transition={{ type: "spring", stiffness: 480, damping: 30 }}
+                      className="absolute left-0 top-11 z-40 w-48 rounded-[14px] miro-popover p-1.5 text-[13px] space-y-0.5"
+                    >
+                      <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
+                        Board Grid
+                      </p>
+                      {(
+                        [
+                          { key: "grid", label: "Line grid (Miro)" },
+                          { key: "dots", label: "Dot grid" },
+                          { key: "blank", label: "No grid (Blank)" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            setShowGridMenu(false);
+                            void handlePatchBoard({ background_style: opt.key });
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Grid3x3 className="w-3.5 h-3.5 text-[#656b81]" />
+                            <span>{opt.label}</span>
+                          </span>
+                          {board.background_style === opt.key && (
+                            <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                          )}
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {/* Role / Quota Status Pill & Request Editor Rights Trigger */}
+            {sessionInfo.is_quota_locked ? (
+              currentTeam && currentProfile ? (
+                <button
+                  type="button"
+                  onClick={() => setShowPricingModal(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#ffd02f] hover:bg-[#ffca14] text-[#050038] text-[11px] font-bold transition cursor-pointer"
+                >
+                  <Lock className="w-3 h-3" />
+                  View-Only (Free Limit) • Upgrade Paket
+                </button>
+              ) : (
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#ffd02f] hover:bg-[#ffca14] text-[#050038] text-[11px] font-bold transition"
+                >
+                  <Lock className="w-3 h-3" />
+                  View-Only (Free Limit) • Upgrade
+                </Link>
+              )
+            ) : !canEdit ? (
+              <div className="flex items-center gap-1.5">
+                <span className="px-2 py-0.5 rounded-[6px] bg-[#f2f2f3] text-[#656b81] text-[11px] font-semibold capitalize">
+                  {effectiveRole} only
+                </span>
+                {editRequested ? (
+                  <span className="px-2 py-0.5 rounded-[6px] bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                    Request Sent ✓
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRequestEditorUpgrade}
+                    className="px-2.5 py-1 rounded-[7px] bg-[#e8ecff] hover:bg-[#dce2ff] text-[#4262ff] text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Request edit access
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Top-Right Miro Collaboration & Facilitation Bar */}
+          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2 flex items-center gap-1">
+            {/* Synced Workshop Timer */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => canEdit && setShowTimerMenu((o) => !o)}
+                title="Timer"
+                className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  timerRemainingSec !== null && timerRemainingSec > 0
+                    ? "bg-[#ffd02f] text-[#050038] font-bold"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <Timer className="w-[17px] h-[17px]" />
+                {timerRemainingSec !== null && timerRemainingSec > 0 && (
+                  <span className="font-mono">
+                    {Math.floor(timerRemainingSec / 60)}:
+                    {String(timerRemainingSec % 60).padStart(2, "0")}
+                  </span>
+                )}
+              </button>
+
+              {showTimerMenu && canEdit && (
+                <div className="absolute right-0 top-11 z-40 w-44 rounded-[14px] miro-popover p-1.5 space-y-0.5 text-xs">
+                  <p className="px-2.5 py-1 text-[11px] font-semibold text-[#656b81]">
+                    Timer
+                  </p>
+                  {[1, 3, 5, 10].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleStartTimer(m)}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <span>{m} menit</span>
+                      <Play className="w-3 h-3 text-[#4262ff]" />
+                    </button>
+                  ))}
+                  {timerRemainingSec !== null && (
+                    <button
+                      type="button"
+                      onClick={() => handleStartTimer(null)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-[8px] hover:bg-rose-50 text-rose-600 font-semibold cursor-pointer"
+                    >
+                      Matikan Timer
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Private Brainstorming Mode Toggle */}
+            {(canEdit || board.private_mode_active) && (
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() =>
+                  void handlePatchBoard({
+                    private_mode_active: !board.private_mode_active,
+                  })
+                }
+                title="Private Mode (Sembunyikan isi sticky note rekan lain)"
+                className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer ${
+                  board.private_mode_active
+                    ? "bg-[#4262ff] text-white"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                {board.private_mode_active ? (
+                  <EyeOff className="w-[17px] h-[17px]" />
+                ) : (
+                  <Eye className="w-[17px] h-[17px]" />
+                )}
+                {board.private_mode_active && (
+                  <span className="hidden lg:inline font-semibold">Private</span>
+                )}
+              </button>
+            )}
+
+            {/* Quick Talktrack Video Walkthrough Button */}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => void handleStartTalktrackRecording()}
+                title="Record Talktrack Walkthrough"
+                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                  isRecordingTalktrack
+                    ? "bg-rose-100 text-rose-600"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <Video className="w-[17px] h-[17px]" />
+              </button>
+            )}
+
+            {/* Board Version History & Snapshot Restore */}
+            {!persona.isVisitor && (
+              <button
+                type="button"
+                onClick={() => setShowVersionHistoryModal(true)}
+                title="Board Version History & Snapshot Restore"
+                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+              >
+                <History className="w-[17px] h-[17px]" />
+              </button>
+            )}
+
+            {/* In-App Notifications Center (Mentions, Replies, Invites) */}
+            {currentProfile && (
+              <NotificationBell
+                userId={currentProfile.id}
+                refreshTick={notifRefreshTick}
+              />
+            )}
+
+            {/* Export / Save Board Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowExportMenu((o) => !o)}
+                title="Export this board"
+                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+              >
+                <Download className="w-[17px] h-[17px]" />
+              </button>
+
+              <AnimatePresence>
+                {showExportMenu && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                    transition={{ type: "spring", stiffness: 480, damping: 30 }}
+                    className="absolute right-0 top-11 z-40 w-64 rounded-[14px] miro-popover p-1.5 text-[13px] space-y-0.5"
+                  >
+                    {currentProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowExportMenu(false);
+                          setShowPublishTemplateModal(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] bg-[#eef2ff] hover:bg-[#e1e8ff] font-semibold text-[#4262ff] cursor-pointer mb-1"
+                      >
+                        <LayoutTemplate className="w-4 h-4 shrink-0" />
+                        <span>Publish & Export Template...</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleExportPdf()}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>
+                        {frames.length > 0
+                          ? `Export Slides ke PDF (${frames.length} hal)`
+                          : "Export Board ke PDF (.pdf)"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportPng}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-[#4262ff]" />
+                      Save as image (PNG)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportSvg}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-emerald-600" />
+                      Save as vector (SVG)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportJson}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-amber-600" />
+                      Export board backup (.json)
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => importInputRef.current?.click()}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] border-t border-[#ececec] cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 text-[#656b81]" />
+                        Import template / backup (.json)
+                      </button>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {currentTeam && currentProfile && (
+                <button
+                  type="button"
+                  onClick={() => setShowPricingModal(true)}
+                  title="Paket Workspace & Upgrade"
+                  className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[11px] font-bold transition cursor-pointer ml-1 ${
+                    teamPlan === "business"
+                      ? "bg-[#ffd02f] text-[#050038]"
+                      : teamPlan === "starter"
+                        ? "bg-[#eef2ff] text-[#4262ff]"
+                        : "bg-[#f2f2f3] hover:bg-[#e7e7ea] text-[#4a4d57]"
+                  }`}
+                >
+                  <Crown className="w-3 h-3 text-amber-500" />
+                  <span className="uppercase">{teamPlan}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="h-5 w-px bg-[#e6e6e6] mx-1 hidden sm:block" />
+
+            {/* Live Active Collaborator Avatars */}
+            <div className="hidden sm:flex items-center -space-x-1.5 px-1">
+              {currentProfile?.avatar_url ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={currentProfile.avatar_url}
+                  alt={persona.name}
+                  title={`${persona.name} (Anda)`}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 rounded-full object-cover ring-2 ring-white"
+                />
+              ) : (
+                <div
+                  title={`${persona.name} (Anda${persona.isVisitor ? " - Visitor" : ""})`}
+                  className="w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white"
+                  style={{ backgroundColor: persona.color }}
+                >
+                  {persona.name[0]?.toUpperCase()}
+                </div>
+              )}
+              {peerList.slice(0, 5).map((peer) => {
+                const isFollowing = followingClientId === peer.clientId;
+                return (
+                  <button
+                    key={peer.clientId}
+                    type="button"
+                    onClick={() =>
+                      setFollowingClientId(isFollowing ? null : peer.clientId)
+                    }
+                    title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Klik untuk ${isFollowing ? "berhenti mengikuti" : "mengikuti layar"}`}
+                    className={`w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 transition cursor-pointer ${
+                      isFollowing
+                        ? "ring-[#4262ff] scale-110"
+                        : "ring-white hover:scale-105"
+                    }`}
+                    style={{ backgroundColor: peer.color }}
+                  >
+                    {peer.name[0]?.toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+
+            {canEdit && peerList.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBringEveryoneToMe}
+                title="Bring everyone to me"
+                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#4262ff] hover:bg-[#e8ecff] transition cursor-pointer"
+              >
+                <Navigation className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Live WebRTC Voice / Audio Huddle */}
+            {!embedViewOnly && (
+              <VoiceHuddleBar
+                boardId={board.id}
+                persona={{
+                  clientId: persona.clientId,
+                  userId: persona.userId,
+                  name: persona.name,
+                  color: persona.color,
+                }}
+                avatarUrl={currentProfile?.avatar_url ?? null}
+              />
+            )}
+
+            {/* Miro AI Sidekick Chat Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setShowSidekickPanel((o) => !o)}
+              title="Buka Miro AI Sidekick Chat (Ctrl+J)"
+              className={`h-8 px-3 rounded-[7px] text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                showSidekickPanel
+                  ? "bg-gradient-to-r from-[#7c3aed] to-[#4262ff] text-white shadow-xs"
+                  : "bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] border border-[#dcd5ff]"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Sidekick</span>
+            </button>
+
+            {/* Miro Persistent "Present" Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (frames.length === 0) {
+                  showClipboardFeedback(
+                    "Tambahkan Slide / Frame (F) terlebih dahulu untuk memulai presentasi"
+                  );
+                  return;
+                }
+                handleStartPresentation();
+              }}
+              title="Presentasikan Slide (Mulai dari Slide terpilih)"
+              className="h-8 px-3 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Presentation className="w-4 h-4" />
+              <span className="hidden md:inline">Present</span>
+            </button>
+
+            {/* Miro Signature Electric Blue "Share" Button */}
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="relative h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ml-0.5"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+              {isOwnerOrAdmin && pendingRequestCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-[#050038] text-[10px] font-black">
+                  {pendingRequestCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Talktrack Recording Floating HUD */}
+      {isRecordingTalktrack && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-slate-950 text-white text-xs font-semibold flex items-center gap-3 shadow-2xl">
+          <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+          <span className="flex items-center gap-1.5">
+            <Video className="w-3.5 h-3.5 text-teal-400" />
+            Recording Talktrack ({Math.floor(talktrackElapsedSec / 60)}:
+            {String(talktrackElapsedSec % 60).padStart(2, "0")}) — Geser &amp;
+            zoom layar
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleFinishTalktrackRecording(true)}
+            className="px-3 py-1 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold cursor-pointer"
+          >
+            Simpan ke Kanvas
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleFinishTalktrackRecording(false)}
+            className="text-slate-400 hover:text-white cursor-pointer"
+          >
+            Batal
+          </button>
+        </div>
+      )}
+
+      {/* Following Banner */}
+      {followingClientId && peers[followingClientId] && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold flex items-center gap-2 shadow-lg">
+          <span>Mengikuti layar {peers[followingClientId].name}</span>
+          <button
+            type="button"
+            onClick={() => setFollowingClientId(null)}
+            className="text-amber-300 hover:underline cursor-pointer"
+          >
+            Berhenti
+          </button>
+        </div>
+      )}
+
+      {/* ========================================================================
+          2. IN-BOARD CONTEXTUAL SPACE SIDEBAR (Miro Space Switcher Flow)
+         ======================================================================== */}
+      {showSpaceSidebar && !embedViewOnly && (
+        <aside className="absolute left-3 top-18 bottom-16 w-60 z-30 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl flex flex-col overflow-hidden">
+          <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-800 truncate">
+              {currentSpace
+                ? `${currentSpace.icon} ${currentSpace.name}`
+                : "Workspace Boards"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSpaceSidebar(false)}
+              className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            {siblingBoards
+              .filter((b) =>
+                currentSpace ? b.space_id === currentSpace.id : true
+              )
+              .map((sb) => (
+                <Link
+                  key={sb.id}
+                  href={`/board/${sb.id}`}
+                  className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition ${
+                    sb.id === board.id
+                      ? "bg-indigo-50 text-indigo-700 font-bold"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span className="truncate">{sb.title}</span>
+                  {sb.id === board.id && (
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </Link>
+              ))}
+          </div>
+          <div className="p-2.5 border-t border-slate-100">
+            <Link
+              href="/dashboard"
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Home className="w-3.5 h-3.5" />
+              Semua Space di Dashboard
+            </Link>
+          </div>
+        </aside>
+      )}
+
+      {/* ========================================================================
+          3. LEFT CREATION TOOLBAR + FORMATS FLYOUT + UNDO/REDO (100% Miro Dock)
+         ======================================================================== */}
+      {!embedViewOnly && presentingIndex === null && (
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-start gap-2 transition-all ${
+            showSpaceSidebar ? "left-66" : "left-3"
+          }`}
+        >
+          <div className="w-[46px] miro-island rounded-[12px] p-[4px] flex flex-col items-center gap-[2px]">
+            {canEdit ? (
+              <ToolButton
+                active={activeTool === "select" && !showFormatsMenu}
+                onClick={() => {
+                  setShowFormatsMenu(false);
+                  setActiveTool("select");
+                }}
+                label="Select (V) • Tahan Space untuk geser layar"
+              >
+                <MousePointer2 className="w-[18px] h-[18px]" />
+              </ToolButton>
+            ) : (
+              <ToolButton
+                active={activeTool === "hand"}
+                onClick={() => setActiveTool("hand")}
+                label="Pan / Hand (H / Space)"
+              >
+                <Hand className="w-[18px] h-[18px]" />
+              </ToolButton>
+            )}
+
+            {/* Miro AI Sidekick Button in Left Creation Dock */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowFormatsMenu(false);
+                setShowTemplatesDrawer(false);
+                setShowSidekickPanel((o) => !o);
+              }}
+              title="Sidekick AI Chat (Ctrl+J)"
+              className={`w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+                showSidekickPanel
+                  ? "bg-gradient-to-br from-[#7c3aed] to-[#4262ff] text-white shadow-xs"
+                  : "text-[#6d28d9] bg-[#f5f3ff] hover:bg-[#ede9fe]"
+              }`}
+            >
+              <Sparkles className="w-[18px] h-[18px]" />
+            </button>
+
+            {/* Miro "Create Format (+)" Document Icon */}
+            {canEdit && (
+              <ToolButton
+                active={showFormatsMenu}
+                onClick={() => {
+                  setShowTemplatesDrawer(false);
+                  setShowFormatsMenu((o) => !o);
+                }}
+                label="Create Formats: Table, Kanban, Doc, Prototype, Timeline, Flows"
+              >
+                <FilePlus2 className="w-[18px] h-[18px]" />
+              </ToolButton>
+            )}
+
+            {canEdit && (
+              <ToolButton
+                active={showTemplatesDrawer}
+                onClick={() => {
+                  setShowFormatsMenu(false);
+                  setShowTemplatesDrawer((o) => !o);
+                }}
+                label="Templates"
+              >
+                <LayoutTemplate className="w-[18px] h-[18px]" />
+              </ToolButton>
+            )}
+
+            {canEdit && (
+              <>
+                {/* Sticky Note + Right-Side Color Submenu Flyout */}
+                <div className="relative flex items-center">
+                  <ToolButton
+                    active={activeTool === "sticky"}
+                    onClick={() => {
+                      setShowFormatsMenu(false);
+                      setShowTemplatesDrawer(false);
+                      setActiveTool("sticky");
+                    }}
+                    label="Sticky note (N)"
+                  >
+                    <StickyNote className="w-[18px] h-[18px]" />
+                  </ToolButton>
+
+                  <AnimatePresence>
+                    {activeTool === "sticky" &&
+                      !showFormatsMenu &&
+                      !showTemplatesDrawer && (
+                        <motion.div
+                          initial={{ opacity: 0, x: -8, scale: 0.94 }}
+                          animate={{ opacity: 1, x: 0, scale: 1 }}
+                          exit={{ opacity: 0, x: -6, scale: 0.95 }}
+                          transition={{
+                            type: "spring",
+                            stiffness: 500,
+                            damping: 32,
+                          }}
+                          className="absolute left-[calc(100%+12px)] top-1/2 -translate-y-1/2 z-40 miro-popover rounded-[14px] p-2.5 grid grid-cols-2 gap-2 w-[84px]"
+                        >
+                          {STICKY_COLORS.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setStickyFill(c)}
+                              title={`Warna Sticky ${c}`}
+                              className={`w-7 h-7 rounded-[6px] border cursor-pointer transition shadow-2xs ${
+                                stickyFill === c
+                                  ? "ring-2 ring-[#4262ff] ring-offset-1 border-black/15 scale-105"
+                                  : "border-black/12 hover:scale-105"
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </motion.div>
+                      )}
+                  </AnimatePresence>
+                </div>
+
+                <ToolButton
+                  active={activeTool === "text"}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer(false);
+                    setActiveTool("text");
+                  }}
+                  label="Text (T)"
+                >
+                  <TypeIcon className="w-[18px] h-[18px]" />
+                </ToolButton>
+
+                {/* Shapes + Right-Side Variant Submenu Flyout */}
+                <div className="relative flex items-center">
+                  <ToolButton
+                    active={activeTool === "shape"}
+                    onClick={() => {
+                      setShowFormatsMenu(false);
+                      setShowTemplatesDrawer(false);
+                      setActiveTool("shape");
+                    }}
+                    label="Shapes & Lines (S)"
+                  >
+                    <Shapes className="w-[18px] h-[18px]" />
+                  </ToolButton>
+
+                  <AnimatePresence>
+                    {activeTool === "shape" &&
+                      !showFormatsMenu &&
+                      !showTemplatesDrawer && (
+                        <motion.div
+                          initial={{ opacity: 0, x: -8, scale: 0.94 }}
+                          animate={{ opacity: 1, x: 0, scale: 1 }}
+                          exit={{ opacity: 0, x: -6, scale: 0.95 }}
+                          transition={{
+                            type: "spring",
+                            stiffness: 500,
+                            damping: 32,
+                          }}
+                          className="absolute left-[calc(100%+12px)] top-1/2 -translate-y-1/2 z-40 miro-popover rounded-[12px] p-1.5 flex flex-col gap-1 items-center w-[46px]"
+                        >
+                          {(
+                            [
+                              ["rounded", Square],
+                              ["circle", Circle],
+                              ["diamond", Diamond],
+                            ] as const
+                          ).map(([variant, IconComp]) => (
+                            <button
+                              key={variant}
+                              type="button"
+                              onClick={() => setShapeVariant(variant)}
+                              className={`w-8 h-8 rounded-[7px] flex items-center justify-center cursor-pointer transition ${
+                                shapeVariant === variant
+                                  ? "bg-[#e8ecff] text-[#4262ff]"
+                                  : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                              }`}
+                            >
+                              <IconComp className="w-4 h-4" />
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
+                  </AnimatePresence>
+                </div>
+
+                <ToolButton
+                  active={activeTool === "connector"}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer(false);
+                    setActiveTool("connector");
+                  }}
+                  label="Connection line (C)"
+                >
+                  <ArrowUpRight className="w-[18px] h-[18px]" />
+                </ToolButton>
+
+                {/* Pen + Right-Side Ink Color Submenu Flyout */}
+                <div className="relative flex items-center">
+                  <ToolButton
+                    active={activeTool === "pen"}
+                    onClick={() => {
+                      setShowFormatsMenu(false);
+                      setShowTemplatesDrawer(false);
+                      setActiveTool("pen");
+                    }}
+                    label="Pen (P)"
+                  >
+                    <PenTool className="w-[18px] h-[18px]" />
+                  </ToolButton>
+
+                  <AnimatePresence>
+                    {activeTool === "pen" &&
+                      !showFormatsMenu &&
+                      !showTemplatesDrawer && (
+                        <motion.div
+                          initial={{ opacity: 0, x: -8, scale: 0.94 }}
+                          animate={{ opacity: 1, x: 0, scale: 1 }}
+                          exit={{ opacity: 0, x: -6, scale: 0.95 }}
+                          transition={{
+                            type: "spring",
+                            stiffness: 500,
+                            damping: 32,
+                          }}
+                          className="absolute left-[calc(100%+12px)] top-1/2 -translate-y-1/2 z-40 miro-popover rounded-[12px] p-2 flex flex-col gap-2 items-center w-[44px]"
+                        >
+                          {STROKE_COLORS.slice(0, 6).map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setPenColor(c)}
+                              className={`w-5 h-5 rounded-full border cursor-pointer transition ${
+                                penColor === c
+                                  ? "ring-2 ring-[#4262ff] ring-offset-1 border-white scale-110"
+                                  : "border-black/15 hover:scale-110"
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </motion.div>
+                      )}
+                  </AnimatePresence>
+                </div>
+
+                <ToolButton
+                  active={activeTool === "frame"}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer(false);
+                    setActiveTool("frame");
+                  }}
+                  label="Frame (F)"
+                >
+                  <FrameIcon className="w-[18px] h-[18px]" />
+                </ToolButton>
+
+                <ToolButton
+                  active={false}
+                  onClick={() => void handleInsertFormatPreset("engage", "default")}
+                  label="Stickers, emojis & Engage polls"
+                >
+                  <SmilePlus className="w-[18px] h-[18px]" />
+                </ToolButton>
+              </>
+            )}
+
+            {canComment && (
+              <ToolButton
+                active={activeTool === "comment"}
+                onClick={() => {
+                  setShowFormatsMenu(false);
+                  setShowTemplatesDrawer(false);
+                  setActiveTool("comment");
+                }}
+                label="Comment (M)"
+              >
+                <MessageCircleMore className="w-[18px] h-[18px]" />
+              </ToolButton>
+            )}
+
+            {canEdit && (
+              <>
+                <div className="w-6 h-px bg-[#e8e8e8] my-1" />
+                <ToolButton
+                  active={false}
+                  onClick={() => imageInputRef.current?.click()}
+                  label="Upload / Paste Image (Ctrl+V)"
+                >
+                  <ImagePlus className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={false}
+                  onClick={() =>
+                    void handleInsertFormatPreset("prototype", "mobile_app")
+                  }
+                  label="Prototype"
+                >
+                  <Smartphone className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={false}
+                  onClick={() => void handleCreateMindMap()}
+                  label="Mind Map (Tab: Sub-cabang • Enter: Sejajar)"
+                >
+                  <Network className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={showEmbedModal}
+                  onClick={() => setShowEmbedModal(true)}
+                  label="Embed YouTube, Figma, Loom, Google Maps & Upload PDF"
+                >
+                  <Code2 className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={showFormatsMenu}
+                  onClick={() => {
+                    setShowTemplatesDrawer(false);
+                    setShowFormatsMenu((o) => !o);
+                  }}
+                  label="More apps & formats (+)"
+                >
+                  <Plus className="w-[18px] h-[18px]" />
+                </ToolButton>
+              </>
+            )}
+          </div>
+
+          {/* Separate Vertical Undo / Redo Pill (Exact Miro Bottom-Left Dock) */}
+          {canEdit && (
+            <div className="w-[46px] miro-island rounded-[12px] p-[4px] flex flex-col items-center gap-[2px]">
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                title="Undo (Ctrl+Z)"
+                className="w-9 h-9 rounded-[8px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] disabled:opacity-30 cursor-pointer"
+              >
+                <Undo2 className="w-[18px] h-[18px]" />
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                title="Redo (Ctrl+Shift+Z)"
+                className="w-9 h-9 rounded-[8px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] disabled:opacity-30 cursor-pointer"
+              >
+                <Redo2 className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Miro Cascading Formats & Activities Flyout Menu */}
+      <AnimatePresence>
+        {showFormatsMenu && canEdit && (
+          <FormatsMenu
+            leftOffsetClass={showSpaceSidebar ? "left-80" : "left-17"}
+            onSelectPreset={(cat, preset) =>
+              void handleInsertFormatPreset(cat, preset)
+            }
+            onGenerateWithSidekicks={(cat, prompt) =>
+              void handleGenerateWithSidekicks(cat, prompt)
+            }
+            onStartTalktrack={() => void handleStartTalktrackRecording()}
+            onCreateMindMap={() => void handleCreateMindMap()}
+            onOpenEmbedModal={() => setShowEmbedModal(true)}
+            onClose={() => setShowFormatsMenu(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Templates Quick-Insert Popover */}
+      <AnimatePresence>
+        {showTemplatesDrawer && canEdit && (
+          <motion.div
+            initial={{ opacity: 0, x: -12, scale: 0.96 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -8, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 480, damping: 32 }}
+            className="absolute left-18 top-1/2 -translate-y-1/2 z-40 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 space-y-2"
+          >
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-bold text-slate-800">
+              Tambahkan Template ke Kanvas
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowTemplatesDrawer(false)}
+              className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="space-y-1.5 max-h-80 overflow-y-auto">
+            {communityTemplates.length > 0 && (
+              <>
+                <p className="px-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4262ff]">
+                  Template Komunitas (Free & Paid)
+                </p>
+                {communityTemplates.map((ct) => {
+                  const unlocked = isCommunityTemplateUnlocked(ct);
+                  return (
+                    <button
+                      key={ct.id}
+                      type="button"
+                      onClick={() => void handleInsertCommunityTemplate(ct)}
+                      className="w-full text-left p-2 rounded-xl border border-slate-200/80 hover:border-[#4262ff] hover:bg-[#eef2ff]/40 transition flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <div
+                        style={{
+                          backgroundColor: ct.thumbnail_accent || "#f4f5f8",
+                        }}
+                        className="w-12 h-9 rounded-lg overflow-hidden border border-black/5 flex items-center justify-center shrink-0"
+                      >
+                        {ct.thumbnail_url ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={ct.thumbnail_url}
+                            alt={ct.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <LayoutTemplate className="w-4 h-4 text-[#4262ff]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {ct.title}
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 ${
+                              !ct.is_paid
+                                ? "bg-emerald-100 text-emerald-800"
+                                : unlocked
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-[#050038] text-[#ffd02f]"
+                            }`}
+                          >
+                            {!ct.is_paid
+                              ? "FREE"
+                              : unlocked
+                                ? "Unlocked"
+                                : formatRupiah(ct.price_idr)}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 truncate">
+                          oleh {ct.creator_name} • {ct.widget_count} item
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+                <div className="border-t border-slate-100 my-1.5" />
+                <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Template Resmi Memo
+                </p>
+              </>
+            )}
+            {BOARD_TEMPLATES.filter((t) => t.key !== "blank").map((tpl) => (
+              <button
+                key={tpl.key}
+                type="button"
+                onClick={() => void handleInsertTemplate(tpl.key)}
+                className="w-full text-left p-2.5 rounded-xl border border-slate-200/80 hover:border-indigo-400 hover:bg-indigo-50/40 transition flex items-start gap-2.5 cursor-pointer"
+              >
+                <span
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-lg shrink-0"
+                  style={{ backgroundColor: tpl.accent }}
+                >
+                  {tpl.badge}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {tpl.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 line-clamp-2">
+                    {tpl.description}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================
+          4. FLOATING SELECTION CONTEXT BAR (Appears above selected widget)
+         ======================================================================== */}
+      <AnimatePresence>
+        {canEdit && primarySelected && !editingWidgetId && presentingIndex === null && (
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 500, damping: 32 }}
+            className="absolute top-16 left-1/2 -translate-x-1/2 z-30 miro-popover rounded-[10px] px-2.5 py-1.5 flex items-center gap-2 text-xs"
+          >
+          {/* Miro Font Family Switcher */}
+          {(primarySelected.type === "sticky" ||
+            primarySelected.type === "shape" ||
+            primarySelected.type === "text") && (
+            <select
+              disabled={primarySelected.is_locked}
+              value={primarySelected.style.fontFamily || "sans"}
+              onChange={(e) =>
+                mutateSelectedWidgets("Change Font", (w) => ({
+                  ...w,
+                  style: {
+                    ...w.style,
+                    fontFamily: e.target.value as CanvasWidget["style"]["fontFamily"],
+                  },
+                }))
+              }
+              title="Font Family"
+              className="px-2 py-1 rounded-[6px] border border-[#e6e6e6] bg-white hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] focus:outline-none cursor-pointer"
+            >
+              <option value="sans">Noto / Open Sans</option>
+              <option value="display">Roobert Display</option>
+              <option value="hand">Handwritten</option>
+              <option value="mono">Monospace</option>
+            </select>
+          )}
+
+          {/* Color Swatches */}
+          {(primarySelected.type === "sticky" ||
+            primarySelected.type === "shape" ||
+            primarySelected.type === "frame") && (
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              {(primarySelected.type === "sticky"
+                ? STICKY_COLORS
+                : SHAPE_COLORS
+              )
+                .slice(0, 6)
+                .map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    disabled={primarySelected.is_locked}
+                    onClick={() =>
+                      mutateSelectedWidgets("Change Color", (w) => ({
+                        ...w,
+                        style: { ...w.style, fill: c },
+                      }))
+                    }
+                    className="w-5 h-5 rounded-full border border-slate-300 hover:scale-110 transition cursor-pointer"
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+            </div>
+          )}
+
+          {/* Shape Variant Switcher */}
+          {primarySelected.type === "shape" && (
+            <select
+              disabled={primarySelected.is_locked}
+              value={primarySelected.style.variant || "rounded"}
+              onChange={(e) =>
+                mutateSelectedWidgets("Change Shape", (w) => ({
+                  ...w,
+                  style: {
+                    ...w.style,
+                    variant: e.target.value as ShapeVariant,
+                  },
+                }))
+              }
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-semibold"
+            >
+              <option value="rounded">Rounded</option>
+              <option value="rect">Rectangle</option>
+              <option value="circle">Circle</option>
+              <option value="diamond">Diamond</option>
+              <option value="pill">Pill</option>
+            </select>
+          )}
+
+          {/* Connector Routing Switcher */}
+          {primarySelected.type === "connector" && (
+            <select
+              disabled={primarySelected.is_locked}
+              value={primarySelected.style.routing || "curved"}
+              onChange={(e) => {
+                const nextRouting = e.target.value as ConnectorRouting;
+                setConnectorRouting(nextRouting);
+                mutateSelectedWidgets("Connector Routing", (w) => ({
+                  ...w,
+                  style: { ...w.style, routing: nextRouting },
+                }));
+              }}
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-semibold"
+            >
+              <option value="curved">Curved</option>
+              <option value="elbow">Elbow (90°)</option>
+              <option value="straight">Straight</option>
+            </select>
+          )}
+
+          {/* Font Size - / + */}
+          {(primarySelected.type === "sticky" ||
+            primarySelected.type === "shape" ||
+            primarySelected.type === "text") && (
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <button
+                type="button"
+                disabled={primarySelected.is_locked}
+                onClick={() =>
+                  mutateSelectedWidgets("Font -", (w) => ({
+                    ...w,
+                    style: {
+                      ...w.style,
+                      fontSize: Math.max(11, (w.style.fontSize || 15) - 2),
+                    },
+                  }))
+                }
+                className="p-1 rounded hover:bg-slate-100 cursor-pointer"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="font-mono text-[11px] w-6 text-center">
+                {primarySelected.style.fontSize || 15}
+              </span>
+              <button
+                type="button"
+                disabled={primarySelected.is_locked}
+                onClick={() =>
+                  mutateSelectedWidgets("Font +", (w) => ({
+                    ...w,
+                    style: {
+                      ...w.style,
+                      fontSize: Math.min(48, (w.style.fontSize || 15) + 2),
+                    },
+                  }))
+                }
+                className="p-1 rounded hover:bg-slate-100 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          {/* Mind Map Quick Branching Controls (Tab / Enter) */}
+          {Boolean(primarySelected.style.mindMapNode) &&
+            !primarySelected.is_locked && (
+              <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleAddMindMapNode(primarySelected, "child")
+                  }
+                  title="Tambah Sub-cabang Mind Map (Tab)"
+                  className="px-2 py-1 rounded-[7px] bg-[#eef2ff] hover:bg-[#e1e8ff] text-[#4262ff] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <GitFork className="w-3.5 h-3.5" />
+                  <span>+ Cabang (Tab)</span>
+                </button>
+                {primarySelected.style.mindMapNode?.parentId !== null && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleAddMindMapNode(primarySelected, "sibling")
+                    }
+                    title="Tambah Cabang Sejajar (Enter)"
+                    className="px-2 py-1 rounded-[7px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                  >
+                    + Sejajar
+                  </button>
+                )}
+              </div>
+            )}
+
+          {/* Multi-Select Align, Distribute, Tidy Up & Group / Ungroup */}
+          {selectedIds.length >= 2 && (
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <button
+                type="button"
+                onClick={() => handleMultiAlign("tidy-grid")}
+                title="Tidy Up: Susun otomatis ke Grid rapi"
+                className="px-2.5 py-1 rounded-[7px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Tidy Up</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMultiAlign("left")}
+                title="Align Left"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <AlignStartVertical className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMultiAlign("center-h")}
+                title="Align Center Horizontally"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <AlignCenterVertical className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMultiAlign("top")}
+                title="Align Top"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <AlignStartHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMultiAlign("center-v")}
+                title="Align Middle Vertically"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <AlignCenterHorizontal className="w-3.5 h-3.5" />
+              </button>
+              {selectedIds.length >= 3 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("distribute-h")}
+                    title="Distribute Horizontally"
+                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+                  >
+                    <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("distribute-v")}
+                    title="Distribute Vertically"
+                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+                  >
+                    <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleGroupSelected}
+                title="Group Objects (Ctrl+G)"
+                className="px-2 py-1 rounded-lg hover:bg-indigo-50 text-indigo-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Group className="w-3.5 h-3.5" />
+                <span>Group</span>
+              </button>
+            </div>
+          )}
+
+          {hasGroupedInSelection && (
+            <button
+              type="button"
+              onClick={handleUngroupSelected}
+              title="Ungroup Objects (Ctrl+Shift+G)"
+              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Ungroup className="w-3.5 h-3.5" />
+              <span>Ungroup</span>
+            </button>
+          )}
+
+          {/* Present This Slide & Export Slide PDF when a Frame/Slide is selected */}
+          {primarySelected.type === "frame" && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleStartPresentation(primarySelected.id)}
+                title="Presentasikan Slide Ini"
+                className="px-2.5 py-1 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>Present Slide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleExportSingleFrame(primarySelected, "pdf")
+                }
+                title="Export Slide Ini ke PDF"
+                className="px-2 py-1 rounded-[7px] bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>PDF</span>
+              </button>
+            </>
+          )}
+
+          {/* Image Aspect Ratio Reset */}
+          {primarySelected.type === "image" &&
+            !primarySelected.is_locked &&
+            Boolean(primarySelected.style.naturalWidth) &&
+            Boolean(primarySelected.style.naturalHeight) && (
+              <button
+                type="button"
+                onClick={() =>
+                  mutateSelectedWidgets("Reset Image Ratio", (w) => {
+                    const nw = w.style.naturalWidth || w.width;
+                    const nh = w.style.naturalHeight || w.height;
+                    return {
+                      ...w,
+                      height: Math.max(48, Math.round(w.width * (nh / nw))),
+                    };
+                  })
+                }
+                title="Kembalikan rasio asli gambar"
+                className="px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+              >
+                Fit Ratio
+              </button>
+            )}
+
+          {/* Ask Sidekick AI Quick Context Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowSidekickPanel(true);
+              setSidekickExpandTick((t) => t + 1);
+            }}
+            title="Analisis atau kembangkan objek terpilih dengan Sidekick AI (Ctrl+J)"
+            className="px-2.5 py-1 rounded-[7px] bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Sidekick</span>
+          </button>
+
+          {/* Edit Text / Caption Quick Button */}
+          {!primarySelected.is_locked && primarySelected.type !== "pen" && (
+            <button
+              type="button"
+              onClick={() => startEditingWidget(primarySelected.id)}
+              title={
+                primarySelected.type === "image"
+                  ? "Tambah / Edit Caption Gambar (Double-Click / Enter)"
+                  : "Edit Teks (Double-Click / Enter)"
+              }
+              className="px-2 py-1 rounded-lg hover:bg-indigo-50 text-indigo-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>
+                {primarySelected.type === "image" ? "Caption" : "Edit"}
+              </span>
+            </button>
+          )}
+
+          {/* Copy (Ctrl+C) */}
+          <button
+            type="button"
+            onClick={handleCopySelected}
+            title="Copy ke Clipboard (Ctrl+C)"
+            className="px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+          >
+            Copy
+          </button>
+
+          {/* Duplicate (Ctrl+D) */}
+          <button
+            type="button"
+            onClick={handleDuplicateSelected}
+            title="Duplicate Langsung (Ctrl+D)"
+            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Lock / Unlock (Visitors cannot unlock per Miro permission model!) */}
+          <button
+            type="button"
+            disabled={primarySelected.is_locked && persona.isVisitor}
+            onClick={() =>
+              mutateSelectedWidgets("Toggle Lock", (w) => ({
+                ...w,
+                is_locked: !w.is_locked,
+              }))
+            }
+            title={
+              primarySelected.is_locked && persona.isVisitor
+                ? "Visitors tidak dapat membuka kunci objek"
+                : primarySelected.is_locked
+                  ? "Unlock"
+                  : "Lock"
+            }
+            className={`p-1.5 rounded-lg transition cursor-pointer ${
+              primarySelected.is_locked
+                ? "bg-amber-100 text-amber-800"
+                : "hover:bg-slate-100 text-slate-700"
+            } disabled:opacity-40`}
+          >
+            {primarySelected.is_locked ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <Unlock className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {/* Delete */}
+          {!primarySelected.is_locked && (
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              title="Delete (Del)"
+              className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================
+          5. INFINITE CANVAS INTERACTIVE SURFACE
+         ======================================================================== */}
+      <div
+        ref={viewportRef}
+        onPointerDown={handleSurfacePointerDown}
+        onPointerMove={handleSurfacePointerMove}
+        onPointerUp={handleSurfacePointerUp}
+        onContextMenu={(e) => handleOpenContextMenu(e)}
+        onDragOver={handleCanvasDragOver}
+        onDragLeave={handleCanvasDragLeave}
+        onDrop={handleCanvasDrop}
+        className={`memo-canvas-surface relative flex-1 overflow-hidden bg-[#f2f2f2] ${
+          spacePressed || activeTool === "hand"
+            ? "cursor-grab active:cursor-grabbing"
+            : activeTool === "select"
+              ? "cursor-default"
+              : "cursor-crosshair"
+        }`}
+      >
+        {/* Drag-and-Drop Image Visual Overlay */}
+        {isDraggingImageOver && (
+          <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#4262ff] bg-[#4262ff]/8 pointer-events-none flex items-center justify-center">
+            <div className="px-5 py-3 rounded-xl miro-popover flex items-center gap-2.5 text-sm font-semibold text-[#4262ff]">
+              <ImagePlus className="w-5 h-5" />
+              <span>Lepaskan gambar di sini untuk ditempel ke board</span>
+            </div>
+          </div>
+        )}
+
+        {/* Clipboard / Image Paste Status Toast */}
+        <AnimatePresence>
+          {clipboardToast && (
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.95 }}
+              transition={{ type: "spring", stiffness: 480, damping: 30 }}
+              className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-[8px] bg-[#1c1c1e] text-white text-xs font-medium shadow-xl pointer-events-none flex items-center gap-2"
+            >
+              <span>{clipboardToast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {/* Vector Infinite Grid / Dot Background Pattern (Miro #f2f2f2 + Crisp Zoom-Adaptive Grid/Dots) */}
+        {board.background_style !== "blank" && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none">
+            <defs>
+              <pattern
+                ref={bgPatternRef}
+                id="memo-world-grid-pattern"
+                width={board.background_style === "grid" ? 48 : 24}
+                height={board.background_style === "grid" ? 48 : 24}
+                patternUnits="userSpaceOnUse"
+                patternTransform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}
+              >
+                {board.background_style === "grid" ? (
+                  <path
+                    ref={bgGridPathRef}
+                    d="M 48 0 L 0 0 0 48"
+                    fill="none"
+                    stroke="rgba(5, 0, 56, 0.09)"
+                    strokeWidth={1 / Math.max(0.18, Math.min(2.5, camera.zoom))}
+                  />
+                ) : (
+                  <circle
+                    ref={bgDotCircleRef}
+                    cx={12}
+                    cy={12}
+                    r={1.25 / Math.max(0.32, Math.min(2, Math.sqrt(camera.zoom)))}
+                    fill="rgba(5, 0, 56, 0.22)"
+                  />
+                )}
+              </pattern>
+            </defs>
+            <rect
+              width="100%"
+              height="100%"
+              fill="url(#memo-world-grid-pattern)"
+            />
+          </svg>
+        )}
+
+        {/* World Coordinate Transform Layer (GPU-Composited, Imperatively Driven During Pan) */}
+        <div
+          ref={worldLayerRef}
+          className="absolute left-0 top-0 origin-top-left"
+          style={{
+            willChange: "transform",
+            backfaceVisibility: "hidden",
+          }}
+        >
+          {/* A. FRAMES, STICKIES, SHAPES, TEXT WIDGETS */}
+          {culledWidgets.map((w) => {
+            if (w.type === "connector" || w.type === "pen") return null;
+
+            const isSelected = selectedIds.includes(w.id);
+            const isEditing = editingWidgetId === w.id;
+            const peerSel = peerSelectionByWidget.get(w.id);
+
+            // Private Mode masking: hide text on sticky notes created by OTHER collaborators!
+            const isMaskedByPrivateMode =
+              board.private_mode_active &&
+              w.type === "sticky" &&
+              w.author_name !== persona.name &&
+              (w.created_by ? w.created_by !== persona.userId : true);
+
+            if (w.type === "frame") {
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 30, mass: 0.75 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                  }}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    height: w.height,
+                    backgroundColor: w.style.fill || "#ffffff",
+                    borderColor: isSelected
+                      ? "#4262ff"
+                      : peerSel
+                        ? peerSel.color
+                        : w.style.stroke || "#d8d8dc",
+                  }}
+                  className="absolute rounded-[8px] border-[1.5px] shadow-2xs transition-shadow"
+                >
+                  {/* Frame Header Title above Top-Left Corner */}
+                  <div className="absolute -top-7 left-0 flex items-center gap-2">
+                    {isEditing ? (
+                      <input
+                        ref={(el) => {
+                          activeEditorRef.current = el;
+                        }}
+                        type="text"
+                        autoFocus
+                        value={w.content}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          handleWidgetTextChange(w.id, e.target.value)
+                        }
+                        onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter" || e.key === "Escape") {
+                            handleWidgetTextCommit(w.id);
+                          }
+                        }}
+                        className="px-2 py-0.5 text-xs font-semibold bg-white border border-[#4262ff] rounded shadow-xs focus:outline-none select-text cursor-text"
+                      />
+                    ) : (
+                      <span
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                        }}
+                        className="text-xs font-semibold text-[#656b81] hover:text-[#1c1c1e] px-1 py-0.5 rounded cursor-pointer"
+                      >
+                        {w.content || "Frame"}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStartPresentation(w.id);
+                      }}
+                      title="Presentasikan Slide ini"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[10px] font-semibold transition cursor-pointer ${
+                        isSelected
+                          ? "bg-[#4262ff] text-white shadow-xs"
+                          : "bg-white/95 text-[#656b81] hover:bg-[#e8ecff] hover:text-[#4262ff] border border-[#e6e6e6]"
+                      }`}
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      Present
+                    </button>
+                    {w.is_locked && (
+                      <Lock className="w-3 h-3 text-amber-600" />
+                    )}
+                  </div>
+
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
+            if (w.type === "sticky") {
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.88 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (canEdit && !w.is_locked && !isMaskedByPrivateMode) {
+                      startEditingWidget(w.id);
+                    }
+                  }}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    height: w.height,
+                    backgroundColor: w.style.fill || "#fff9b1",
+                    color: w.style.textColor || "#1c1c1e",
+                    fontSize: w.style.fontSize || 15,
+                    fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
+                    outline: isSelected
+                      ? "2px solid #4262ff"
+                      : peerSel
+                        ? `2px solid ${peerSel.color}`
+                        : "1px solid rgba(5, 0, 56, 0.06)",
+                  }}
+                  className="absolute rounded-[4px] miro-sticky-shadow p-4 flex flex-col justify-between group"
+                >
+                  {isMaskedByPrivateMode ? (
+                    <div className="flex-1 flex flex-col items-center justify-center text-center opacity-60 gap-1">
+                      <EyeOff className="w-5 h-5" />
+                      <span className="text-xs font-semibold">
+                        Tersembunyi (Private Mode)
+                      </span>
+                    </div>
+                  ) : isEditing ? (
+                    <textarea
+                      ref={(el) => {
+                        activeEditorRef.current = el;
+                      }}
+                      autoFocus
+                      value={w.content}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        handleWidgetTextChange(
+                          w.id,
+                          e.target.value,
+                          e.currentTarget.scrollHeight
+                        )
+                      }
+                      onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Escape") handleWidgetTextCommit(w.id);
+                      }}
+                      placeholder="Ketik ide..."
+                      className="w-full h-full bg-transparent resize-none focus:outline-none leading-snug font-medium select-text cursor-text"
+                    />
+                  ) : (
+                    <div className="whitespace-pre-wrap break-words leading-snug font-medium overflow-hidden flex-1">
+                      {w.content || (
+                        <span className="opacity-40">
+                          Klik 2x untuk mengetik...
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Sticky Footer: Author + Voting Reaction */}
+                  <div className="pt-2 flex items-center justify-between text-[10px] opacity-75">
+                    <span className="truncate font-semibold max-w-[110px]">
+                      {isMaskedByPrivateMode ? "Anonim" : w.author_name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => handleVoteSticky(w, e)}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full transition cursor-pointer ${
+                        (w.style.votes ?? 0) > 0
+                          ? "bg-slate-900/15 font-bold opacity-100"
+                          : "opacity-0 group-hover:opacity-100 hover:bg-slate-900/10"
+                      }`}
+                    >
+                      <ThumbsUp className="w-2.5 h-2.5" />
+                      <span>{w.style.votes ?? 0}</span>
+                    </button>
+                  </div>
+
+                  {activeTool === "connector" && <AnchorDots widget={w} />}
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
+            if (w.type === "shape") {
+              const variant = w.style.variant || "rounded";
+              const fill = w.style.fill || "#e8ecff";
+              const stroke = w.style.stroke || "#4262ff";
+              const sw = w.style.strokeWidth ?? 2;
+
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.88 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                  }}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    height: w.height,
+                    outline: isSelected
+                      ? "2px solid #4262ff"
+                      : peerSel
+                        ? `2px solid ${peerSel.color}`
+                        : undefined,
+                    outlineOffset: 4,
+                  }}
+                  className="absolute flex items-center justify-center"
+                >
+                  {/* SVG Backing for crisp Circle / Diamond / Rect / Pill */}
+                  <svg
+                    width={w.width}
+                    height={w.height}
+                    className="absolute inset-0 pointer-events-none"
+                  >
+                    {variant === "circle" ? (
+                      <ellipse
+                        cx={w.width / 2}
+                        cy={w.height / 2}
+                        rx={Math.max(4, w.width / 2 - sw)}
+                        ry={Math.max(4, w.height / 2 - sw)}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={sw}
+                      />
+                    ) : variant === "diamond" ? (
+                      <polygon
+                        points={`${w.width / 2},${sw} ${w.width - sw},${w.height / 2} ${w.width / 2},${w.height - sw} ${sw},${w.height / 2}`}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={sw}
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <rect
+                        x={sw / 2}
+                        y={sw / 2}
+                        width={Math.max(4, w.width - sw)}
+                        height={Math.max(4, w.height - sw)}
+                        rx={
+                          variant === "pill"
+                            ? Math.min(w.width, w.height) / 2
+                            : variant === "rounded"
+                              ? 16
+                              : 4
+                        }
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={sw}
+                      />
+                    )}
+                  </svg>
+
+                  <div
+                    className="relative z-10 w-full px-5 py-3 font-medium leading-relaxed"
+                    style={{
+                      color: w.style.textColor || "#1c1c1e",
+                      fontSize: w.style.fontSize || 15,
+                      fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
+                      textAlign: w.style.textAlign || "center",
+                    }}
+                  >
+                    {isEditing ? (
+                      <div className="grid w-full">
+                        <div
+                          aria-hidden="true"
+                          className="[grid-area:1/1/2/2] invisible whitespace-pre-wrap break-words pointer-events-none"
+                        >
+                          {(w.content || "Label...") + "\n"}
+                        </div>
+                        <textarea
+                          ref={(el) => {
+                            activeEditorRef.current = el;
+                          }}
+                          autoFocus
+                          value={w.content}
+                          style={{ textAlign: w.style.textAlign || "center" }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            handleWidgetTextChange(
+                              w.id,
+                              e.target.value,
+                              e.currentTarget.scrollHeight
+                            )
+                          }
+                          onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Escape") {
+                              handleWidgetTextCommit(w.id);
+                              return;
+                            }
+                            if (w.style.mindMapNode && e.key === "Tab") {
+                              e.preventDefault();
+                              handleWidgetTextCommit(w.id);
+                              void handleAddMindMapNode(w, "child");
+                              return;
+                            }
+                            if (
+                              w.style.mindMapNode &&
+                              e.key === "Enter" &&
+                              !e.shiftKey
+                            ) {
+                              e.preventDefault();
+                              handleWidgetTextCommit(w.id);
+                              void handleAddMindMapNode(w, "sibling");
+                            }
+                          }}
+                          placeholder="Label..."
+                          className="[grid-area:1/1/2/2] w-full h-full overflow-hidden bg-transparent p-0 m-0 font-[inherit] leading-[inherit] resize-none focus:outline-none select-text cursor-text"
+                        />
+                      </div>
+                    ) : (
+                      <div className="whitespace-pre-wrap break-words">
+                        {w.content}
+                      </div>
+                    )}
+                  </div>
+
+                  {activeTool === "connector" && <AnchorDots widget={w} />}
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
+            if (w.type === "text") {
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.7 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                  }}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    minHeight: 36,
+                    color: w.style.textColor || "#1c1c1e",
+                    fontSize: w.style.fontSize || 22,
+                    fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
+                    outline: isSelected
+                      ? "1.5px solid #4262ff"
+                      : peerSel
+                        ? `1.5px solid ${peerSel.color}`
+                        : undefined,
+                  }}
+                  className="absolute p-1.5 rounded-[4px] font-semibold leading-relaxed"
+                >
+                  {isEditing ? (
+                    <div className="grid w-full min-h-[32px]">
+                      <div
+                        aria-hidden="true"
+                        className="[grid-area:1/1/2/2] invisible whitespace-pre-wrap break-words pointer-events-none"
+                      >
+                        {(w.content || "Ketik teks...") + "\n"}
+                      </div>
+                      <textarea
+                        ref={(el) => {
+                          activeEditorRef.current = el;
+                        }}
+                        autoFocus
+                        value={w.content}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          handleWidgetTextChange(
+                            w.id,
+                            e.target.value,
+                            e.currentTarget.scrollHeight
+                          )
+                        }
+                        onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Escape") handleWidgetTextCommit(w.id);
+                        }}
+                        placeholder="Ketik teks..."
+                        className="[grid-area:1/1/2/2] w-full h-full overflow-hidden bg-transparent p-0 m-0 font-[inherit] leading-[inherit] resize-none focus:outline-none select-text cursor-text"
+                      />
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap break-words min-h-[32px]">
+                      {w.content || (
+                        <span className="opacity-40 font-normal">
+                          Klik 2x untuk ketik teks...
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
+            if (w.type === "image") {
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 440, damping: 28, mass: 0.75 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                  }}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    height: w.height,
+                    outline: isSelected
+                      ? "2.5px solid #4f46e5"
+                      : peerSel
+                        ? `2.5px solid ${peerSel.color}`
+                        : "1px solid rgba(15,23,42,0.1)",
+                  }}
+                  className="absolute rounded-xl shadow-md bg-white/80 overflow-visible group"
+                >
+                  <div className="relative w-full h-full rounded-xl overflow-hidden bg-slate-100">
+                    {w.style.imageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={w.style.imageUrl}
+                        alt={w.content || "Board image"}
+                        draggable={false}
+                        className="w-full h-full object-cover select-none pointer-events-none"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                        Gambar tidak tersedia
+                      </div>
+                    )}
+
+                    {w.style.uploading && (
+                      <div className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-slate-900/80 text-white text-[10px] font-semibold flex items-center gap-1.5 backdrop-blur-xs">
+                        <Loader2 className="w-3 h-3 animate-spin text-indigo-300" />
+                        <span>Menyimpan...</span>
+                      </div>
+                    )}
+
+                    {w.is_locked && (
+                      <div className="absolute top-2 left-2 p-1 rounded-lg bg-amber-100/90 text-amber-800 shadow-2xs">
+                        <Lock className="w-3 h-3" />
+                      </div>
+                    )}
+
+                    {(isEditing || Boolean(w.content)) && (
+                      <div className="absolute inset-x-0 bottom-0 bg-slate-950/75 backdrop-blur-xs px-2.5 py-1.5 text-white">
+                        {isEditing ? (
+                          <input
+                            ref={(el) => {
+                              activeEditorRef.current = el;
+                            }}
+                            type="text"
+                            autoFocus
+                            value={w.content}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              handleWidgetTextChange(w.id, e.target.value)
+                            }
+                            onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === "Enter" || e.key === "Escape") {
+                                handleWidgetTextCommit(w.id);
+                              }
+                            }}
+                            placeholder="Tulis keterangan gambar..."
+                            className="w-full bg-transparent text-xs font-medium text-white placeholder:text-slate-300 focus:outline-none select-text cursor-text"
+                          />
+                        ) : (
+                          <p className="text-xs font-medium truncate">
+                            {w.content}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {activeTool === "connector" && <AnchorDots widget={w} />}
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
+            // Structured Miro Formats (table, kanban, doc, prototype, timeline, matrix, journey, engage, talktrack, flow)
+            return (
+              <motion.div
+                key={w.id}
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ type: "spring", stiffness: 440, damping: 30, mass: 0.75 }}
+                style={{
+                  transformOrigin: `${w.x + w.width / 2}px ${w.y + w.height / 2}px`,
+                }}
+              >
+                <FormatWidgetRenderer
+                  widget={w}
+                  canEdit={canEdit}
+                  isSelected={isSelected}
+                  peerSelectionColor={peerSel?.color}
+                  isPlayingTalktrack={playingTalktrackId === w.id}
+                  onPointerDownHeader={handleWidgetPointerDown}
+                  onUpdateWidget={handleInlineFormatPatch}
+                  onRunFlowNode={(fw) => void handleRunFlowNode(fw)}
+                  onTogglePlayTalktrack={handleTogglePlayTalktrack}
+                  renderAnchors={() =>
+                    activeTool === "connector" ? <AnchorDots widget={w} /> : null
+                  }
+                  renderResizeHandle={() =>
+                    isSelected && canEdit && !w.is_locked ? (
+                      <ResizeHandle
+                        onPointerDown={(e) => handleResizePointerDown(e, w)}
+                      />
+                    ) : null
+                  }
+                />
+              </motion.div>
+            );
+          })}
+
+          {/* B. VECTOR OVERLAY LAYER: SMART CONNECTORS & FREEHAND PEN STROKES */}
+          <svg
+            style={{
+              left: vectorLayerBounds.x,
+              top: vectorLayerBounds.y,
+            }}
+            width={vectorLayerBounds.width}
+            height={vectorLayerBounds.height}
+            viewBox={`${vectorLayerBounds.x} ${vectorLayerBounds.y} ${vectorLayerBounds.width} ${vectorLayerBounds.height}`}
+            className="absolute pointer-events-none"
+          >
+            <defs>
+              <marker
+                id="canvas-arrowhead"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="context-stroke" />
+              </marker>
+            </defs>
+
+            {culledWidgets.map((w) => {
+              const isSelected = selectedIds.includes(w.id);
+
+              if (w.type === "connector") {
+                const { start, end } = resolveConnectorEndpoints(w, widgetMap);
+                const { path, midX, midY } = buildConnectorSvgPath(
+                  start,
+                  end,
+                  w.style.routing || "curved"
+                );
+                const stroke = isSelected
+                  ? "#4f46e5"
+                  : w.style.stroke || "#475569";
+
+                return (
+                  <motion.g
+                    key={w.id}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.24, ease: "easeOut" }}
+                    className="pointer-events-auto cursor-pointer"
+                  >
+                    {/* Invisible wider hit-target path */}
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={16}
+                      onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                      onContextMenu={(e) => handleOpenContextMenu(e, w)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (canEdit && !w.is_locked) startEditingWidget(w.id);
+                      }}
+                    />
+                    <motion.path
+                      d={path}
+                      initial={{ pathLength: 0, opacity: 0 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={
+                        isSelected
+                          ? (w.style.strokeWidth || 2.5) + 1
+                          : w.style.strokeWidth || 2.5
+                      }
+                      markerEnd={
+                        w.style.endArrow === false
+                          ? undefined
+                          : "url(#canvas-arrowhead)"
+                      }
+                      className="pointer-events-none"
+                    />
+                    {(w.content || editingWidgetId === w.id) && (
+                      <foreignObject
+                        x={midX - 65}
+                        y={midY - 16}
+                        width={130}
+                        height={32}
+                      >
+                        <div className="w-full h-full flex items-center justify-center">
+                          {editingWidgetId === w.id ? (
+                            <input
+                              ref={(el) => {
+                                activeEditorRef.current = el;
+                              }}
+                              type="text"
+                              autoFocus
+                              value={w.content}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onChange={(e) =>
+                                handleWidgetTextChange(w.id, e.target.value)
+                              }
+                              onBlur={(e) => handleWidgetTextBlur(w.id, e)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Enter" || e.key === "Escape") {
+                                  handleWidgetTextCommit(w.id);
+                                }
+                              }}
+                              className="w-28 px-2 py-0.5 text-[11px] text-center bg-white border border-indigo-500 rounded-md shadow-xs focus:outline-none select-text cursor-text"
+                            />
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-slate-300 text-[11px] font-semibold text-slate-700 shadow-2xs">
+                              {w.content}
+                            </span>
+                          )}
+                        </div>
+                      </foreignObject>
+                    )}
+                  </motion.g>
+                );
+              }
+
+              if (
+                w.type === "pen" &&
+                w.style.points &&
+                w.style.points.length > 0
+              ) {
+                const d = w.style.points
+                  .map(
+                    (pt, idx) =>
+                      `${idx === 0 ? "M" : "L"} ${w.x + pt[0]} ${w.y + pt[1]}`
+                  )
+                  .join(" ");
+                return (
+                  <g key={w.id} className="pointer-events-auto cursor-pointer">
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                      onContextMenu={(e) => handleOpenContextMenu(e, w)}
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={
+                        isSelected ? "#4f46e5" : w.style.stroke || "#0f172a"
+                      }
+                      strokeWidth={w.style.strokeWidth || 3}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pointer-events-none"
+                    />
+                  </g>
+                );
+              }
+
+              return null;
+            })}
+          </svg>
+
+          {/* B2. REAL-TIME SMART ALIGNMENT GUIDES (Miro Snap-to-Object Pink Guides) */}
+          {smartGuides.map((g, idx) => (
+            <div
+              key={`${g.axis}-${g.position}-${idx}`}
+              style={{
+                left: g.axis === "vertical" ? g.position : g.start,
+                top: g.axis === "vertical" ? g.start : g.position,
+                width:
+                  g.axis === "vertical" ? 0 : Math.max(1, g.end - g.start),
+                height:
+                  g.axis === "vertical" ? Math.max(1, g.end - g.start) : 0,
+                borderLeftWidth:
+                  g.axis === "vertical"
+                    ? 1.5 / Math.max(0.25, camera.zoom)
+                    : 0,
+                borderTopWidth:
+                  g.axis === "horizontal"
+                    ? 1.5 / Math.max(0.25, camera.zoom)
+                    : 0,
+                borderColor: "#ff007a",
+              }}
+              className="absolute border-dashed pointer-events-none z-50"
+            />
+          ))}
+
+          {/* C. COORDINATE-PINNED COMMENT THREAD PINS */}
+          {rootComments.map((comment, idx) => {
+            const isOpen = activeCommentId === comment.id;
+            const threadReplies = comments.filter(
+              (c) => c.parent_id === comment.id
+            );
+            return (
+              <div
+                key={comment.id}
+                style={{ left: comment.x, top: comment.y }}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute -translate-x-1/2 -translate-y-full z-20"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveCommentId(isOpen ? null : comment.id)
+                  }
+                  style={{ backgroundColor: comment.author_color }}
+                  className="w-7 h-7 rounded-full rounded-bl-xs text-white text-xs font-bold shadow-md ring-2 ring-white flex items-center justify-center hover:scale-110 transition cursor-pointer"
+                >
+                  {idx + 1}
+                </button>
+
+                {isOpen && (
+                  <div className="mt-2 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3.5 text-xs space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                      <span className="font-bold text-slate-900 truncate">
+                        {comment.author_name}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {canComment && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleToggleResolveComment(comment)
+                            }
+                            title="Resolve Thread"
+                            className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold cursor-pointer"
+                          >
+                            Resolve ✓
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveCommentId(null)}
+                          className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {comment.content !== "Tulis komentar..." && (
+                      <p className="text-slate-700 leading-relaxed">
+                        {comment.content}
+                      </p>
+                    )}
+
+                    {threadReplies.map((rep) => (
+                      <div
+                        key={rep.id}
+                        className="pl-2.5 border-l-2 border-slate-200 space-y-0.5"
+                      >
+                        <p className="font-bold text-[11px] text-slate-800">
+                          {rep.author_name}
+                        </p>
+                        <p className="text-slate-600">{rep.content}</p>
+                      </div>
+                    ))}
+
+                    {canComment && (
+                      <div className="space-y-1.5 pt-1">
+                        {knownCollaborators.filter(
+                          (col) => col.id !== persona.userId
+                        ).length > 0 && (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-[10px] font-semibold text-slate-400">
+                              Mention:
+                            </span>
+                            {knownCollaborators
+                              .filter((col) => col.id !== persona.userId)
+                              .slice(0, 5)
+                              .map((col) => (
+                                <button
+                                  key={col.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setReplyText((prev) =>
+                                      `${prev ? `${prev.trimEnd()} ` : ""}@${col.handle} `
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded-md bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#4262ff] text-[10px] font-semibold cursor-pointer"
+                                >
+                                  @{col.handle}
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                        <form
+                          onSubmit={(e) =>
+                            void handleAddCommentReply(comment, e)
+                          }
+                          className="flex gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder={
+                              comment.content === "Tulis komentar..."
+                                ? "Tulis komentar... (ketik @nama)"
+                                : "Balas atau @mention..."
+                            }
+                            className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-semibold cursor-pointer"
+                          >
+                            Kirim
+                          </button>
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* D. LASSO MULTI-SELECTION BOX */}
+          {lassoRect && (
+            <div
+              style={{
+                left: lassoRect.x,
+                top: lassoRect.y,
+                width: lassoRect.width,
+                height: lassoRect.height,
+              }}
+              className="absolute border border-indigo-500 bg-indigo-500/10 rounded-sm pointer-events-none"
+            />
+          )}
+
+          {/* E. LIVE MULTIPLAYER CURSORS */}
+          {peerList.map((peer) => {
+            if (peer.cursorX === null || peer.cursorY === null) return null;
+            return (
+              <div
+                key={peer.clientId}
+                style={{
+                  transform: `translate3d(${peer.cursorX}px, ${peer.cursorY}px, 0) scale(${1 / camera.zoom})`,
+                  transformOrigin: "0 0",
+                }}
+                className="absolute left-0 top-0 pointer-events-none transition-transform duration-75 z-30"
+              >
+                <MousePointer2
+                  className="w-4 h-4 -rotate-12 drop-shadow-xs"
+                  style={{ color: peer.color, fill: peer.color }}
+                />
+                <span
+                  style={{ backgroundColor: peer.color }}
+                  className="ml-3 -mt-1 inline-block px-2 py-0.5 rounded-full text-white text-[10px] font-bold whitespace-nowrap shadow"
+                >
+                  {peer.name}
+                  {peer.isVisitor ? " (Visitor)" : ""}
+                </span>
+              </div>
+            );
+          })}
+
+          {/* F. LIVE MIRO AI SIDEKICK CURSOR (✦ Generating... -> ✦ Done!) */}
+          <AnimatePresence>
+            {aiCursor && (
+              <motion.div
+                key="memo-ai-board-cursor"
+                initial={{
+                  opacity: 0,
+                  x: aiCursor.x,
+                  y: aiCursor.y,
+                  scale: 0.75 / camera.zoom,
+                }}
+                animate={{
+                  opacity: 1,
+                  x: aiCursor.x,
+                  y: aiCursor.y,
+                  scale: 1 / camera.zoom,
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.8 / camera.zoom,
+                }}
+                transition={{
+                  x: { type: "spring", stiffness: 320, damping: 28 },
+                  y: { type: "spring", stiffness: 320, damping: 28 },
+                  opacity: { duration: 0.18 },
+                  scale: { type: "spring", stiffness: 420, damping: 26 },
+                }}
+                style={{ transformOrigin: "0 0" }}
+                className="absolute left-0 top-0 pointer-events-none z-40"
+              >
+                {/* Crisp Black Miro Cursor Pointer Arrow */}
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]"
+                >
+                  <path
+                    d="M2.2 1.8L13.8 6.5L8.4 8.6L6.3 14L2.2 1.8Z"
+                    fill="#1c1c1e"
+                    stroke="#ffffff"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+
+                {/* Signature Yellow Miro AI Badge ("✦ Generating..." / "✦ Done!") */}
+                <div className="ml-3 -mt-0.5 inline-flex items-center gap-1.5 px-2.5 py-[3px] rounded-full bg-[#ffd633] border border-[#e5be1f] text-[#1c1c1e] text-[12px] font-semibold whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.14)]">
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    className={
+                      aiCursor.status !== "done" ? "animate-spin" : ""
+                    }
+                  >
+                    <path
+                      d="M8 1C8.5 5.2 10.8 7.5 15 8C10.8 8.5 8.5 10.8 8 15C7.5 10.8 5.2 8.5 1 8C5.2 7.5 7.5 5.2 8 1Z"
+                      fill="#1c1c1e"
+                    />
+                  </svg>
+                  <span>{aiCursor.label}</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {/* ========================================================================
+          6. BOTTOM-RIGHT NAVIGATION HUD: FRAMES, COMMENTS, MINIMAP & ZOOM
+         ======================================================================== */}
+      <div className="absolute right-3 bottom-3 z-30 flex flex-col items-end gap-2">
+        {/* Frames Quick-Jump Drawer */}
+        {showFramesPanel && (
+          <div className="w-64 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800">
+                Frames ({frames.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFramesPanel(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {frames.length === 0 ? (
+              <p className="text-[11px] text-slate-500 py-2">
+                Gunakan tool Frame (F) untuk membuat area slide atau pengelompokan.
+              </p>
+            ) : (
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {frames.map((f, i) => (
+                  <div
+                    key={f.id}
+                    className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl hover:bg-indigo-50 text-xs font-medium text-slate-700"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => focusWidgetOnMount(f.id)}
+                      className="flex-1 text-left truncate cursor-pointer"
+                    >
+                      {i + 1}. {f.content || "Untitled Frame"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartPresentation(f.id)}
+                      title="Presentasikan Slide ini"
+                      className="px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-600 text-indigo-700 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      Present
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Comments List Drawer */}
+        {showCommentsPanel && (
+          <div className="w-64 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800">
+                Open Comments ({rootComments.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCommentsPanel(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {rootComments.length === 0 ? (
+              <p className="text-[11px] text-slate-500 py-2">
+                Belum ada komentar aktif di board ini.
+              </p>
+            ) : (
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {rootComments.map((c, idx) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      const el = viewportRef.current;
+                      if (el) {
+                        setCamera((prev) => ({
+                          ...prev,
+                          x: el.clientWidth / 2 - c.x * prev.zoom,
+                          y: el.clientHeight / 2 - c.y * prev.zoom,
+                        }));
+                      }
+                      setActiveCommentId(c.id);
+                    }}
+                    className="w-full text-left p-2 rounded-xl hover:bg-slate-100 text-xs cursor-pointer"
+                  >
+                    <p className="font-bold text-slate-800">
+                      #{idx + 1} {c.author_name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {c.content}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Interactive Minimap (Toggled from Miro Bottom-Right Overview Bar) */}
+        {!embedViewOnly && showMinimap && widgets.length > 0 && (
+          <Minimap
+            widgets={widgets}
+            camera={camera}
+            viewportSize={viewportSize}
+            onJump={(worldX, worldY) =>
+              setCamera((prev) => ({
+                ...prev,
+                x: viewportSize.width / 2 - worldX * prev.zoom,
+                y: viewportSize.height / 2 - worldY * prev.zoom,
+              }))
+            }
+          />
+        )}
+
+        {/* Bottom-Right Miro Zoom & Overview Island */}
+        <div className="miro-island rounded-[10px] h-10 px-1.5 flex items-center gap-0.5 text-xs">
+          {!embedViewOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowMinimap((o) => !o)}
+                title="Board overview / Minimap"
+                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                  showMinimap
+                    ? "bg-[#e8ecff] text-[#4262ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <MapPinIcon className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFramesPanel((o) => !o)}
+                title="Frames & Slides"
+                className={`h-8 px-2.5 rounded-[7px] font-medium transition cursor-pointer ${
+                  showFramesPanel
+                    ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                Frames ({frames.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCommentsPanel((o) => !o)}
+                title="Comments"
+                className={`h-8 px-2 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                  showCommentsPanel
+                    ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <MessageCircleMore className="w-4 h-4" />
+                <span>{rootComments.length}</span>
+              </button>
+              <div className="h-4 w-px bg-[#e6e6e6] mx-1" />
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              setCamera((c) => ({ ...c, zoom: Math.max(0.15, c.zoom / 1.2) }))
+            }
+            title="Zoom out"
+            className="w-8 h-8 rounded-[7px] flex items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCamera((c) => ({ ...c, zoom: 1 }))}
+            title="Reset Zoom 100%"
+            className="h-8 px-2 rounded-[7px] hover:bg-[#f2f2f3] font-semibold text-[12px] text-[#1c1c1e] min-w-[48px] text-center cursor-pointer"
+          >
+            {Math.round(camera.zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setCamera((c) => ({ ...c, zoom: Math.min(3.5, c.zoom * 1.2) }))
+            }
+            title="Zoom in"
+            className="w-8 h-8 rounded-[7px] flex items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleFitToScreen}
+            title="Fit to screen"
+            className="w-8 h-8 rounded-[7px] flex items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Miro AI Sidekick Chat & Prompt Dock */}
+      {showSidekickPanel && !embedViewOnly && presentingIndex === null && (
+        <AiSidekickPanel
+          boardId={board.id}
+          boardTitle={board.title}
+          userName={persona.name}
+          allWidgets={widgets}
+          selectedIds={selectedIds}
+          canEdit={canEdit}
+          forceExpandTick={sidekickExpandTick}
+          externalPromptRequest={sidekickExternalRequest}
+          onConsumeExternalRequest={() => setSidekickExternalRequest(null)}
+          onAiGenerationStart={handleAiGenerationStart}
+          onAiGenerationEnd={handleAiGenerationEnd}
+          onDropArtifactToCanvas={handleDropSidekickArtifactToCanvas}
+          onFocusWidgets={handleFocusSidekickWidgets}
+          onClose={() => setShowSidekickPanel(false)}
+        />
+      )}
+
+      {/* Right-Click Board & Widget Context Menu */}
+      <AnimatePresence>
+        {contextMenu && presentingIndex === null && (
+          <BoardContextMenu
+            screenX={contextMenu.screenX}
+            screenY={contextMenu.screenY}
+            worldX={contextMenu.worldX}
+            worldY={contextMenu.worldY}
+            targetWidget={
+              contextMenu.targetWidgetId
+                ? widgetMap.get(contextMenu.targetWidgetId) ?? null
+                : null
+            }
+            selectedCount={selectedIds.length}
+            totalWidgetsCount={widgets.length}
+            framesCount={frames.length}
+            canEdit={canEdit}
+            canComment={canComment}
+            isVisitor={persona.isVisitor}
+            hasCopiedItems={hasCopiedItems}
+            backgroundStyle={board.background_style}
+            onClose={() => setContextMenu(null)}
+            onPasteAt={(wx, wy) => void handleContextPasteAt(wx, wy)}
+            onCreateStickyAt={handleQuickCreateStickyAt}
+            onCreateTextAt={handleQuickCreateTextAt}
+            onCreateShapeAt={handleQuickCreateShapeAt}
+            onCreateSlideFrameAt={handleQuickCreateSlideFrameAt}
+            onUploadImageAt={(wx, wy) => {
+              pendingUploadWorldRef.current = { x: wx, y: wy };
+              imageInputRef.current?.click();
+            }}
+            onCreateFormatAt={(cat, preset, wx, wy) =>
+              void handleQuickCreateFormatAt(cat, preset, wx, wy)
+            }
+            onCreateCommentAt={(wx, wy) => void handleCreateCommentPin(wx, wy)}
+            onEditWidget={(wId) => startEditingWidget(wId)}
+            onQuickColorChange={(fill) =>
+              mutateSelectedWidgets("Change Color", (w) => ({
+                ...w,
+                style: { ...w.style, fill },
+              }))
+            }
+            onVoteSticky={(w) => handleVoteSticky(w)}
+            onFitImageRatio={() =>
+              mutateSelectedWidgets("Reset Image Ratio", (w) => {
+                const nw = w.style.naturalWidth || w.width;
+                const nh = w.style.naturalHeight || w.height;
+                return {
+                  ...w,
+                  height: Math.max(48, Math.round(w.width * (nh / nw))),
+                };
+              })
+            }
+            onPresentFrame={(frameId) => handleStartPresentation(frameId)}
+            onTogglePlayTalktrack={handleTogglePlayTalktrack}
+            onRunFlowNode={(fw) => void handleRunFlowNode(fw)}
+            onCopy={handleCopySelected}
+            onCut={handleCutSelected}
+            onDuplicate={handleDuplicateSelected}
+            onCopyWidgetLink={handleCopyWidgetLink}
+            onBringToFront={handleBringSelectedToFront}
+            onSendToBack={handleSendSelectedToBack}
+            onToggleLock={() =>
+              mutateSelectedWidgets("Toggle Lock", (w) => ({
+                ...w,
+                is_locked: !w.is_locked,
+              }))
+            }
+            onDelete={handleDeleteSelected}
+            onOpenAiSidekick={() => {
+              setShowSidekickPanel(true);
+              setSidekickExpandTick((t) => t + 1);
+            }}
+            onSelectAll={() => setSelectedIds(widgetsRef.current.map((w) => w.id))}
+            onFitToScreen={handleFitToScreen}
+            onResetZoom100={() => setCamera((c) => ({ ...c, zoom: 1 }))}
+            onCycleBackground={handleCycleBackground}
+            onExportPng={handleExportPng}
+            onExportPdf={() => void handleExportPdf()}
+            onExportSingleFrame={(f, fmt) =>
+              void handleExportSingleFrame(f, fmt)
+            }
+            onCreateMindMapAt={(wx, wy) =>
+              void handleCreateMindMap({ x: wx, y: wy })
+            }
+            onOpenEmbedModal={() => setShowEmbedModal(true)}
+            onTidyUpSelected={() => handleMultiAlign("tidy-grid")}
+            onGroupSelected={handleGroupSelected}
+            onUngroupSelected={handleUngroupSelected}
+            hasGroupedInSelection={hasGroupedInSelection}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Dedicated Full-Screen Miro Slide Presentation Page Overlay */}
+      <AnimatePresence>
+        {presentingIndex !== null && (
+          <SlidePresentationOverlay
+            boardTitle={board.title}
+            frames={frames}
+            allWidgets={widgets}
+            initialIndex={presentingIndex}
+            privateModeActive={board.private_mode_active}
+            currentPersonaName={persona.name}
+            currentUserId={persona.userId}
+            canInteract={canEdit}
+            onUpdateWidget={handleInlineFormatPatch}
+            onVoteSticky={handleVoteSticky}
+            onClose={() => setPresentingIndex(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Share & Permissions Modal */}
+      <AnimatePresence>
+        {showShareModal && (
+          <ShareModal
+            board={board}
+            isOwnerOrAdmin={isOwnerOrAdmin}
+            actorId={persona.userId}
+            actorName={persona.name}
+            members={members}
+            accessRequests={accessRequests}
+            onClose={() => setShowShareModal(false)}
+            onBoardAccessChanged={(patch) => void handlePatchBoard(patch)}
+            onMembersChanged={setMembers}
+            onRequestsChanged={setAccessRequests}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Rich Media & PDF Embed Modal (YouTube, Figma, Loom, Google Maps, PDF) */}
+      <AnimatePresence>
+        {showEmbedModal && canEdit && (
+          <EmbedInsertModal
+            boardId={board.id}
+            onInsertEmbed={(parsed) => void handleInsertEmbed(parsed)}
+            onClose={() => setShowEmbedModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Board Version History & Snapshot Restore Modal */}
+      <AnimatePresence>
+        {showVersionHistoryModal && (
+          <VersionHistoryModal
+            boardId={board.id}
+            liveWidgets={widgets}
+            userId={persona.userId}
+            authorName={persona.name}
+            canEdit={canEdit}
+            isOwnerOrAdmin={isOwnerOrAdmin}
+            onRestoreSnapshot={handleRestoreVersionSnapshot}
+            onClose={() => setShowVersionHistoryModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Publish & Export Board as Community Template Modal (Custom Thumbnail + Free/Paid) */}
+      <AnimatePresence>
+        {showPublishTemplateModal && currentProfile && (
+          <PublishTemplateModal
+            board={board}
+            liveWidgets={widgets}
+            userId={currentProfile.id}
+            creatorName={
+              currentProfile.full_name || currentProfile.email || persona.name
+            }
+            teamPlan={teamPlan}
+            onPublished={(saved) => {
+              setCommunityTemplates((prev) => {
+                const exists = prev.some((t) => t.id === saved.id);
+                return exists
+                  ? prev.map((t) => (t.id === saved.id ? saved : t))
+                  : [saved, ...prev];
+              });
+              showClipboardFeedback(
+                `Template "${saved.title}" berhasil dipublikasikan ✓`
+              );
+            }}
+            onClose={() => setShowPublishTemplateModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Workspace Plans & Upgrade Modal */}
+      <AnimatePresence>
+        {showPricingModal && currentTeam && currentProfile && (
+          <PricingPlansModal
+            teamId={currentTeam.id}
+            teamName={currentTeam.name}
+            currentPlan={teamPlan}
+            userId={currentProfile.id}
+            highlightReason={
+              sessionInfo.is_quota_locked
+                ? "Board ini terkunci View-Only pada Paket Free. Upgrade ke Starter atau Business untuk langsung membuka akses edit!"
+                : null
+            }
+            onPlanUpdated={(nextPlan) => {
+              setTeamPlan(nextPlan);
+              router.refresh();
+              showClipboardFeedback(
+                `Paket workspace aktif: ${nextPlan.toUpperCase()} ✓`
+              );
+            }}
+            onClose={() => setShowPricingModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Buy Paid Community Template Modal */}
+      <AnimatePresence>
+        {buyTemplateTarget && currentProfile && (
+          <BuyTemplateModal
+            template={buyTemplateTarget}
+            userId={currentProfile.id}
+            onPurchasedAndUse={(purchased) => {
+              setPurchasedTemplateIds(
+                (prev) => new Set([...prev, purchased.id])
+              );
+              setBuyTemplateTarget(null);
+              setTimeout(() => {
+                void handleInsertCommunityTemplate(purchased);
+              }, 50);
+            }}
+            onOpenUpgradeBusiness={() => {
+              setBuyTemplateTarget(null);
+              setShowPricingModal(true);
+            }}
+            onClose={() => setBuyTemplateTarget(null)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ============================================================================
+// Sub-Components: ToolButton, ResizeHandle, AnchorDots, Minimap
+// ============================================================================
+
+function ToolButton({
+  active,
+  onClick,
+  label,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      className={`w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+        active
+          ? "bg-[#e8ecff] text-[#4262ff]"
+          : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ResizeHandle({
+  onPointerDown,
+}: {
+  onPointerDown: (e: React.PointerEvent) => void;
+}) {
+  return (
+    <div
+      onPointerDown={onPointerDown}
+      className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-[3px] bg-white border-2 border-[#4262ff] shadow-xs cursor-nwse-resize z-20"
+    />
+  );
+}
+
+function AnchorDots({ widget }: { widget: CanvasWidget }) {
+  const anchors = getWidgetAnchors({ ...widget, x: 0, y: 0 });
+  return (
+    <>
+      {anchors.map((a) => (
+        <span
+          key={a.side}
+          style={{ left: a.x, top: a.y }}
+          className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#4262ff] ring-2 ring-white pointer-events-none"
+        />
+      ))}
+    </>
+  );
+}
+
+function Minimap({
+  widgets,
+  camera,
+  viewportSize,
+  onJump,
+}: {
+  widgets: CanvasWidget[];
+  camera: Camera;
+  viewportSize: { width: number; height: number };
+  onJump: (worldX: number, worldY: number) => void;
+}) {
+  const mapW = 156;
+  const mapH = 98;
+
+  const bounds = useMemo(() => {
+    let minX = -200;
+    let minY = -200;
+    let maxX = 1400;
+    let maxY = 900;
+    for (const w of widgets) {
+      if (w.type === "connector") continue;
+      minX = Math.min(minX, w.x - 100);
+      minY = Math.min(minY, w.y - 100);
+      maxX = Math.max(maxX, w.x + w.width + 100);
+      maxY = Math.max(maxY, w.y + w.height + 100);
+    }
+    return {
+      minX,
+      minY,
+      width: Math.max(800, maxX - minX),
+      height: Math.max(500, maxY - minY),
+    };
+  }, [widgets]);
+
+  const scale = Math.min(mapW / bounds.width, mapH / bounds.height);
+  const viewX = (-camera.x / camera.zoom - bounds.minX) * scale;
+  const viewY = (-camera.y / camera.zoom - bounds.minY) * scale;
+  const viewW = (viewportSize.width / camera.zoom) * scale;
+  const viewH = (viewportSize.height / camera.zoom) * scale;
+
+  return (
+    <div
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const wx = bounds.minX + (e.clientX - r.left) / scale;
+        const wy = bounds.minY + (e.clientY - r.top) / scale;
+        onJump(wx, wy);
+      }}
+      style={{ width: mapW, height: mapH }}
+      className="hidden sm:block relative rounded-xl bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm overflow-hidden cursor-pointer"
+    >
+      {widgets
+        .filter((w) => w.type !== "connector" && w.type !== "pen")
+        .slice(0, 120)
+        .map((w) => (
+          <div
+            key={w.id}
+            style={{
+              left: (w.x - bounds.minX) * scale,
+              top: (w.y - bounds.minY) * scale,
+              width: Math.max(3, w.width * scale),
+              height: Math.max(3, w.height * scale),
+              backgroundColor:
+                w.type === "frame"
+                  ? "rgba(148,163,184,0.22)"
+                  : w.type === "image"
+                    ? "#38bdf8"
+                    : w.style.fill || "#6366f1",
+            }}
+            className="absolute rounded-[2px] border border-black/10"
+          />
+        ))}
+      <div
+        style={{
+          left: viewX,
+          top: viewY,
+          width: Math.max(10, viewW),
+          height: Math.max(8, viewH),
+        }}
+        className="absolute border-2 border-indigo-600 bg-indigo-500/10 rounded-[3px] pointer-events-none"
+      />
+    </div>
+  );
+}
+
+function slugify(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "memo-board"
+  );
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
