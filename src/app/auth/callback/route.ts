@@ -5,6 +5,7 @@ import type { EmailOtpType } from "@supabase/supabase-js";
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
+  const flowId = searchParams.get("sb_flow_id");
   const token_hash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
   const errorParam = searchParams.get("error");
@@ -30,7 +31,10 @@ export async function GET(request: NextRequest) {
   const supabase = await createClient();
 
   if (code) {
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    const { data, error } = await supabase.auth.exchangeCodeForSession(
+      code,
+      flowId ? { flowId } : undefined
+    );
     if (!error) {
       // Sync Google OAuth display name & avatar photo into public.profiles when available
       const authUser = data.user;

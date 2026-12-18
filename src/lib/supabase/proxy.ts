@@ -24,6 +24,12 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(callbackUrl);
   }
 
+  // Do not run getClaims() on /auth/callback before exchangeCodeForSession() runs:
+  // an expired stale session cookie could trigger session teardown & clear PKCE verifier cookies.
+  if (pathname.startsWith("/auth/callback")) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });

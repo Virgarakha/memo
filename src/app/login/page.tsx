@@ -89,6 +89,15 @@ function readInitialAuthUrlStatus(searchParams: URLSearchParams): {
     };
   }
 
+  if (errCode === "pkce_code_verifier_not_found") {
+    return {
+      otpExpiredNotice: null,
+      urlError:
+        "Domain tempat Anda memulai Login Google berbeda dengan domain tujuan redirect Supabase (misalnya login dimulai dari URL Preview Vercel sementara Supabase mengarahkan balik ke domain utama). Buka langsung domain utama aplikasi Anda atau tambahkan URL domain ini ke Supabase -> Authentication -> URL Configuration -> Redirect URLs, lalu klik Masuk dengan Google lagi.",
+      needsGoogleSetup: false,
+    };
+  }
+
   if (errDesc || genericErr) {
     const decoded = errDesc
       ? decodeURIComponent(errDesc.replace(/\+/g, " "))
