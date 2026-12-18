@@ -5,16 +5,7 @@ import { motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import { copyTextSafe } from "@/lib/id";
 import type { Profile, Team, TeamInvitation } from "@/types/memo";
-import {
-  Check,
-  Copy,
-  Loader2,
-  MailPlus,
-  Shield,
-  Trash2,
-  Users,
-  X,
-} from "lucide-react";
+import { Check, Copy, Loader2, Trash2, X } from "lucide-react";
 
 interface TeamMemberWithProfile {
   id: number;
@@ -116,7 +107,6 @@ export default function TeamMembersModal({
     setInviting(true);
     setStatusMsg(null);
     try {
-      // 1. Check if this email already has a Memo Profile
       const { data: existingProfile } = await supabase
         .from("profiles")
         .select("id, email, full_name, avatar_color, avatar_url")
@@ -130,7 +120,7 @@ export default function TeamMembersModal({
         if (alreadyInTeam) {
           setStatusMsg({
             kind: "err",
-            text: `${cleanEmail} sudah menjadi anggota Team ini.`,
+            text: `${cleanEmail} is already a member of this team.`,
           });
           setInviting(false);
           return;
@@ -147,18 +137,17 @@ export default function TeamMembersModal({
           .single();
 
         if (memErr || !insertedMem) {
-          throw new Error(memErr?.message || "Gagal menambahkan anggota tim.");
+          throw new Error(memErr?.message || "Failed to add team member.");
         }
 
-        // Send instant in-app notification to the invited teammate
         await supabase.from("notifications").insert({
           recipient_id: existingProfile.id,
           actor_id: currentUserId,
           actor_name: currentUserName,
           team_id: team.id,
           kind: "team_invite",
-          title: `Anda ditambahkan ke Team "${team.name}"`,
-          body: `${currentUserName} mengundang Anda sebagai ${inviteRole.toUpperCase()}.`,
+          title: `Added to team "${team.name}"`,
+          body: `${currentUserName} added you as ${inviteRole}.`,
           link_url: "/dashboard",
         });
 
@@ -169,10 +158,9 @@ export default function TeamMembersModal({
         setInviteEmail("");
         setStatusMsg({
           kind: "ok",
-          text: `${existingProfile.full_name || cleanEmail} langsung bergabung ke Team & menerima notifikasi!`,
+          text: `${existingProfile.full_name || cleanEmail} added to the team.`,
         });
       } else {
-        // 2. Email not registered yet -> store pending invitation (auto-joins upon signup!)
         const { data: invRow, error: invErr } = await supabase
           .from("team_invitations")
           .upsert(
@@ -188,7 +176,7 @@ export default function TeamMembersModal({
           .single();
 
         if (invErr || !invRow) {
-          throw new Error(invErr?.message || "Gagal membuat undangan email.");
+          throw new Error(invErr?.message || "Failed to save invitation.");
         }
 
         setInvitations((prev) => [
@@ -198,20 +186,23 @@ export default function TeamMembersModal({
         setInviteEmail("");
         setStatusMsg({
           kind: "ok",
-          text: `Undangan untuk ${cleanEmail} tersimpan! Saat mereka mendaftar di Memo, mereka otomatis masuk ke Team "${team.name}".`,
+          text: `Invitation saved for ${cleanEmail}. They will join automatically on sign-up.`,
         });
       }
     } catch (err) {
       setStatusMsg({
         kind: "err",
-        text: err instanceof Error ? err.message : "Gagal mengundang anggota.",
+        text: err instanceof Error ? err.message : "Failed to invite member.",
       });
     } finally {
       setInviting(false);
     }
   }
 
-  async function handleChangeRole(memberId: number, nextRole: "admin" | "member") {
+  async function handleChangeRole(
+    memberId: number,
+    nextRole: "admin" | "member"
+  ) {
     if (!isTeamAdmin) return;
     setMembers((prev) =>
       prev.map((m) => (m.id === memberId ? { ...m, role: nextRole } : m))
@@ -239,66 +230,54 @@ export default function TeamMembersModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+      transition={{ duration: 0.14 }}
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-[#050038]/40 backdrop-blur-[2px] flex items-center justify-center p-4 select-text"
+      className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4 select-text"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        transition={{ type: "spring", stiffness: 460, damping: 30 }}
+        exit={{ opacity: 0, scale: 0.98, y: 6 }}
+        transition={{ duration: 0.15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] max-h-[calc(100vh-32px)] flex flex-col rounded-[22px] bg-white border border-[#e6e6e2] shadow-[0_24px_64px_rgba(5,0,56,0.24)] overflow-hidden"
+        className="w-full max-w-[520px] max-h-[calc(100vh-32px)] flex flex-col rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] overflow-hidden"
       >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-[#ecece8] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#eef2ff] text-[#4262ff] flex items-center justify-center">
-              <Users className="w-4.5 h-4.5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-[#050038]">
-                Anggota Team • {team.name}
-              </h3>
-              <p className="text-xs text-[#656b81]">
-                Kelola akses anggota tetap ke seluruh Space & Board dalam Team ini.
-              </p>
-            </div>
-          </div>
+        <div className="px-5 py-3.5 border-b border-[#ecece9] flex items-center justify-between gap-3">
+          <h3 className="text-[15px] font-semibold text-[#1c1c1e] truncate">
+            Members · {team.name}
+          </h3>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-[#f2f2f0] flex items-center justify-center text-[#4a4d57] cursor-pointer"
+            className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#656871] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Invite Form */}
         {isTeamAdmin && (
           <form
             onSubmit={(e) => void handleInviteSubmit(e)}
-            className="px-6 py-3.5 bg-[#fafbfe] border-b border-[#ecece8] space-y-2.5"
+            className="px-5 py-3 bg-[#fafaf9] border-b border-[#ecece9] space-y-2"
           >
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div className="flex items-center gap-2">
               <input
                 type="email"
                 required
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="Undang anggota via email (contoh: rekan@kantor.com)..."
-                className="flex-1 px-3 py-2 rounded-xl border border-[#dce0ea] bg-white text-xs text-[#1c1c1e] focus:outline-none focus:border-[#4262ff]"
+                placeholder="Invite by email..."
+                className="flex-1 h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-[12.5px] text-[#1c1c1e] focus:outline-none focus:border-[#4262ff]"
               />
               <select
                 value={inviteRole}
                 onChange={(e) =>
                   setInviteRole(e.target.value as "member" | "admin")
                 }
-                className="px-3 py-2 rounded-xl border border-[#dce0ea] bg-white text-xs font-semibold text-[#1c1c1e] focus:outline-none"
+                className="h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-[12.5px] font-medium text-[#1c1c1e] focus:outline-none"
               >
                 <option value="member">Member</option>
                 <option value="admin">Admin</option>
@@ -306,23 +285,22 @@ export default function TeamMembersModal({
               <button
                 type="submit"
                 disabled={inviting || !inviteEmail.trim()}
-                className="px-4 py-2 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                className="h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center justify-center cursor-pointer shrink-0"
               >
                 {inviting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <MailPlus className="w-3.5 h-3.5" />
+                  "Invite"
                 )}
-                <span>Undang</span>
               </button>
             </div>
 
             {statusMsg && (
               <div
-                className={`p-2.5 rounded-xl text-xs font-medium ${
+                className={`px-2.5 py-2 rounded-[7px] text-xs ${
                   statusMsg.kind === "ok"
-                    ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
-                    : "bg-rose-50 border border-rose-200 text-rose-700"
+                    ? "bg-[#f4f4f2] text-[#1c1c1e]"
+                    : "bg-rose-50 text-rose-700"
                 }`}
               >
                 {statusMsg.text}
@@ -331,29 +309,25 @@ export default function TeamMembersModal({
           </form>
         )}
 
-        {/* Members & Pending Invites List */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div className="flex-1 overflow-y-auto px-5 py-3 divide-y divide-[#f1f1ee]">
           {loading ? (
-            <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#656b81]">
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#6e6e73]">
               <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
-              <span>Memuat daftar anggota...</span>
+              <span>Loading members...</span>
             </div>
           ) : (
             <>
-              <div className="space-y-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#787b86]">
-                  Anggota Aktif ({members.length})
-                </p>
+              <div className="divide-y divide-[#f1f1ee]">
                 {members.map((m) => {
                   const isOwner =
                     m.role === "owner" || m.user_id === team.owner_id;
                   const prof = m.profile;
                   const displayName =
-                    prof?.full_name || prof?.email || "Team Member";
+                    prof?.full_name || prof?.email || "Member";
                   return (
                     <div
                       key={m.id}
-                      className="rounded-xl border border-[#ecece8] p-3 flex items-center justify-between gap-3"
+                      className="py-2.5 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {prof?.avatar_url ? (
@@ -362,33 +336,32 @@ export default function TeamMembersModal({
                             src={prof.avatar_url}
                             alt={displayName}
                             referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                            className="w-7 h-7 rounded-full object-cover border border-[#e4e4e0] shrink-0"
                           />
                         ) : (
                           <div
                             style={{
-                              backgroundColor: prof?.avatar_color || "#6366f1",
+                              backgroundColor: prof?.avatar_color || "#1c1c1e",
                             }}
-                            className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+                            className="w-7 h-7 rounded-full text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
                           >
                             {displayName[0]?.toUpperCase() || "U"}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#050038] truncate">
+                          <p className="text-[12.5px] font-medium text-[#1c1c1e] truncate">
                             {displayName}
-                            {m.user_id === currentUserId ? " (Anda)" : ""}
+                            {m.user_id === currentUserId ? " (you)" : ""}
                           </p>
-                          <p className="text-[11px] text-[#656b81] truncate">
+                          <p className="text-[11px] text-[#6e6e73] truncate">
                             {prof?.email || ""}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {isOwner ? (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#fff8db] border border-[#fde68a] text-[#78350f] text-[11px] font-bold inline-flex items-center gap-1">
-                            <Shield className="w-3 h-3 text-amber-600" />
+                          <span className="px-2 py-0.5 rounded-[5px] bg-[#f3f3f1] text-[#555861] text-[11px] font-medium">
                             Owner
                           </span>
                         ) : isTeamAdmin ? (
@@ -401,7 +374,7 @@ export default function TeamMembersModal({
                                   e.target.value as "admin" | "member"
                                 )
                               }
-                              className="px-2.5 py-1 rounded-lg border border-[#dce0ea] bg-white text-xs font-semibold text-[#1c1c1e]"
+                              className="h-7 px-2 rounded-[6px] border border-[#dcdcd8] bg-white text-xs text-[#1c1c1e]"
                             >
                               <option value="member">Member</option>
                               <option value="admin">Admin</option>
@@ -409,14 +382,14 @@ export default function TeamMembersModal({
                             <button
                               type="button"
                               onClick={() => void handleRemoveMember(m.id)}
-                              title="Keluarkan dari Team"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Remove member"
+                              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#f2f2f3] text-[#4a4d57] text-[11px] font-semibold capitalize">
+                          <span className="px-2 py-0.5 rounded-[5px] bg-[#f3f3f1] text-[#555861] text-[11px] font-medium capitalize">
                             {m.role}
                           </span>
                         )}
@@ -427,11 +400,11 @@ export default function TeamMembersModal({
               </div>
 
               {invitations.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-[#ecece8]">
+                <div className="pt-3 space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#787b86]">
-                      Menunggu Pendaftaran ({invitations.length})
-                    </p>
+                    <span className="text-[11.5px] font-medium text-[#6e6e73]">
+                      Pending invitations ({invitations.length})
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -441,17 +414,17 @@ export default function TeamMembersModal({
                         setCopiedInviteLink(true);
                         setTimeout(() => setCopiedInviteLink(false), 1800);
                       }}
-                      className="text-[11px] font-semibold text-[#4262ff] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      className="text-[11.5px] font-medium text-[#4262ff] hover:underline inline-flex items-center gap-1 cursor-pointer"
                     >
                       {copiedInviteLink ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          <span>Link Daftar Tersalin</span>
+                          <Check className="w-3 h-3" />
+                          <span>Copied</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3 h-3" />
-                          <span>Salin Link Pendaftaran</span>
+                          <span>Copy sign-up link</span>
                         </>
                       )}
                     </button>
@@ -459,21 +432,21 @@ export default function TeamMembersModal({
                   {invitations.map((inv) => (
                     <div
                       key={inv.id}
-                      className="rounded-xl border border-dashed border-[#d5d8e2] bg-[#fafbfe] p-3 flex items-center justify-between gap-2 text-xs"
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold text-[#050038] truncate">
+                        <p className="font-medium text-[#1c1c1e] truncate">
                           {inv.invited_email}
                         </p>
-                        <p className="text-[11px] text-[#656b81]">
-                          Role: <strong className="uppercase">{inv.role}</strong> • Otomatis bergabung saat daftar
+                        <p className="text-[11px] text-[#6e6e73] capitalize">
+                          {inv.role} · pending sign-up
                         </p>
                       </div>
                       {isTeamAdmin && (
                         <button
                           type="button"
                           onClick={() => void handleCancelInvitation(inv.id)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

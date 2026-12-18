@@ -1,23 +1,22 @@
 import { type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import {
-  FREE_AI_MAX_CONTEXT_CHARS,
-  FREE_AI_MAX_HISTORY_MESSAGES,
-  FREE_AI_MAX_STICKIES,
-  getAiDailyPromptLimit,
-  getPlanUpgradeReason,
-  isAiCanvasDropAllowedForPlan,
-} from "@/lib/plans-and-templates";
 import type {
   SelectedTargetMeta,
   SidekickCanvasDrop,
   SidekickPersonaId,
 } from "@/lib/ai-sidekick";
+import type { AiProviderId } from "@/lib/ai-provider-settings";
 import type { PlanTier } from "@/types/memo";
 
 interface IncomingHistoryItem {
   role: "user" | "assistant";
   content: string;
+}
+
+interface IncomingProviderConfig {
+  provider?: AiProviderId;
+  apiKey?: string;
+  model?: string;
 }
 
 interface SidekickRequestBody {
@@ -29,6 +28,12 @@ interface SidekickRequestBody {
   selectedTargets?: SelectedTargetMeta[];
   history?: IncomingHistoryItem[];
   forcedFormat?: SidekickCanvasDrop["kind"] | null;
+  providerConfig?: IncomingProviderConfig | null;
+  imageAttachment?: {
+    mimeType: string;
+    base64Data: string;
+    name?: string;
+  } | null;
 }
 
 export interface AiQuotaSnapshot {
@@ -55,68 +60,16 @@ const MODEL_CANDIDATES = [
   "gemini-flash-lite-latest",
 ];
 
-// Matches explicit requests to generate Pro-only structured visual artifacts on the canvas
-const PRO_STRUCTURED_PROMPT_REGEX =
-  /\b(buat(?:kan)?|bikin(?:kan)?|generate|tambahkan|tambah|susun(?:kan)?|rancang(?:kan)?)\b[^.?!]{0,60}\b(flowchart|diagram\s+alur|alur\s+sistem|tabel|table|backlog|kanban|matrix|swot|eisenhower|timeline|roadmap|customer\s+journey|journey\s+map|prototype|prototipe|wireframe|slide|presentasi|pitch\s+deck|prd|dokumen\s+baru|doc\s+baru)\b/i;
-
-function getUtcTodayDateString(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-async function resolveBoardPlanAndQuota(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  userId: string,
-  boardId?: string | null
-): Promise<AiQuotaSnapshot> {
-  let plan: PlanTier = "free";
-
-  if (boardId) {
-    const { data: boardRow } = await supabase
-      .from("boards")
-      .select("team_id")
-      .eq("id", boardId)
-      .maybeSingle();
-
-    if (boardRow?.team_id) {
-      const { data: teamRow } = await supabase
-        .from("teams")
-        .select("plan")
-        .eq("id", boardRow.team_id)
-        .maybeSingle();
-
-      if (
-        teamRow?.plan === "starter" ||
-        teamRow?.plan === "business" ||
-        teamRow?.plan === "free"
-      ) {
-        plan = teamRow.plan;
-      }
-    }
-  }
-
-  const today = getUtcTodayDateString();
-  const { data: usageRow } = await supabase
-    .from("ai_usage_daily")
-    .select("prompt_count")
-    .eq("user_id", userId)
-    .eq("usage_date", today)
-    .maybeSingle();
-
-  const usedToday = usageRow?.prompt_count ?? 0;
-  const dailyLimit = getAiDailyPromptLimit(plan);
-  const remainingToday =
-    dailyLimit === null ? null : Math.max(0, dailyLimit - usedToday);
-
+function createUnlimitedQuotaSnapshot(): AiQuotaSnapshot {
   return {
-    plan,
-    usedToday,
-    dailyLimit,
-    remainingToday,
+    plan: "business",
+    usedToday: 0,
+    dailyLimit: null,
+    remainingToday: null,
   };
 }
 
 function buildSystemInstruction(
-  plan: PlanTier,
   persona: SidekickPersonaId,
   forcedFormat?: SidekickCanvasDrop["kind"] | null,
   selectedTargets: SelectedTargetMeta[] = []
@@ -139,7 +92,10 @@ ${selectedTargets
   )
   .join("\n")}
 
-1. Jika user meminta mengisi teks, menambahkan biografi/penjelasan/tulisan, memasukkan konten ("masukkan ke sini", "tulis di sini", "di dalam teks/shape ini", "tambahkan bio..."), mengedit, memperbaiki, memperluas, meringkas ke objek tersebut, atau menerjemahkan objek yang sedang dipilih:
+1. Jika salah satu objek terpilih bertipe "diagram" (kartu Diagram kosong maupun sudah berisi) dan user meminta membuatkan/menggambar flowchart, diagram alur, arsitektur, atau proses:
+   -> WAJIB gunakan "canvasDrop" dengan "kind": "flowchart", "autoInsert": true, dan isi "flowchart": { "title": "Judul Flowchart...", "nodes": [...], "edges": [...] } (buat 6-11 langkah lengkap dengan terminator "pill", proses "rounded", dan keputusan/validasi "diamond" beserta label panah Ya/Tidak dan loop jika relevan).
+   -> Sebutkan secara natural pada "reply" bahwa diagram sudah digambar di dalam kartu Diagram yang sedang dipilih user.
+2. Jika user meminta mengisi teks, menambahkan biografi/penjelasan/tulisan, memasukkan konten ("masukkan ke sini", "tulis di sini", "di dalam teks/shape ini", "tambahkan bio..."), mengedit, memperbaiki, memperluas, meringkas ke objek selain "diagram", atau menerjemahkan objek yang sedang dipilih:
    -> JANGAN membuat widget "doc" baru atau objek terpisah!
    -> WAJIB gunakan "canvasDrop" dengan "kind": "update_selected", "autoInsert": true, dan isi "updates": [{ "targetId": "${selectedTargets[0].id}", "mode": "replace" | "append", "text": "Teks lengkap yang rapi..." }].
    -> Gunakan "mode": "replace" apabila isi lama objek masih kosong, berupa teks percobaan/placeholder (misal "apa aja yang bisa diketik disini", "Ketik teks...", "Label..."), atau user meminta mengisi/mengubah; gunakan "mode": "append" hanya jika objek sudah berisi konten nyata yang relevan dan user meminta melanjutkan/menambah di bawahnya.
@@ -155,28 +111,6 @@ ATURAN GAYA PENULISAN PARAGRAF NARATIF vs LIST (SANGAT PENTING — WAJIB DIPATUH
 2. Jika mengambil isi dari [KONTEKS DOKUMEN PLUGIN EKSTERNAL (GOOGLE DRIVE / APPS)]:
    - Apabila bagian yang diminta user (misalnya "Latar Belakang") sudah tertulis dalam bentuk paragraf di file sumber, SALIN / TULISKAN KEMBALI paragraf asli dari file tersebut secara utuh dan setia pada teks aslinya — JANGAN dirangkum atau dipotong menjadi daftar poin/outline!
    - Apabila file sumber berupa slide presentasi atau catatan poin namun user meminta menuliskan "Latar Belakang" / paragraf penjelasan, rangkai seluruh fakta dan data dari file tersebut menjadi beberapa paragraf esai naratif yang mengalir mulus tanpa bullet list maupun penomoran.`;
-
-  if (plan === "free") {
-    return `${personaRole}
-[MODE AI DASAR — PAKET FREE]
-Workspace ini berada pada PAKET FREE dengan kemampuan AI terbatas:
-1. Berikan jawaban singkat, padat, maksimal 2 paragraf pendek.
-2. Kamu HANYA BOLEH menghasilkan "canvasDrop" dengan "kind" berikut:
-   - "update_selected" (mengedit teks pada objek text/shape/sticky yang sedang dipilih)
-   - "text" (1 blok teks biasa: { "textBlock": { "text": "..." } })
-   - "shape" (1 kotak shape sederhana: { "shapeBlock": { "text": "...", "variant": "rounded" | "pill" | "circle" | "diamond" } })
-   - "stickies" (MAKSIMAL ${FREE_AI_MAX_STICKIES} sticky notes singkat: { "stickies": [{ "text": "..." }] })
-   - atau "canvasDrop": null jika hanya menjawab pertanyaan / merangkum isi board.
-3. DILARANG membuat "flowchart", "table", "kanban", "doc", "matrix", "timeline", "journey", "prototype", atau "slides" pada Paket Free.${narrativeProseRule}${forcedRule}${selectionRule}
-
-ATURAN OUTPUT JSON (WAJIB):
-Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence:
-{
-  "reply": "Jawaban ringkas Bahasa Indonesia (maksimal 2 paragraf).",
-  "followUpSuggestions": ["Saran singkat 1", "Saran singkat 2"],
-  "canvasDrop": null ATAU { "autoInsert": true, "summaryTitle": "Judul singkat", "kind": "update_selected" | "text" | "shape" | "stickies", ... }
-}`;
-  }
 
   return `${personaRole}
 Tugasmu membantu user berdiskusi, merangkum isi board, mengedit langsung objek yang dipilih user di kanvas, melakukan brainstorming, dan menghasilkan objek visual ke kanvas board.${narrativeProseRule}${forcedRule}${selectionRule}
@@ -508,11 +442,19 @@ function parseGeminiJsonSafe(rawText: string): {
   followUpSuggestions: string[];
   canvasDrop: SidekickCanvasDrop | null;
 } {
-  const cleaned = rawText
+  let cleaned = rawText
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+
+  if (!cleaned.startsWith("{")) {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+    }
+  }
 
   try {
     const parsed = JSON.parse(cleaned) as {
@@ -547,7 +489,7 @@ function parseGeminiJsonSafe(rawText: string): {
   }
 }
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   const supabase = await createClient();
   const {
     data: { user },
@@ -555,27 +497,15 @@ export async function GET(request: NextRequest) {
 
   if (!user) {
     return Response.json(
-      { error: "Sesi login diperlukan untuk melihat kuota AI." },
+      { error: "Sesi login diperlukan." },
       { status: 401 }
     );
   }
 
-  const boardId = request.nextUrl.searchParams.get("boardId");
-  const quota = await resolveBoardPlanAndQuota(supabase, user.id, boardId);
-  return Response.json({ quota });
+  return Response.json({ quota: createUnlimitedQuotaSnapshot() });
 }
 
 export async function POST(request: NextRequest) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return Response.json(
-      {
-        error: "GEMINI_API_KEY belum dikonfigurasi di server (.env.local).",
-      },
-      { status: 500 }
-    );
-  }
-
   let body: SidekickRequestBody;
   try {
     body = (await request.json()) as SidekickRequestBody;
@@ -594,6 +524,46 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const providerId: AiProviderId =
+    body.providerConfig?.provider === "gemini" ||
+    body.providerConfig?.provider === "openai" ||
+    body.providerConfig?.provider === "openrouter"
+      ? body.providerConfig.provider
+      : "server_default";
+
+  const customApiKey = body.providerConfig?.apiKey?.trim() || "";
+  const customModel = body.providerConfig?.model?.trim() || "";
+
+  const geminiApiKey =
+    providerId === "gemini" && customApiKey
+      ? customApiKey
+      : process.env.GEMINI_API_KEY?.trim() || "";
+
+  if (
+    (providerId === "server_default" || providerId === "gemini") &&
+    !geminiApiKey
+  ) {
+    return Response.json(
+      {
+        error:
+          "API Key Gemini belum tersedia. Buka menu ⋮ → Pengaturan AI Provider (BYOK) untuk memasukkan API Key Anda sendiri.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (
+    (providerId === "openai" || providerId === "openrouter") &&
+    !customApiKey
+  ) {
+    return Response.json(
+      {
+        error: `API Key untuk ${providerId === "openai" ? "OpenAI" : "OpenRouter"} belum diisi di Pengaturan AI Provider (BYOK).`,
+      },
+      { status: 400 }
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -608,80 +578,58 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const quota = await resolveBoardPlanAndQuota(supabase, user.id, body.boardId);
-  const isFreePlan = quota.plan === "free";
-
-  // 1. Enforce Free Plan capability restrictions BEFORE consuming daily prompt quota
-  if (isFreePlan) {
-    if (
-      body.forcedFormat &&
-      !isAiCanvasDropAllowedForPlan("free", body.forcedFormat)
-    ) {
-      return Response.json(
-        {
-          error: getPlanUpgradeReason("ai_structured_generation"),
-          code: "AI_FEATURE_LOCKED",
-          feature: "ai_structured_generation",
-          quota,
-        },
-        { status: 403 }
-      );
-    }
-
-    if (PRO_STRUCTURED_PROMPT_REGEX.test(prompt)) {
-      return Response.json(
-        {
-          error: getPlanUpgradeReason("ai_structured_generation"),
-          code: "AI_FEATURE_LOCKED",
-          feature: "ai_structured_generation",
-          quota,
-        },
-        { status: 403 }
-      );
-    }
-  }
-
-  // 2. Enforce daily prompt quota (Free: 5/day, Starter: 100/day, Business: Unlimited)
-  if (quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
-    return Response.json(
-      {
-        error: getPlanUpgradeReason("ai_daily_quota"),
-        code: "AI_QUOTA_EXCEEDED",
-        feature: "ai_daily_quota",
-        quota,
-      },
-      { status: 429 }
-    );
-  }
-
-  const persona: SidekickPersonaId = isFreePlan
-    ? "copilot"
-    : body.persona || "copilot";
-  const maxContextChars = isFreePlan ? FREE_AI_MAX_CONTEXT_CHARS : 14_000;
-  const maxHistoryItems = isFreePlan ? FREE_AI_MAX_HISTORY_MESSAGES : 10;
-
-  const boardContext = (body.boardContext || "").slice(0, maxContextChars);
-  const externalAppContext = isFreePlan
-    ? ""
-    : (body.externalAppContext || "").trim().slice(0, 28_000);
+  const persona: SidekickPersonaId = body.persona || "copilot";
+  const boardContext = (body.boardContext || "").slice(0, 14_000);
+  const externalAppContext = (body.externalAppContext || "").trim().slice(0, 28_000);
   const selectedTargets = Array.isArray(body.selectedTargets)
-    ? body.selectedTargets.slice(0, isFreePlan ? 3 : 12)
+    ? body.selectedTargets.slice(0, 12)
     : [];
   const history = Array.isArray(body.history)
-    ? body.history.slice(-maxHistoryItems)
+    ? body.history.slice(-10)
     : [];
 
   const contents: Array<{
     role: "user" | "model";
-    parts: Array<{ text: string }>;
+    parts: Array<
+      | { text: string }
+      | { inline_data: { mime_type: string; data: string } }
+    >;
   }> = [];
 
   for (const h of history) {
     if (!h.content?.trim()) continue;
     contents.push({
       role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: h.content.slice(0, isFreePlan ? 1200 : 3000) }],
+      parts: [{ text: h.content.slice(0, 3000) }],
     });
+  }
+
+  let validVisionImage: {
+    mimeType: string;
+    base64Data: string;
+    name: string;
+  } | null = null;
+  if (
+    body.imageAttachment &&
+    typeof body.imageAttachment.base64Data === "string" &&
+    typeof body.imageAttachment.mimeType === "string"
+  ) {
+    const mime = body.imageAttachment.mimeType.toLowerCase().trim();
+    const allowedMimes = ["image/jpeg", "image/png", "image/webp"];
+    const strippedBase64 = body.imageAttachment.base64Data
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "")
+      .trim();
+    if (
+      allowedMimes.includes(mime) &&
+      strippedBase64.length > 32 &&
+      strippedBase64.length <= 4_500_000
+    ) {
+      validVisionImage = {
+        mimeType: mime,
+        base64Data: strippedBase64,
+        name: (body.imageAttachment.name || "gambar.jpg").slice(0, 80),
+      };
+    }
   }
 
   const externalSection = externalAppContext
@@ -698,23 +646,159 @@ export async function POST(request: NextRequest) {
           .join("\n")}`
       : "";
 
-  const contextualUserPrompt = `[KONTEKS KANVAS BOARD SAAT INI]\n${boardContext || "Board kosong."}${selectedSection}${externalSection}\n\n[PERMINTAAN USER]\n${prompt}`;
+  const visionInstructionSection = validVisionImage
+    ? `\n\n[INSTRUKSI MULTIMODAL VISION — GAMBAR TERLAMPIR: "${validVisionImage.name}"]\nAnalisis secara teliti seluruh teks, catatan tulisan tangan, sticky notes, tabel, struktur diagram alur (flowchart), slide, atau sketsa wireframe UI pada gambar yang dilampirkan. Jika user meminta mengonversi/mengekstrak gambar ke kanvas (atau meminta merapikan foto papan tulis/screenshot), WAJIB hasilkan "canvasDrop" ("autoInsert": true) dengan "kind" yang paling cocok dengan isi visual gambar ("flowchart", "stickies", "table", "kanban", "slides", "prototype", atau "doc").`
+    : "";
+
+  const contextualUserPrompt = `[KONTEKS KANVAS BOARD SAAT INI]\n${boardContext || "Board kosong."}${selectedSection}${externalSection}${visionInstructionSection}\n\n[PERMINTAAN USER]\n${prompt}`;
   contents.push({
     role: "user",
-    parts: [{ text: contextualUserPrompt }],
+    parts: validVisionImage
+      ? [
+          {
+            inline_data: {
+              mime_type: validVisionImage.mimeType,
+              data: validVisionImage.base64Data,
+            },
+          },
+          { text: contextualUserPrompt },
+        ]
+      : [{ text: contextualUserPrompt }],
   });
 
   const systemInstruction = buildSystemInstruction(
-    quota.plan,
     persona,
     body.forcedFormat,
     selectedTargets
   );
-  let lastErrorMsg = "Gagal menghubungi Google AI Studio Gemini API.";
 
-  for (const modelName of MODEL_CANDIDATES) {
+  // OpenAI & OpenRouter BYOK Execution Path
+  if (providerId === "openai" || providerId === "openrouter") {
+    const endpoint =
+      providerId === "openai"
+        ? "https://api.openai.com/v1/chat/completions"
+        : "https://openrouter.ai/api/v1/chat/completions";
+    const targetModel =
+      customModel ||
+      (providerId === "openai" ? "gpt-4o-mini" : "google/gemini-2.5-flash");
+
+    type OpenAiMessageContent =
+      | string
+      | Array<
+          | { type: "text"; text: string }
+          | { type: "image_url"; image_url: { url: string } }
+        >;
+
+    const oaiMessages: Array<{
+      role: "system" | "user" | "assistant";
+      content: OpenAiMessageContent;
+    }> = [{ role: "system", content: systemInstruction }];
+
+    for (const h of history) {
+      if (!h.content?.trim()) continue;
+      oaiMessages.push({
+        role: h.role === "assistant" ? "assistant" : "user",
+        content: h.content.slice(0, 3000),
+      });
+    }
+
+    oaiMessages.push({
+      role: "user",
+      content: validVisionImage
+        ? [
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:${validVisionImage.mimeType};base64,${validVisionImage.base64Data}`,
+              },
+            },
+            { type: "text", text: contextualUserPrompt },
+          ]
+        : contextualUserPrompt,
+    });
+
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${customApiKey}`,
+      };
+      if (providerId === "openrouter") {
+        headers["HTTP-Referer"] = "https://github.com/Virgarakha/memo";
+        headers["X-Title"] = "Memo Open-Source Workspace";
+      }
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: targetModel,
+          messages: oaiMessages,
+          temperature: 0.6,
+          max_tokens: 4096,
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        return Response.json(
+          {
+            error: `${providerId === "openai" ? "OpenAI" : "OpenRouter"} (${targetModel}) HTTP ${res.status}: ${errBody.slice(0, 220)}`,
+          },
+          { status: 502 }
+        );
+      }
+
+      const oaiData = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        model?: string;
+      };
+      const rawText = oaiData.choices?.[0]?.message?.content?.trim() ?? "";
+      if (!rawText) {
+        return Response.json(
+          { error: "Respons model kosong." },
+          { status: 502 }
+        );
+      }
+
+      const structured = parseGeminiJsonSafe(rawText);
+      const normalizedDrop = enforceNarrativeProseOnDrop(
+        normalizeDropForSelectedTarget(
+          structured.canvasDrop,
+          prompt,
+          selectedTargets,
+          body.forcedFormat
+        ),
+        prompt
+      );
+
+      return Response.json({
+        reply: structured.reply,
+        followUpSuggestions: structured.followUpSuggestions,
+        canvasDrop: normalizedDrop,
+        model: oaiData.model || targetModel,
+        quota: createUnlimitedQuotaSnapshot(),
+      });
+    } catch (err) {
+      return Response.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Gagal menghubungi provider AI BYOK.",
+        },
+        { status: 502 }
+      );
+    }
+  }
+
+  let lastErrorMsg = "Gagal menghubungi Google AI Studio Gemini API.";
+  const candidateModels = customModel
+    ? [customModel, ...MODEL_CANDIDATES.filter((m) => m !== customModel)]
+    : MODEL_CANDIDATES;
+
+  for (const modelName of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -725,7 +809,7 @@ export async function POST(request: NextRequest) {
           contents,
           generationConfig: {
             temperature: 0.6,
-            maxOutputTokens: isFreePlan ? 900 : 4096,
+            maxOutputTokens: 4096,
             responseMimeType: "application/json",
           },
         }),
@@ -758,8 +842,7 @@ export async function POST(request: NextRequest) {
       }
 
       const structured = parseGeminiJsonSafe(rawText);
-      let finalReply = structured.reply;
-      let normalizedDrop = enforceNarrativeProseOnDrop(
+      const normalizedDrop = enforceNarrativeProseOnDrop(
         normalizeDropForSelectedTarget(
           structured.canvasDrop,
           prompt,
@@ -769,58 +852,12 @@ export async function POST(request: NextRequest) {
         prompt
       );
 
-      // Post-generation Free Plan sanitization
-      if (isFreePlan && normalizedDrop) {
-        if (!isAiCanvasDropAllowedForPlan("free", normalizedDrop.kind)) {
-          normalizedDrop = null;
-          finalReply = `${finalReply}\n\n*(Catatan Paket Free: Pembuatan komponen ${structured.canvasDrop?.kind || "diagram"} otomatis di kanvas hanya tersedia pada Paket Starter & Business.)*`;
-        } else if (
-          normalizedDrop.kind === "stickies" &&
-          Array.isArray(normalizedDrop.stickies) &&
-          normalizedDrop.stickies.length > FREE_AI_MAX_STICKIES
-        ) {
-          normalizedDrop = {
-            ...normalizedDrop,
-            stickies: normalizedDrop.stickies.slice(0, FREE_AI_MAX_STICKIES),
-          };
-        }
-      }
-
-      // Increment daily AI prompt counter monotonically in Supabase
-      const today = getUtcTodayDateString();
-      const nextUsed = quota.usedToday + 1;
-      if (quota.usedToday === 0) {
-        await supabase.from("ai_usage_daily").insert({
-          user_id: user.id,
-          usage_date: today,
-          prompt_count: 1,
-        });
-      } else {
-        await supabase
-          .from("ai_usage_daily")
-          .update({ prompt_count: nextUsed })
-          .eq("user_id", user.id)
-          .eq("usage_date", today);
-      }
-
-      const updatedQuota: AiQuotaSnapshot = {
-        plan: quota.plan,
-        usedToday: nextUsed,
-        dailyLimit: quota.dailyLimit,
-        remainingToday:
-          quota.dailyLimit === null
-            ? null
-            : Math.max(0, quota.dailyLimit - nextUsed),
-      };
-
       return Response.json({
-        reply: finalReply,
-        followUpSuggestions: isFreePlan
-          ? structured.followUpSuggestions.slice(0, 2)
-          : structured.followUpSuggestions,
+        reply: structured.reply,
+        followUpSuggestions: structured.followUpSuggestions,
         canvasDrop: normalizedDrop,
         model: data.modelVersion || modelName,
-        quota: updatedQuota,
+        quota: createUnlimitedQuotaSnapshot(),
       });
     } catch (err) {
       lastErrorMsg =

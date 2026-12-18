@@ -1,4 +1,8 @@
-import type { CanvasWidget, ConnectorRouting } from "@/types/memo";
+import type {
+  CanvasWidget,
+  ConnectorRouting,
+  FlowTransitionType,
+} from "@/types/memo";
 
 export interface Camera {
   x: number;
@@ -252,6 +256,14 @@ export interface FrameFlowEdge {
   toOrder: number;
   flowIndex: number;
   isLoopBack: boolean;
+  transition: FlowTransitionType;
+}
+
+export interface HotspotFlowEdge {
+  fromWidget: CanvasWidget;
+  parentFrameId: string | null;
+  toFrame: CanvasWidget;
+  transition: FlowTransitionType;
 }
 
 export interface PresentationFlowChain {
@@ -265,6 +277,7 @@ export interface PresentationFrameFlowGraph {
   flows: PresentationFlowChain[];
   flowChainByFrameId: Map<string, PresentationFlowChain>;
   edges: FrameFlowEdge[];
+  hotspotEdges: HotspotFlowEdge[];
   flowOrderByFrameId: Map<string, number>;
   connectedFrameIds: Set<string>;
   startFrameId: string | null;
@@ -273,13 +286,14 @@ export interface PresentationFrameFlowGraph {
 
 /**
  * Resolves independent Figma-Prototype-style presentation flow chains (`flows`)
- * by traversing `frame.style.nextFrameId` from explicit `isFlowStart` or chain heads (`inDegree === 0`).
+ * by traversing `frame.style.nextFrameId` (and interactive widget hotspots `prototypeTargetFrameId`)
+ * from explicit `isFlowStart` or chain heads (`inDegree === 0`).
  * Each connected chain gets its own 1-based slide sequence (`1 -> 2 -> 3`) and isolated presentation deck!
  */
 export function resolvePresentationFrameFlow(
-  rawFrames: CanvasWidget[]
+  rawWidgets: CanvasWidget[]
 ): PresentationFrameFlowGraph {
-  const visibleFrames = rawFrames.filter(
+  const visibleFrames = rawWidgets.filter(
     (w) => w.type === "frame" && !w.style.hidden
   );
   const baseSorted = [...visibleFrames].sort(
@@ -302,8 +316,47 @@ export function resolvePresentationFrameFlow(
     }
   }
 
+  // Collect interactive clickable widget hotspots (Widget inside Frame -> Target Frame)
+  const hotspotEdges: HotspotFlowEdge[] = [];
+  const hotspotTargetsByFrame = new Map<string, string[]>();
+  const hotspotInDegree = new Map<string, number>();
+  for (const f of baseSorted) {
+    hotspotInDegree.set(f.id, 0);
+  }
+
+  for (const w of rawWidgets) {
+    if (w.type === "frame" || w.style.hidden) continue;
+    const targetId = w.style.prototypeTargetFrameId;
+    if (!targetId || !frameById.has(targetId)) continue;
+    const toFrame = frameById.get(targetId)!;
+    const parentFrameId =
+      (w.parent_frame_id && frameById.has(w.parent_frame_id)
+        ? w.parent_frame_id
+        : null) ??
+      findContainingFrameId(
+        { x: w.x, y: w.y, width: w.width, height: w.height },
+        baseSorted
+      );
+    if (parentFrameId === targetId) continue;
+    hotspotEdges.push({
+      fromWidget: w,
+      parentFrameId,
+      toFrame,
+      transition: w.style.prototypeTransition ?? "dissolve",
+    });
+    if (parentFrameId) {
+      const list = hotspotTargetsByFrame.get(parentFrameId) ?? [];
+      if (!list.includes(targetId)) {
+        list.push(targetId);
+        hotspotTargetsByFrame.set(parentFrameId, list);
+        hotspotInDegree.set(targetId, (hotspotInDegree.get(targetId) ?? 0) + 1);
+      }
+    }
+  }
+
   const explicitStarts = baseSorted.filter((f) => Boolean(f.style.isFlowStart));
-  const hasFlowArrows = nextMap.size > 0;
+  const hasFrameArrows = nextMap.size > 0;
+  const hasFlowArrows = hasFrameArrows || hotspotEdges.length > 0;
 
   if (!hasFlowArrows && explicitStarts.length === 0) {
     const flowOrderByFrameId = new Map<string, number>();
@@ -315,6 +368,7 @@ export function resolvePresentationFrameFlow(
       flows: [],
       flowChainByFrameId: new Map(),
       edges: [],
+      hotspotEdges: [],
       flowOrderByFrameId,
       connectedFrameIds: new Set<string>(),
       startFrameId: baseSorted[0]?.id ?? null,
@@ -342,6 +396,27 @@ export function resolvePresentationFrameFlow(
       }
       const nextId = nextMap.get(cur.id);
       cur = nextId ? frameById.get(nextId) : undefined;
+    }
+
+    // If this head had NO linear frame-to-frame arrows but HAS interactive hotspot links (pure UI prototype flow),
+    // expand reachable hotspot target screens in BFS order so the prototype player includes all screens of that app flow!
+    if (!hasFrameArrows && hotspotTargetsByFrame.has(head.id)) {
+      const queue = [head.id];
+      while (queue.length > 0) {
+        const currId = queue.shift()!;
+        for (const hTargetId of hotspotTargetsByFrame.get(currId) ?? []) {
+          if (chainVisited.has(hTargetId)) continue;
+          const tf = frameById.get(hTargetId);
+          if (!tf) continue;
+          chainVisited.add(hTargetId);
+          chainFrames.push(tf);
+          if (!globalVisited.has(hTargetId)) {
+            globalVisited.add(hTargetId);
+            orderedFrames.push(tf);
+          }
+          queue.push(hTargetId);
+        }
+      }
     }
 
     if (chainFrames.length === 0) return;
@@ -378,6 +453,24 @@ export function resolvePresentationFrameFlow(
       (inDegree.get(head.id) ?? 0) === 0
     ) {
       buildChainFromHead(head);
+    }
+  }
+
+  // 2B. Pure Hotspot UI Prototype heads (when no frame-to-frame arrows exist)
+  if (!hasFrameArrows && hotspotTargetsByFrame.size > 0) {
+    for (const head of spatialSorted) {
+      if (
+        !globalVisited.has(head.id) &&
+        hotspotTargetsByFrame.has(head.id) &&
+        (hotspotInDegree.get(head.id) ?? 0) === 0
+      ) {
+        buildChainFromHead(head);
+      }
+    }
+    for (const head of spatialSorted) {
+      if (!globalVisited.has(head.id) && hotspotTargetsByFrame.has(head.id)) {
+        buildChainFromHead(head);
+      }
     }
   }
 
@@ -430,7 +523,13 @@ export function resolvePresentationFrameFlow(
       toOrder,
       flowIndex: sourceChain?.flowIndex ?? 1,
       isLoopBack: toIdxInSourceChain >= 0 && toIdxInSourceChain + 1 <= fromOrder,
+      transition: fromFrame.style.flowTransition ?? "slide",
     });
+  }
+
+  for (const he of hotspotEdges) {
+    if (he.parentFrameId) connectedFrameIds.add(he.parentFrameId);
+    connectedFrameIds.add(he.toFrame.id);
   }
 
   edges.sort((a, b) => a.flowIndex - b.flowIndex || a.fromOrder - b.fromOrder);
@@ -443,6 +542,7 @@ export function resolvePresentationFrameFlow(
     flows,
     flowChainByFrameId,
     edges,
+    hotspotEdges,
     flowOrderByFrameId,
     connectedFrameIds,
     startFrameId,
@@ -822,6 +922,95 @@ export function serializeBoardToSvg(
       elements.push(
         `<path d="${d}" fill="none" stroke="${w.style.stroke || "#0f172a"}" stroke-width="${w.style.strokeWidth || 3}" stroke-linecap="round" stroke-linejoin="round"/>`
       );
+    } else if (w.type === "sticker") {
+      const emoji = w.style.stickerData?.emoji || w.content || "👍";
+      const badgeBg = w.style.stickerData?.badgeColor || "#ffffff";
+      const cx = w.x + w.width / 2;
+      const cy = w.y + w.height / 2;
+      const r = Math.min(w.width, w.height) / 2;
+      elements.push(
+        `<g><circle cx="${cx}" cy="${cy}" r="${r}" fill="${badgeBg}" stroke="rgba(15,23,42,0.14)" stroke-width="2"/><text x="${cx}" y="${cy + r * 0.34}" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(r * 1.05)}">${escapeXml(emoji)}</text></g>`
+      );
+    } else if (w.type === "code") {
+      const codeData = w.style.codeData;
+      const dark = codeData?.theme !== "light";
+      const cardFill = dark ? "#0d1117" : "#ffffff";
+      const hdrFill = dark ? "#161b22" : "#f8fafc";
+      const borderStroke = dark ? "#30363d" : "#cbd5e1";
+      const titleFill = dark ? "#e6edf3" : "#0f172a";
+      const codeFill = dark ? "#c9d1d9" : "#1e293b";
+      const codeLines = (codeData?.code || "").split("\n").slice(0, 14);
+      const codeTspans = codeLines
+        .map(
+          (ln, i) =>
+            `<tspan x="${w.x + 16}" dy="${i === 0 ? 0 : 17}">${escapeXml(ln.slice(0, 68) || " ")}</tspan>`
+        )
+        .join("");
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="${cardFill}" stroke="${borderStroke}" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="36" rx="14" fill="${hdrFill}"/><circle cx="${w.x + 16}" cy="${w.y + 18}" r="4" fill="#f43f5e"/><circle cx="${w.x + 28}" cy="${w.y + 18}" r="4" fill="#facc15"/><circle cx="${w.x + 40}" cy="${w.y + 18}" r="4" fill="#22c55e"/><text x="${w.x + 56}" y="${w.y + 22}" font-family="monospace" font-size="12" font-weight="700" fill="${titleFill}">${escapeXml(w.content || "snippet")} (${escapeXml(codeData?.language || "code")})</text><text x="${w.x + 16}" y="${w.y + 58}" font-family="monospace" font-size="11.5" fill="${codeFill}">${codeTspans}</text></g>`
+      );
+    } else if (w.type === "diagram" && w.style.diagramData && w.style.diagramData.nodes.length > 0) {
+      const dNodes = w.style.diagramData.nodes;
+      const dEdges = w.style.diagramData.edges;
+      let dMinX = Infinity;
+      let dMinY = Infinity;
+      let dMaxX = -Infinity;
+      let dMaxY = -Infinity;
+      for (const n of dNodes) {
+        dMinX = Math.min(dMinX, n.x);
+        dMinY = Math.min(dMinY, n.y);
+        dMaxX = Math.max(dMaxX, n.x + n.width);
+        dMaxY = Math.max(dMaxY, n.y + n.height);
+      }
+      const dW = Math.max(120, dMaxX - dMinX);
+      const dH = Math.max(120, dMaxY - dMinY);
+      const innerPad = 24;
+      const availW = Math.max(80, w.width - innerPad * 2);
+      const availH = Math.max(80, w.height - 44 - innerPad * 2);
+      const sc = Math.min(1, availW / dW, availH / dH);
+      const offX = w.x + innerPad + (availW - dW * sc) / 2 - dMinX * sc;
+      const offY = w.y + 44 + innerPad + (availH - dH * sc) / 2 - dMinY * sc;
+      const dNodeMap = new Map(dNodes.map((n) => [n.id, n]));
+
+      const subSvg: string[] = [
+        `<rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>`,
+        `<text x="${w.x + 16}" y="${w.y + 26}" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">${escapeXml(w.content || "Diagram")}</text>`,
+      ];
+
+      for (const ed of dEdges) {
+        const fn = dNodeMap.get(ed.from);
+        const tn = dNodeMap.get(ed.to);
+        if (!fn || !tn) continue;
+        const x1 = offX + (fn.x + fn.width / 2) * sc;
+        const y1 = offY + (fn.y + fn.height / 2) * sc;
+        const x2 = offX + (tn.x + tn.width / 2) * sc;
+        const y2 = offY + (tn.y + tn.height / 2) * sc;
+        subSvg.push(
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${ed.stroke || "#475569"}" stroke-width="1.8" marker-end="url(#memo-arrow)"/>`
+        );
+      }
+
+      for (const n of dNodes) {
+        const nx = offX + n.x * sc;
+        const ny = offY + n.y * sc;
+        const nw = n.width * sc;
+        const nh = n.height * sc;
+        const rx = n.shape === "pill" ? nh / 2 : n.shape === "rounded" ? 10 * sc : 4;
+        subSvg.push(
+          `<rect x="${nx}" y="${ny}" width="${nw}" height="${nh}" rx="${rx}" fill="${n.fill || "#ffffff"}" stroke="${n.stroke || "#334155"}" stroke-width="1.6"/>` +
+            renderMultilineSvgText(
+              n.text,
+              nx + nw / 2,
+              ny + nh / 2,
+              Math.max(40, nw - 12),
+              Math.max(9, Math.round((n.fontSize || 13) * sc)),
+              n.textColor || "#0f172a",
+              "center"
+            )
+        );
+      }
+
+      elements.push(`<g>${subSvg.join("")}</g>`);
     } else {
       // Structured Miro Formats (table, kanban, doc, prototype, timeline, matrix, journey, engage, talktrack, flow)
       elements.push(

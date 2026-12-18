@@ -6,7 +6,7 @@ export async function POST() {
       paid: false,
       paymentsEnabled: false,
       error:
-        "Fitur pembayaran saat ini dihentikan. Perubahan paket (plan) hanya dapat dilakukan langsung melalui Supabase.",
+        "Memo adalah proyek Open Source — seluruh fitur dan template terbuka gratis tanpa pembayaran.",
     },
     { status: 403 }
   );

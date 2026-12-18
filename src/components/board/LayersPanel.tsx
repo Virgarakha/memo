@@ -17,6 +17,7 @@ import {
   Folder,
   Frame as FrameIcon,
   GitCompareArrows,
+  GitFork,
   Grid2x2,
   Group,
   Hash,
@@ -60,45 +61,52 @@ interface LayersPanelProps {
 }
 
 function LayerTypeIcon({ type }: { type: CanvasWidget["type"] }) {
+  const cls = "w-3.5 h-3.5 text-[#656871] shrink-0";
   switch (type) {
     case "frame":
       return <Hash className="w-3.5 h-3.5 text-[#4262ff] shrink-0" />;
     case "text":
-      return <TypeIcon className="w-3.5 h-3.5 text-slate-700 shrink-0" />;
+      return <TypeIcon className={cls} />;
     case "shape":
-      return <Shapes className="w-3.5 h-3.5 text-indigo-600 shrink-0" />;
+      return <Shapes className={cls} />;
     case "sticky":
-      return <StickyNote className="w-3.5 h-3.5 text-amber-500 shrink-0" />;
+      return <StickyNote className={cls} />;
     case "image":
-      return <ImageIcon className="w-3.5 h-3.5 text-sky-600 shrink-0" />;
+      return <ImageIcon className={cls} />;
     case "connector":
-      return <ArrowUpRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />;
+      return <ArrowUpRight className={cls} />;
     case "pen":
-      return <PenTool className="w-3.5 h-3.5 text-slate-600 shrink-0" />;
+      return <PenTool className={cls} />;
     case "embed":
-      return <Code2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />;
+      return <Code2 className={cls} />;
     case "table":
-      return <Table2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
+      return <Table2 className={cls} />;
     case "kanban":
-      return <Columns3 className="w-3.5 h-3.5 text-sky-600 shrink-0" />;
+      return <Columns3 className={cls} />;
     case "doc":
-      return <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />;
+      return <FileText className={cls} />;
     case "prototype":
-      return <Smartphone className="w-3.5 h-3.5 text-violet-600 shrink-0" />;
+      return <Smartphone className={cls} />;
     case "timeline":
-      return <GitCompareArrows className="w-3.5 h-3.5 text-teal-600 shrink-0" />;
+      return <GitCompareArrows className={cls} />;
     case "matrix":
-      return <Grid2x2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />;
+      return <Grid2x2 className={cls} />;
     case "journey":
-      return <MapIcon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />;
+      return <MapIcon className={cls} />;
     case "engage":
-      return <Vote className="w-3.5 h-3.5 text-rose-600 shrink-0" />;
+      return <Vote className={cls} />;
     case "talktrack":
-      return <Video className="w-3.5 h-3.5 text-teal-600 shrink-0" />;
+      return <Video className={cls} />;
     case "flow":
-      return <Sparkles className="w-3.5 h-3.5 text-purple-600 shrink-0" />;
+      return <Sparkles className={cls} />;
+    case "diagram":
+      return <GitFork className={cls} />;
+    case "code":
+      return <Code2 className={cls} />;
+    case "sticker":
+      return <Sparkles className={cls} />;
     default:
-      return <Layers className="w-3.5 h-3.5 text-slate-500 shrink-0" />;
+      return <Layers className={cls} />;
   }
 }
 
@@ -589,14 +597,12 @@ export default function LayersPanel({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      className="absolute left-3 top-17 bottom-16 w-68 z-30 rounded-[16px] miro-popover flex flex-col overflow-hidden select-none"
+      className="absolute left-3 top-16 bottom-16 w-64 z-30 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.1)] flex flex-col overflow-hidden select-none"
     >
-      {/* Top Figma Layers Header */}
-      <div className="px-3.5 py-2.5 border-b border-[#ecece8] flex items-center justify-between gap-2 bg-[#fafbfe]">
-        <div className="flex items-center gap-2">
-          <Layers className="w-4 h-4 text-[#4262ff]" />
-          <span className="text-xs font-bold text-[#050038]">Layers</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-[#eef2ff] text-[#4262ff] text-[10px] font-bold">
+      <div className="px-3 h-10 border-b border-[#ecece9] flex items-center justify-between gap-2 bg-[#fafaf9]">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold text-[#1c1c1e]">Layers</span>
+          <span className="text-[11px] text-[#8e8e93] tabular-nums">
             {widgets.length}
           </span>
         </div>
@@ -608,8 +614,8 @@ export default function LayersPanel({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={onWrapSelectionInFrame}
-                title="Add Frame dari pilihan (Ctrl+Alt+G)"
-                className="p-1.5 rounded-lg hover:bg-[#eef2ff] text-[#4262ff] disabled:opacity-30 cursor-pointer"
+                title="Wrap selection in frame (Ctrl+Alt+G)"
+                className="w-6.5 h-6.5 rounded-[5px] hover:bg-[#f2f2f0] flex items-center justify-center text-[#555861] disabled:opacity-30 cursor-pointer"
               >
                 <FrameIcon className="w-3.5 h-3.5" />
               </button>
@@ -617,8 +623,8 @@ export default function LayersPanel({
                 type="button"
                 disabled={selectedIds.length < 2}
                 onClick={onGroupSelected}
-                title="Group pilihan (Ctrl+G)"
-                className="p-1.5 rounded-lg hover:bg-violet-50 text-violet-600 disabled:opacity-30 cursor-pointer"
+                title="Group selection (Ctrl+G)"
+                className="w-6.5 h-6.5 rounded-[5px] hover:bg-[#f2f2f0] flex items-center justify-center text-[#555861] disabled:opacity-30 cursor-pointer"
               >
                 <Group className="w-3.5 h-3.5" />
               </button>
@@ -626,8 +632,8 @@ export default function LayersPanel({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={onUngroupOrUnframeSelected}
-                title="Unframe / Ungroup (Ctrl+Shift+G)"
-                className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-700 disabled:opacity-30 cursor-pointer"
+                title="Unframe / ungroup (Ctrl+Shift+G)"
+                className="w-6.5 h-6.5 rounded-[5px] hover:bg-[#f2f2f0] flex items-center justify-center text-[#555861] disabled:opacity-30 cursor-pointer"
               >
                 <Ungroup className="w-3.5 h-3.5" />
               </button>
@@ -636,34 +642,32 @@ export default function LayersPanel({
           <button
             type="button"
             onClick={onClose}
-            title="Tutup Layers Panel"
-            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 cursor-pointer"
+            title="Close"
+            className="w-6.5 h-6.5 rounded-[5px] hover:bg-[#f2f2f0] flex items-center justify-center text-[#8e8e93] hover:text-[#1c1c1e] cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Layer Search Bar */}
-      <div className="p-2 border-b border-[#ecece8]">
+      <div className="p-2 border-b border-[#ecece9]">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
-            placeholder="Filter frame, group, layer..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#f4f5f8] border border-transparent focus:bg-white focus:border-[#4262ff] text-xs text-[#1c1c1e] focus:outline-none select-text"
+            placeholder="Filter layers..."
+            className="w-full h-7.5 pl-8 pr-2.5 rounded-[6px] bg-[#f4f4f2] border border-transparent focus:bg-white focus:border-[#4262ff] text-xs text-[#1c1c1e] focus:outline-none select-text"
           />
         </div>
       </div>
 
-      {/* Hierarchical Tree Body */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
         {widgets.length === 0 ? (
-          <div className="py-10 px-4 text-center text-xs text-slate-400">
-            Kanvas masih kosong. Buat Frame, Shape, Text, atau Sticky Note untuk melihat hierarki layer ala Figma.
+          <div className="py-10 px-4 text-center text-xs text-[#8e8e93]">
+            No layers on this board yet.
           </div>
         ) : (
           <>
@@ -905,10 +909,9 @@ export default function LayersPanel({
         )}
       </div>
 
-      {/* Footer Hint */}
-      <div className="px-3 py-2 border-t border-[#ecece8] bg-[#fafbfe] text-[10.5px] text-[#656b81] flex items-center justify-between">
-        <span>Klik 2x layer di kanvas untuk masuk Frame</span>
-        <span className="font-mono text-[10px] text-[#4262ff]">Alt+1</span>
+      <div className="px-3 py-1.5 border-t border-[#ecece9] bg-[#fafaf9] text-[11px] text-[#6e6e73] flex items-center justify-between">
+        <span>Double-click to rename</span>
+        <span className="font-mono text-[10px] text-[#8e8e93]">Alt+1</span>
       </div>
     </motion.aside>
   );

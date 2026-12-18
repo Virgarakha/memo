@@ -8,24 +8,17 @@ import { createClient } from "@/lib/supabase/client";
 import { copyTextSafe, generateUuid } from "@/lib/id";
 import { BOARD_TEMPLATES } from "@/lib/templates";
 import {
-  canUsePlanFeature,
   cloneTemplateWidgetsForBoard,
-  formatRupiah,
-  getPlanUpgradeReason,
   parsePortableTemplateJson,
 } from "@/lib/plans-and-templates";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
-import PricingPlansModal from "@/components/pricing/PricingPlansModal";
 import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
-import BuyTemplateModal from "@/components/templates/BuyTemplateModal";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import TeamMembersModal from "@/components/dashboard/TeamMembersModal";
-import CreatorPayoutModal from "@/components/payments/CreatorPayoutModal";
 import type {
   Board,
   CanvasWidget,
   MarketplaceTemplate,
-  PlanTier,
   Profile,
   Space,
   Team,
@@ -37,27 +30,22 @@ import {
   ChevronDown,
   Command,
   Copy,
-  Crown,
   Download,
   FolderPlus,
   Globe,
   Home,
-  Layers,
   LayoutTemplate,
   Loader2,
-  Lock,
   LogOut,
   MoreHorizontal,
   Pencil,
   Plus,
   Search,
   Share2,
-  Sparkles,
   Star,
   Trash2,
   Upload,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 
@@ -69,7 +57,7 @@ interface DashboardClientProps {
   initialGuestBoards: Board[];
   initialStarredIds: string[];
   initialMarketplaceTemplates: MarketplaceTemplate[];
-  initialPurchasedTemplateIds: string[];
+  initialPurchasedTemplateIds?: string[];
   highlightedTemplateId?: string | null;
 }
 
@@ -81,7 +69,94 @@ type NavFilter =
   | { type: "trash" }
   | { type: "space"; spaceId: string };
 
-const SPACE_ICONS = ["🚀", "💡", "📐", "🎯", "⚡", "🧩", "📊", "🛠️"];
+const SPACE_ICONS = ["#", "□", "◇", "○", "△", "⊞", "◈", "⌘"];
+
+function StarterTemplateSchematic({ templateKey }: { templateKey: string }) {
+  if (templateKey === "kanban") {
+    return (
+      <div className="w-full h-full p-2.5 grid grid-cols-3 gap-1.5">
+        {[2, 1, 2].map((rows, colIdx) => (
+          <div
+            key={colIdx}
+            className="rounded-[4px] border border-[#e5e5e2] bg-white p-1 space-y-1"
+          >
+            <div className="h-1 w-6 rounded-xs bg-[#d4d4d0]" />
+            {Array.from({ length: rows }).map((_, rIdx) => (
+              <div
+                key={rIdx}
+                className="h-2.5 rounded-[2px] bg-[#f5f5f3] border border-[#e8e8e5]"
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (templateKey === "flowchart") {
+    return (
+      <svg viewBox="0 0 140 60" className="w-full h-full" fill="none">
+        <rect
+          x="12"
+          y="20"
+          width="28"
+          height="18"
+          rx="9"
+          fill="#ffffff"
+          stroke="#1c1c1e"
+          strokeWidth="1.2"
+        />
+        <polygon
+          points="70,13 85,29 70,45 55,29"
+          fill="#eef2ff"
+          stroke="#4262ff"
+          strokeWidth="1.2"
+        />
+        <rect
+          x="98"
+          y="10"
+          width="30"
+          height="15"
+          rx="3"
+          fill="#ffffff"
+          stroke="#1c1c1e"
+          strokeWidth="1.2"
+        />
+        <rect
+          x="98"
+          y="33"
+          width="30"
+          height="15"
+          rx="3"
+          fill="#ffffff"
+          stroke="#1c1c1e"
+          strokeWidth="1.2"
+        />
+        <path
+          d="M40 29H55M85 29H92V17.5H98M85 29H92V40.5H98"
+          stroke="#8e8e93"
+          strokeWidth="1.15"
+        />
+      </svg>
+    );
+  }
+
+  if (templateKey === "brainstorm" || templateKey === "retro") {
+    return (
+      <div className="w-full h-full p-2.5 grid grid-cols-3 gap-1.5 items-center">
+        <div className="h-8 rounded-[3px] bg-[#fff6b3] border border-[#e8dc84]" />
+        <div className="h-8 rounded-[3px] bg-[#dcfce7] border border-[#b8ebc9]" />
+        <div className="h-8 rounded-[3px] bg-[#e8ecff] border border-[#c7d2fe]" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full h-full flex items-center justify-center text-[#8e8e93]">
+      <Plus className="w-4 h-4" strokeWidth={1.6} />
+    </div>
+  );
+}
 
 export default function DashboardClient({
   initialProfile,
@@ -110,16 +185,13 @@ export default function DashboardClient({
     () => new Set(initialStarredIds)
   );
 
-  // Marketplace Templates & Purchases State
   const [marketplaceTemplates, setMarketplaceTemplates] = useState<
     MarketplaceTemplate[]
   >(initialMarketplaceTemplates);
-  const [purchasedIds, setPurchasedIds] = useState<Set<string>>(
-    () => new Set(initialPurchasedTemplateIds)
+  const [purchasedIds] = useState<Set<string>>(
+    () => new Set(initialPurchasedTemplateIds ?? [])
   );
-  const [templatePriceFilter, setTemplatePriceFilter] = useState<
-    "all" | "free" | "paid" | "mine"
-  >("all");
+  const [templateFilter, setTemplateFilter] = useState<"all" | "mine">("all");
 
   const [nav, setNav] = useState<NavFilter>(() =>
     highlightedTemplateId ? { type: "templates" } : { type: "home" }
@@ -130,22 +202,15 @@ export default function DashboardClient({
   const [creatingKey, setCreatingKey] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Modals
-  const [showPricingModal, setShowPricingModal] = useState(false);
-  const [pricingHighlightReason, setPricingHighlightReason] = useState<
-    string | null
-  >(null);
   const [publishModalTarget, setPublishModalTarget] = useState<{
     board: Board;
     existingTemplate?: MarketplaceTemplate | null;
   } | null>(null);
-  const [buyModalTemplate, setBuyModalTemplate] =
-    useState<MarketplaceTemplate | null>(null);
 
   const [showOnboarding, setShowOnboarding] = useState(
     !initialProfile.onboarding_completed
   );
-  const [onboardRole, setOnboardRole] = useState("Product & PM");
+  const [onboardRole, setOnboardRole] = useState("Product Management");
   const [onboardUseCase, setOnboardUseCase] = useState(
     "System Architecture & Flows"
   );
@@ -153,44 +218,12 @@ export default function DashboardClient({
   const [showNewSpaceModal, setShowNewSpaceModal] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState("");
   const [newSpaceDesc, setNewSpaceDesc] = useState("");
-  const [newSpaceIcon, setNewSpaceIcon] = useState("🚀");
+  const [newSpaceIcon, setNewSpaceIcon] = useState("#");
 
   const [showNewTeamModal, setShowNewTeamModal] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [showTeamMembersModal, setShowTeamMembersModal] = useState(false);
-  const [showCreatorPayoutModal, setShowCreatorPayoutModal] = useState(false);
 
-  // Auto-sync team plans from Supabase when tab regains focus (plans are managed exclusively via Supabase)
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    let cancelled = false;
-
-    async function syncTeamPlansFromSupabase() {
-      const { data } = await supabase.from("teams").select("id, plan");
-      if (cancelled || !data) return;
-      const planMap = new Map(
-        data.map((row) => [row.id, (row.plan || "free") as PlanTier])
-      );
-      setTeams((prev) =>
-        prev.map((t) => {
-          const dbPlan = planMap.get(t.id);
-          return dbPlan && dbPlan !== t.plan ? { ...t, plan: dbPlan } : t;
-        })
-      );
-    }
-
-    function onFocus() {
-      void syncTeamPlansFromSupabase();
-    }
-
-    window.addEventListener("focus", onFocus);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [supabase]);
-
-  // Card menus & inline rename
   const [openMenuBoardId, setOpenMenuBoardId] = useState<string | null>(null);
   const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -199,10 +232,9 @@ export default function DashboardClient({
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 3200);
+    }, 3000);
   }
 
-  // Global Cmd+K / Ctrl+K shortcut
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -219,8 +251,6 @@ export default function DashboardClient({
     [teams, activeTeamId]
   );
 
-  const activePlan = (activeTeam?.plan || "free") as PlanTier;
-
   const teamSpaces = useMemo(
     () => spaces.filter((s) => s.team_id === activeTeam?.id),
     [spaces, activeTeam]
@@ -236,15 +266,6 @@ export default function DashboardClient({
         ),
     [boards, activeTeam]
   );
-
-  // Miro Free-Plan 3-Editable-Board Pool computation
-  const editablePoolIds = useMemo(() => {
-    const nonArchived = activeTeamBoards.filter((b) => !b.is_archived);
-    if (activePlan !== "free") {
-      return new Set(nonArchived.map((b) => b.id));
-    }
-    return new Set(nonArchived.slice(0, 3).map((b) => b.id));
-  }, [activeTeamBoards, activePlan]);
 
   const activeNonArchivedCount = useMemo(
     () => activeTeamBoards.filter((b) => !b.is_archived).length,
@@ -283,11 +304,7 @@ export default function DashboardClient({
 
   const filteredMarketplaceTemplates = useMemo(() => {
     let list = marketplaceTemplates;
-    if (templatePriceFilter === "free") {
-      list = list.filter((t) => !t.is_paid);
-    } else if (templatePriceFilter === "paid") {
-      list = list.filter((t) => t.is_paid);
-    } else if (templatePriceFilter === "mine") {
+    if (templateFilter === "mine") {
       list = list.filter((t) => t.creator_id === profile.id);
     }
     if (searchQuery.trim()) {
@@ -301,7 +318,7 @@ export default function DashboardClient({
       );
     }
     return list;
-  }, [marketplaceTemplates, templatePriceFilter, profile.id, searchQuery]);
+  }, [marketplaceTemplates, templateFilter, profile.id, searchQuery]);
 
   const highlightedTemplate = useMemo(
     () =>
@@ -316,13 +333,6 @@ export default function DashboardClient({
     nav.type === "space"
       ? teamSpaces.find((s) => s.id === nav.spaceId) ?? null
       : null;
-
-  function isMarketplaceTemplateUnlocked(tpl: MarketplaceTemplate): boolean {
-    if (!tpl.is_paid || tpl.price_idr <= 0) return true;
-    if (tpl.creator_id === profile.id) return true;
-    if (activePlan === "business") return true;
-    return purchasedIds.has(tpl.id);
-  }
 
   async function handleCompleteOnboarding(e: React.FormEvent) {
     e.preventDefault();
@@ -347,7 +357,7 @@ export default function DashboardClient({
       const tpl =
         BOARD_TEMPLATES.find((t) => t.key === templateKey) ??
         BOARD_TEMPLATES[0];
-      const title = tpl.key === "blank" ? "Untitled Board" : `${tpl.name}`;
+      const title = tpl.key === "blank" ? "Untitled" : `${tpl.name}`;
 
       const { data: newBoard, error } = await supabase
         .from("boards")
@@ -393,11 +403,6 @@ export default function DashboardClient({
   async function handleUseMarketplaceTemplate(tpl: MarketplaceTemplate) {
     if (!activeTeam || creatingKey) return;
 
-    if (!isMarketplaceTemplateUnlocked(tpl)) {
-      setBuyModalTemplate(tpl);
-      return;
-    }
-
     setCreatingKey(`mkt-${tpl.id}`);
     try {
       const { data: newBoard, error } = await supabase
@@ -409,7 +414,7 @@ export default function DashboardClient({
           title: tpl.title,
           description: tpl.description,
           template_key: `mkt:${tpl.id}`,
-          thumbnail_accent: tpl.thumbnail_accent || "#fde047",
+          thumbnail_accent: tpl.thumbnail_accent || "#f4f4f1",
           background_style:
             tpl.background_style === "dots" || tpl.background_style === "blank"
               ? tpl.background_style
@@ -434,17 +439,13 @@ export default function DashboardClient({
         await supabase.from("board_widgets").insert(restInsert);
       }
 
-      // Record unlock/download if not already in template_purchases (bumps downloads_count via DB trigger)
       if (!purchasedIds.has(tpl.id)) {
         await supabase.from("template_purchases").upsert(
           {
             template_id: tpl.id,
             buyer_id: profile.id,
             amount_idr: 0,
-            payment_method:
-              activePlan === "business" && tpl.is_paid
-                ? "BUSINESS_PASS"
-                : "FREE",
+            payment_method: "FREE",
           },
           { onConflict: "template_id,buyer_id" }
         );
@@ -453,8 +454,8 @@ export default function DashboardClient({
       setBoards((prev) => [newBoard, ...prev]);
       router.push(`/board/${newBoard.id}`);
     } catch (err) {
-      console.error("Failed creating board from marketplace template:", err);
-      showToast("Gagal membuat board dari template.");
+      console.error("Failed creating board from template:", err);
+      showToast("Failed to create board from template.");
       setCreatingKey(null);
     }
   }
@@ -480,7 +481,7 @@ export default function DashboardClient({
           title: pkg.title,
           description: pkg.description,
           template_key: "imported",
-          thumbnail_accent: pkg.thumbnailAccent || "#fde047",
+          thumbnail_accent: pkg.thumbnailAccent || "#f4f4f1",
           background_style: pkg.backgroundStyle || "grid",
         })
         .select("*")
@@ -499,25 +500,27 @@ export default function DashboardClient({
         await supabase.from("board_widgets").insert(framesInsert);
       }
       if (restInsert.length > 0) {
-        await supabase.from("board_widgets").insert(restInsert);
+        await supabase.from("board_widgets").insert(othersOrRest(restInsert));
       }
 
       setBoards((prev) => [newBoard, ...prev]);
       router.push(`/board/${newBoard.id}`);
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : "File template .json tidak valid."
+        err instanceof Error ? err.message : "Invalid template JSON file."
       );
       setCreatingKey(null);
     }
   }
 
+  function othersOrRest<T>(items: T[]): T[] {
+    return items;
+  }
+
   async function handleDeleteMarketplaceTemplate(templateId: string) {
     setMarketplaceTemplates((prev) => prev.filter((t) => t.id !== templateId));
     await supabase.from("marketplace_templates").delete().eq("id", templateId);
-    showToast("Template dihapus dari Marketplace.");
+    showToast("Template deleted.");
   }
 
   async function handleDuplicateBoard(board: Board) {
@@ -672,15 +675,6 @@ export default function DashboardClient({
   async function handleCreateSpace(e: React.FormEvent) {
     e.preventDefault();
     if (!activeTeam || !newSpaceName.trim()) return;
-    if (
-      !canUsePlanFeature(activePlan, "unlimited_spaces") &&
-      teamSpaces.length >= 1
-    ) {
-      setShowNewSpaceModal(false);
-      setPricingHighlightReason(getPlanUpgradeReason("unlimited_spaces"));
-      setShowPricingModal(true);
-      return;
-    }
     const { data } = await supabase
       .from("spaces")
       .insert({
@@ -736,11 +730,6 @@ export default function DashboardClient({
     }
   }
 
-  function openPricingWithReason(reason: string | null = null) {
-    setPricingHighlightReason(reason);
-    setShowPricingModal(true);
-  }
-
   async function handleSignOut() {
     await supabase.auth.signOut();
     router.push("/login");
@@ -749,102 +738,65 @@ export default function DashboardClient({
 
   function renderMarketplaceTemplateCard(tpl: MarketplaceTemplate) {
     const isMine = tpl.creator_id === profile.id;
-    const isPurchased = purchasedIds.has(tpl.id);
-    const unlocked = isMarketplaceTemplateUnlocked(tpl);
     const isBusy = creatingKey === `mkt-${tpl.id}`;
 
     return (
-      <motion.div
+      <div
         key={tpl.id}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 420, damping: 30 }}
-        className="group rounded-[16px] bg-white border border-[#e6e6e6] hover:border-[#4262ff] hover:shadow-md transition flex flex-col justify-between overflow-hidden"
+        className="group rounded-[10px] bg-white border border-[#e4e4e0] hover:border-[#b8b8b2] transition flex flex-col justify-between overflow-hidden"
       >
         <div>
-          {/* 16:10 Custom or Auto-Captured Thumbnail */}
           <div
             onClick={() => void handleUseMarketplaceTemplate(tpl)}
-            style={{ backgroundColor: tpl.thumbnail_accent || "#f4f5f8" }}
-            className="relative aspect-16/10 w-full border-b border-[#ecece8] overflow-hidden cursor-pointer flex items-center justify-center"
+            style={{ backgroundColor: tpl.thumbnail_accent || "#fafaf9" }}
+            className="relative aspect-16/10 w-full border-b border-[#ecece9] overflow-hidden cursor-pointer flex items-center justify-center"
           >
             {tpl.thumbnail_url ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={tpl.thumbnail_url}
                 alt={tpl.title}
-                className="w-full h-full object-cover group-hover:scale-104 transition-transform duration-300"
+                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
               />
             ) : (
-              <div className="flex flex-col items-center gap-1 text-[#656b81]">
-                <LayoutTemplate className="w-7 h-7 text-[#4262ff]/60" />
-                <span className="text-[11px] font-medium">{tpl.category}</span>
+              <div className="flex flex-col items-center gap-1 text-[#6e6e73]">
+                <LayoutTemplate className="w-5 h-5" strokeWidth={1.6} />
+                <span className="text-[11px]">{tpl.category}</span>
               </div>
             )}
 
-            {/* Price / Access Status Pill */}
-            <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
-              {!tpl.is_paid ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white text-[10.5px] font-bold shadow-2xs">
-                  FREE
-                </span>
-              ) : isMine ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#4262ff] text-white text-[10.5px] font-bold shadow-2xs">
-                  {formatRupiah(tpl.price_idr)} • Milik Anda
-                </span>
-              ) : isPurchased ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-700 text-white text-[10.5px] font-bold shadow-2xs">
-                  ✓ Dibeli
-                </span>
-              ) : activePlan === "business" ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#ffd02f] text-[#050038] text-[10.5px] font-bold shadow-2xs">
-                  Included (Business)
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#050038]/90 text-[#ffd02f] text-[10.5px] font-extrabold shadow-2xs backdrop-blur-xs">
-                  {formatRupiah(tpl.price_idr)}
-                </span>
-              )}
-            </div>
-
-            <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-white/90 backdrop-blur-xs text-[10px] font-semibold text-[#1c1c1e]">
-              {tpl.widget_count} komponen • {tpl.downloads_count}x dipakai
+            <div className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-[4px] bg-white/90 text-[10.5px] font-medium text-[#555861] tabular-nums">
+              {tpl.widget_count} items · {tpl.downloads_count} uses
             </div>
           </div>
 
-          <div className="p-3.5 pb-2">
-            <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[#656b81]">
-              <span className="text-[#4262ff] truncate">{tpl.category}</span>
-              <span className="truncate">oleh {tpl.creator_name}</span>
+          <div className="p-3 pb-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#6e6e73]">
+              <span className="truncate">{tpl.category}</span>
+              <span className="truncate">by {tpl.creator_name}</span>
             </div>
-            <h3 className="text-sm font-bold text-[#050038] mt-1 line-clamp-1">
+            <h3 className="text-[13.5px] font-semibold text-[#1c1c1e] mt-0.5 line-clamp-1">
               {tpl.title}
             </h3>
             {tpl.description && (
-              <p className="text-[11.5px] text-[#656b81] mt-0.5 line-clamp-2 leading-snug">
+              <p className="text-[12px] text-[#656871] mt-0.5 line-clamp-2 leading-snug">
                 {tpl.description}
               </p>
             )}
           </div>
         </div>
 
-        <div className="px-3.5 pb-3.5 pt-2 flex items-center justify-between gap-1.5">
+        <div className="px-3 pb-3 pt-1.5 flex items-center justify-between gap-1.5">
           <button
             type="button"
             disabled={Boolean(creatingKey)}
             onClick={() => void handleUseMarketplaceTemplate(tpl)}
-            className={`flex-1 py-2 px-3 rounded-[10px] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              unlocked
-                ? "bg-[#4262ff] hover:bg-[#3353ef] text-white"
-                : "bg-[#050038] hover:bg-[#19135c] text-[#ffd02f]"
-            }`}
+            className="flex-1 h-8 px-3 rounded-[7px] text-xs font-medium inline-flex items-center justify-center transition cursor-pointer bg-[#4262ff] hover:bg-[#3353ef] text-white"
           >
             {isBusy ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : unlocked ? (
-              <span>Pakai Template</span>
             ) : (
-              <span>Beli • {formatRupiah(tpl.price_idr)}</span>
+              <span>Use template</span>
             )}
           </button>
 
@@ -853,10 +805,10 @@ export default function DashboardClient({
             onClick={() => {
               const link = `${window.location.origin}/dashboard?template=${tpl.id}`;
               void copyTextSafe(link);
-              showToast("Link template berhasil disalin ✓");
+              showToast("Template link copied");
             }}
-            title="Salin link template untuk dibagikan ke orang lain"
-            className="p-2 rounded-[10px] border border-[#e4e6ee] hover:bg-[#f5f6fa] text-[#4a4d57] cursor-pointer"
+            title="Copy template link"
+            className="w-8 h-8 rounded-[7px] border border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#555861] flex items-center justify-center cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />
           </button>
@@ -880,29 +832,28 @@ export default function DashboardClient({
                     existingTemplate: tpl,
                   });
                 }}
-                title="Edit thumbnail & harga template"
-                className="p-2 rounded-[10px] border border-[#e4e6ee] hover:bg-[#f5f6fa] text-[#4262ff] cursor-pointer"
+                title="Edit template"
+                className="w-8 h-8 rounded-[7px] border border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#555861] flex items-center justify-center cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => void handleDeleteMarketplaceTemplate(tpl.id)}
-                title="Hapus template"
-                className="p-2 rounded-[10px] border border-[#e4e6ee] hover:bg-rose-50 text-rose-600 cursor-pointer"
+                title="Delete template"
+                className="w-8 h-8 rounded-[7px] border border-[#e4e4e0] hover:bg-rose-50 text-[#8e8e93] hover:text-rose-600 flex items-center justify-center cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </>
           )}
         </div>
-      </motion.div>
+      </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex bg-[#fbfbfb] text-[#1c1c1e]">
-      {/* Hidden File Input for Portable .memo-template.json Import */}
+    <div className="min-h-screen flex bg-[#fbfaf8] text-[#1c1c1e]">
       <input
         ref={importTemplateInputRef}
         type="file"
@@ -911,72 +862,53 @@ export default function DashboardClient({
         onChange={(e) => void handleImportTemplateFile(e)}
       />
 
-      {/* Toast Notification */}
       <AnimatePresence>
         {toastMsg && (
           <motion.div
-            initial={{ opacity: 0, y: -12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
-            className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#050038] text-white text-xs font-semibold shadow-xl"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-[8px] bg-[#1c1c1e] text-white text-xs font-medium shadow-lg"
           >
             {toastMsg}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Persistent Left Sidebar (Miro Workspace Sidebar) */}
-      <aside className="w-64 shrink-0 bg-white border-r border-[#e6e6e6] flex flex-col justify-between">
-        <div className="p-4 space-y-4">
-          {/* Miro Brand Wordmark + Clickable Plan Badge */}
-          <div className="px-1 pt-0.5 pb-1 flex items-center justify-between">
+      {/* Left Sidebar */}
+      <aside className="w-60 shrink-0 bg-white border-r border-[#e6e6e3] flex flex-col justify-between">
+        <div className="p-3.5 space-y-3.5">
+          <div className="px-1 py-0.5 flex items-center justify-between">
             <Link href="/dashboard">
               <MiroBrandLogo size="sm" showWordmark />
             </Link>
-            <button
-              type="button"
-              onClick={() => openPricingWithReason(null)}
-              title="Klik untuk melihat & upgrade Paket"
-              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-[5px] cursor-pointer transition ${
-                activePlan === "free"
-                  ? "bg-[#f2f2f3] hover:bg-[#e5e5e8] text-[#656b81]"
-                  : activePlan === "starter"
-                    ? "bg-[#e8ecff] hover:bg-[#dbe2ff] text-[#4262ff]"
-                    : "bg-[#ffd02f] hover:bg-[#f6c619] text-[#050038]"
-              }`}
-            >
-              {activePlan}
-            </button>
           </div>
 
           <div className="relative">
             <button
               type="button"
               onClick={() => setTeamMenuOpen((o) => !o)}
-              className="w-full flex items-center justify-between p-2 rounded-[8px] border border-[#e6e6e6] bg-[#fbfbfb] hover:bg-[#f2f2f3] transition cursor-pointer"
+              className="w-full h-9 flex items-center justify-between px-2 rounded-[7px] border border-[#e4e4e0] bg-[#fafaf9] hover:bg-[#f2f2f0] transition cursor-pointer"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-[6px] bg-[#050038] text-white text-xs font-bold flex items-center justify-center shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-5.5 h-5.5 rounded-[5px] bg-[#1c1c1e] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                   {activeTeam?.name?.[0]?.toUpperCase() || "M"}
                 </div>
-                <p className="text-[13px] font-semibold text-[#1c1c1e] truncate">
+                <p className="text-[13px] font-medium text-[#1c1c1e] truncate">
                   {activeTeam?.name || "Workspace"}
                 </p>
               </div>
-              <ChevronDown className="w-4 h-4 text-[#656b81] shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#6e6e73] shrink-0" />
             </button>
 
             <AnimatePresence>
               {teamMenuOpen && (
                 <motion.div
-                  initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                  className="absolute left-0 right-0 top-12 z-30 rounded-[12px] miro-popover p-1.5 space-y-0.5"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="absolute left-0 right-0 top-10.5 z-30 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_10px_28px_rgba(15,23,42,0.1)] p-1 space-y-0.5"
                 >
-                  <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#656b81]">
-                    Switch Team
-                  </p>
                   {teams.map((t) => (
                     <button
                       key={t.id}
@@ -986,7 +918,7 @@ export default function DashboardClient({
                         setNav({ type: "home" });
                         setTeamMenuOpen(false);
                       }}
-                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-xs font-semibold hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-[12.5px] font-medium hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
                     >
                       <span className="truncate">{t.name}</span>
                       {t.id === activeTeam?.id && (
@@ -994,17 +926,17 @@ export default function DashboardClient({
                       )}
                     </button>
                   ))}
-                  <div className="border-t border-[#ececec] pt-1 mt-1 space-y-0.5">
+                  <div className="border-t border-[#ecece9] pt-1 mt-1 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setTeamMenuOpen(false);
                         setShowTeamMembersModal(true);
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-xs font-semibold text-[#1c1c1e] hover:bg-[#f2f2f3] cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-[12.5px] text-[#1c1c1e] hover:bg-[#f4f4f2] cursor-pointer"
                     >
-                      <Users className="w-3.5 h-3.5 text-[#4262ff]" />
-                      Kelola Anggota Team
+                      <Users className="w-3.5 h-3.5 text-[#656871]" />
+                      Team members
                     </button>
                     <button
                       type="button"
@@ -1012,9 +944,10 @@ export default function DashboardClient({
                         setTeamMenuOpen(false);
                         setShowNewTeamModal(true);
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[8px] text-xs font-semibold text-[#4262ff] hover:bg-[#e8ecff] cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-[12.5px] text-[#4262ff] hover:bg-[#eef2ff] cursor-pointer"
                     >
-                      <Building2 className="w-3.5 h-3.5" />+ Buat Team Baru
+                      <Building2 className="w-3.5 h-3.5" />
+                      New team
                     </button>
                   </div>
                 </motion.div>
@@ -1022,133 +955,91 @@ export default function DashboardClient({
             </AnimatePresence>
           </div>
 
-          {/* Global + Create New CTA */}
           <button
             type="button"
             disabled={Boolean(creatingKey)}
             onClick={() => void handleCreateBoard("blank")}
-            className="w-full py-2.5 px-3.5 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white font-semibold text-[13px] flex items-center justify-center gap-2 transition cursor-pointer"
+            className="w-full h-8.5 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white font-medium text-[13px] flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             {creatingKey === "blank" ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
             )}
-            Create new
+            New board
           </button>
 
-          {/* Main Navigation */}
           <nav className="space-y-0.5 text-[13px]">
-            <button
-              type="button"
-              onClick={() => setNav({ type: "home" })}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-[8px] transition cursor-pointer ${
-                nav.type === "home"
-                  ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                  : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Home className="w-4 h-4" />
-                Home
-              </span>
-              <span className="text-xs opacity-65">
-                {activeNonArchivedCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNav({ type: "templates" })}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-[8px] transition cursor-pointer ${
-                nav.type === "templates"
-                  ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                  : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <LayoutTemplate className="w-4 h-4" />
-                Templates Market
-              </span>
-              <span className="text-xs opacity-65">
-                {marketplaceTemplates.length + BOARD_TEMPLATES.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNav({ type: "starred" })}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-[8px] transition cursor-pointer ${
-                nav.type === "starred"
-                  ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                  : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Star className="w-4 h-4" />
-                Starred
-              </span>
-              <span className="text-xs opacity-65">{starredIds.size}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNav({ type: "shared" })}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-[8px] transition cursor-pointer ${
-                nav.type === "shared"
-                  ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                  : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Users className="w-4 h-4" />
-                Shared with me
-              </span>
-              <span className="text-xs opacity-65">{guestBoards.length}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setNav({ type: "trash" })}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-[8px] transition cursor-pointer ${
-                nav.type === "trash"
-                  ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                  : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Trash2 className="w-4 h-4" />
-                Trash
-              </span>
-              <span className="text-xs opacity-65">
-                {activeTeamBoards.filter((b) => b.is_archived).length}
-              </span>
-            </button>
+            {(
+              [
+                {
+                  id: "home",
+                  label: "Boards",
+                  icon: Home,
+                  count: activeNonArchivedCount,
+                },
+                {
+                  id: "templates",
+                  label: "Templates",
+                  icon: LayoutTemplate,
+                  count: marketplaceTemplates.length + BOARD_TEMPLATES.length,
+                },
+                {
+                  id: "starred",
+                  label: "Starred",
+                  icon: Star,
+                  count: starredIds.size,
+                },
+                {
+                  id: "shared",
+                  label: "Shared with me",
+                  icon: Users,
+                  count: guestBoards.length,
+                },
+                {
+                  id: "trash",
+                  label: "Trash",
+                  icon: Trash2,
+                  count: activeTeamBoards.filter((b) => b.is_archived).length,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = nav.type === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setNav({ type: item.id })}
+                  className={`w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] transition cursor-pointer ${
+                    active
+                      ? "bg-[#f2f2ef] text-[#1c1c1e] font-medium"
+                      : "text-[#555861] hover:bg-[#f7f7f5] hover:text-[#1c1c1e]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    {item.label}
+                  </span>
+                  <span className="text-[11.5px] text-[#8e8e93] tabular-nums">
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Spaces Hierarchy */}
-          <div className="pt-2 border-t border-slate-100">
-            <div className="flex items-center justify-between px-2 mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          {/* Spaces */}
+          <div className="pt-2.5 border-t border-[#ecece9]">
+            <div className="flex items-center justify-between px-2 mb-1">
+              <span className="text-[11.5px] font-medium text-[#6e6e73]">
                 Spaces
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  if (
-                    !canUsePlanFeature(activePlan, "unlimited_spaces") &&
-                    teamSpaces.length >= 1
-                  ) {
-                    setPricingHighlightReason(
-                      getPlanUpgradeReason("unlimited_spaces")
-                    );
-                    setShowPricingModal(true);
-                    return;
-                  }
-                  setShowNewSpaceModal(true);
-                }}
-                title="Buat Space Baru"
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-indigo-600 transition cursor-pointer"
+                onClick={() => setShowNewSpaceModal(true)}
+                title="New space"
+                className="w-6 h-6 rounded-[5px] hover:bg-[#f2f2f0] text-[#6e6e73] hover:text-[#1c1c1e] flex items-center justify-center transition cursor-pointer"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
               </button>
@@ -1156,8 +1047,8 @@ export default function DashboardClient({
 
             <div className="space-y-0.5 max-h-48 overflow-y-auto">
               {teamSpaces.length === 0 ? (
-                <p className="text-xs text-slate-400 px-2 py-1.5">
-                  Belum ada Space proyek.
+                <p className="text-[12px] text-[#8e8e93] px-2 py-1">
+                  No spaces yet
                 </p>
               ) : (
                 teamSpaces.map((sp) => {
@@ -1171,17 +1062,19 @@ export default function DashboardClient({
                       key={sp.id}
                       type="button"
                       onClick={() => setNav({ type: "space", spaceId: sp.id })}
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-[13px] transition cursor-pointer ${
+                      className={`w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] transition cursor-pointer ${
                         active
-                          ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
-                          : "text-[#1c1c1e] hover:bg-[#f2f2f3] font-medium"
+                          ? "bg-[#f2f2ef] text-[#1c1c1e] font-medium"
+                          : "text-[#555861] hover:bg-[#f7f7f5] hover:text-[#1c1c1e]"
                       }`}
                     >
                       <span className="flex items-center gap-2 truncate">
-                        <span>{sp.icon}</span>
+                        <span className="w-4 text-center text-xs text-[#6e6e73] font-mono">
+                          {sp.icon}
+                        </span>
                         <span className="truncate">{sp.name}</span>
                       </span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11.5px] text-[#8e8e93] tabular-nums">
                         {count}
                       </span>
                     </button>
@@ -1192,83 +1085,31 @@ export default function DashboardClient({
           </div>
         </div>
 
-        {/* Bottom Subscription Plan Card + Profile */}
-        <div className="p-4 border-t border-slate-200/80 space-y-3 bg-slate-50/60">
-          {activeTeam && (
-            <div className="p-3 rounded-xl bg-white border border-slate-200/90 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <Crown className="w-3.5 h-3.5 text-amber-500" />
-                  {activePlan === "free"
-                    ? "Paket Free (3 Board)"
-                    : activePlan === "starter"
-                      ? "Paket Starter"
-                      : "Paket Business"}
-                </span>
-                <span className="text-[11px] font-semibold text-slate-500">
-                  {activePlan === "free"
-                    ? `${Math.min(activeNonArchivedCount, 3)}/3`
-                    : `${activeNonArchivedCount} • ∞`}
-                </span>
-              </div>
-              {activePlan === "free" && (
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      activeNonArchivedCount > 3
-                        ? "bg-amber-500"
-                        : "bg-indigo-600"
-                    }`}
-                    style={{
-                      width: `${Math.min(100, (activeNonArchivedCount / 3) * 100)}%`,
-                    }}
-                  />
-                </div>
-              )}
-              <p className="text-[11px] text-slate-500 leading-snug">
-                {activePlan === "free"
-                  ? activeNonArchivedCount > 3
-                    ? `${activeNonArchivedCount - 3} board lama otomatis View-Only.`
-                    : "3 board terbaru tetap Editable."
-                  : activePlan === "business"
-                    ? "Unlimited Board + Gratis semua Template Berbayar."
-                    : "Unlimited Editable Boards & fitur fasilitasi penuh."}
-              </p>
-              <button
-                type="button"
-                onClick={() => openPricingWithReason(null)}
-                className="w-full py-1.5 px-2.5 rounded-[7px] text-[11px] font-semibold bg-[#4262ff] hover:bg-[#3353ef] text-white transition cursor-pointer"
-              >
-                {activePlan === "free"
-                  ? "Upgrade Paket"
-                  : "Kelola Paket Langganan"}
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-2.5 min-w-0">
+        {/* Bottom Account Row */}
+        <div className="p-3.5 border-t border-[#ecece9]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               {profile.avatar_url ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={profile.avatar_url}
                   alt={profile.full_name || "Profile"}
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                  className="w-7 h-7 rounded-full object-cover border border-[#e4e4e0] shrink-0"
                 />
               ) : (
                 <div
-                  className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: profile.avatar_color || "#6366f1" }}
+                  className="w-7 h-7 rounded-full text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: profile.avatar_color || "#1c1c1e" }}
                 >
                   {(profile.full_name || profile.email || "U")[0].toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
+                <p className="text-[12.5px] font-medium text-[#1c1c1e] truncate">
                   {profile.full_name || "Creator"}
                 </p>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-[11px] text-[#6e6e73] truncate">
                   {profile.email}
                 </p>
               </div>
@@ -1276,114 +1117,78 @@ export default function DashboardClient({
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              title="Keluar"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+              title="Sign out"
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-[#1c1c1e] hover:bg-[#f2f2f0] transition cursor-pointer shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0">
-        {/* Top Search & Command Bar */}
-        <header className="h-16 bg-white border-b border-slate-200/80 px-6 flex items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <header className="h-14 bg-white border-b border-[#e6e6e3] px-6 flex items-center justify-between gap-4">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari board atau template di workspace ini..."
-              className="w-full pl-10 pr-16 py-2 text-sm rounded-xl bg-slate-100/80 border border-transparent focus:bg-white focus:border-indigo-500 focus:outline-none transition"
+              placeholder="Search boards and templates..."
+              className="w-full h-8 pl-8.5 pr-12 text-[13px] rounded-[7px] bg-[#f4f4f2] border border-transparent focus:bg-white focus:border-[#dcdcd8] focus:outline-none transition"
             />
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 px-1.5 rounded-[4px] bg-white border border-[#e4e4e0] text-[10.5px] font-mono text-[#6e6e73] hover:text-[#1c1c1e] cursor-pointer"
             >
               ⌘K
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => importTemplateInputRef.current?.click()}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[12.5px] font-medium text-[#1c1c1e] transition cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5 text-[#4262ff]" />
-              <span>Import Template (.json)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowCreatorPayoutModal(true)}
-              title="Saldo Penghasilan & Payout Penjualan Template"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/80 text-xs font-bold text-emerald-800 transition cursor-pointer"
-            >
-              <Wallet className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Saldo Kreator</span>
+              <Upload className="w-3.5 h-3.5 text-[#656871]" />
+              <span>Import JSON</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowTeamMembersModal(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[12.5px] font-medium text-[#1c1c1e] transition cursor-pointer"
             >
-              <Users className="w-3.5 h-3.5 text-[#4262ff]" />
+              <Users className="w-3.5 h-3.5 text-[#656871]" />
               <span>Members</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => openPricingWithReason(null)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#ffd02f] hover:bg-[#f6c619] text-[#050038] text-xs font-bold transition cursor-pointer"
-            >
-              <Crown className="w-3.5 h-3.5" />
-              <span>
-                {activePlan === "free" ? "Upgrade Paket" : `Paket ${activePlan}`}
-              </span>
-            </button>
-
             <NotificationBell userId={profile.id} />
-
-            <Link
-              href={`/board/new?team=${activeTeam?.id ?? ""}`}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              memo.new
-            </Link>
           </div>
         </header>
 
-        <div className="flex-1 p-6 sm:p-8 space-y-8 overflow-y-auto">
-          {/* Deep-Linked Shared Template Spotlight Banner */}
+        <div className="flex-1 p-6 sm:p-7 space-y-7 overflow-y-auto">
           {highlightedTemplate && (
-            <div className="rounded-2xl bg-gradient-to-r from-[#eef2ff] to-white border border-[#c7d4ff] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
+            <div className="rounded-[10px] bg-white border border-[#e4e4e0] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5">
                 {highlightedTemplate.thumbnail_url && (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
                     src={highlightedTemplate.thumbnail_url}
                     alt={highlightedTemplate.title}
-                    className="w-24 h-15 rounded-xl object-cover border border-black/10 shrink-0"
+                    className="w-20 h-13 rounded-[6px] object-cover border border-[#e4e4e0] shrink-0"
                   />
                 )}
                 <div>
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#4262ff]">
-                    Template Dibagikan untuk Anda
-                  </span>
-                  <h3 className="text-base font-bold text-[#050038]">
+                  <p className="text-[11.5px] text-[#6e6e73]">Shared template</p>
+                  <h3 className="text-[15px] font-semibold text-[#1c1c1e]">
                     {highlightedTemplate.title}
                   </h3>
-                  <p className="text-xs text-[#656b81]">
-                    Oleh {highlightedTemplate.creator_name} •{" "}
-                    {highlightedTemplate.is_paid
-                      ? formatRupiah(highlightedTemplate.price_idr)
-                      : "Gratis"}
+                  <p className="text-xs text-[#656871]">
+                    by {highlightedTemplate.creator_name}
                   </p>
                 </div>
               </div>
@@ -1392,50 +1197,34 @@ export default function DashboardClient({
                 onClick={() =>
                   void handleUseMarketplaceTemplate(highlightedTemplate)
                 }
-                className="px-4 py-2.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold cursor-pointer shrink-0"
+                className="h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-medium cursor-pointer shrink-0"
               >
-                {isMarketplaceTemplateUnlocked(highlightedTemplate)
-                  ? "Pakai Template Sekarang →"
-                  : `Beli & Pakai (${formatRupiah(highlightedTemplate.price_idr)})`}
+                Use template
               </button>
             </div>
           )}
 
-          {/* DEDICATED TEMPLATES MARKETPLACE VIEW */}
           {nav.type === "templates" ? (
             <div className="space-y-6">
-              <div className="rounded-2xl bg-white border border-[#e6e6e6] p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#eef2ff] text-[#4262ff] text-[11px] font-bold mb-1.5">
-                    <Sparkles className="w-3 h-3" />
-                    <span>Memoverse Template Marketplace</span>
-                  </div>
-                  <h1 className="font-miro-display text-2xl font-bold text-[#050038]">
-                    Template Komunitas (Gratis & Berbayar)
+                  <h1 className="text-lg font-semibold text-[#1c1c1e]">
+                    Templates
                   </h1>
-                  <p className="text-xs text-[#656b81] mt-1">
-                    Pakai template siap pakai karya kreator lain, import file{" "}
-                    <code>.memo-template.json</code>, atau export board Anda sendiri lengkap dengan thumbnail custom.
+                  <p className="text-[13px] text-[#656871] mt-0.5">
+                    Start from an official layout, community board, or portable{" "}
+                    <code>.memo-template.json</code> file.
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreatorPayoutModal(true)}
-                    className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-800 inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Wallet className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Creator Payout Dashboard</span>
-                  </button>
-
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => importTemplateInputRef.current?.click()}
-                    className="px-3.5 py-2 rounded-xl border border-[#dce0ea] bg-white hover:bg-[#f5f6fa] text-xs font-semibold text-[#1c1c1e] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-8 px-3 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-xs font-medium text-[#1c1c1e] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#4262ff]" />
-                    <span>Import File (.json)</span>
+                    <Upload className="w-3.5 h-3.5 text-[#656871]" />
+                    <span>Import JSON</span>
                   </button>
 
                   {activeTeamBoards.filter((b) => !b.is_archived).length > 0 && (
@@ -1449,108 +1238,41 @@ export default function DashboardClient({
                           setPublishModalTarget({ board: firstBoard });
                         }
                       }}
-                      className="px-4 py-2 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Globe className="w-3.5 h-3.5" />
-                      <span>Export Board ke Marketplace</span>
+                      <span>Publish board</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Filter Tabs */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex rounded-xl bg-white border border-[#e6e6e6] p-1 text-xs">
-                  {(
-                    [
-                      { id: "all", label: "Semua Template" },
-                      { id: "free", label: "Gratis (Free)" },
-                      { id: "paid", label: "Berbayar (Paid)" },
-                      { id: "mine", label: "Template Saya" },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setTemplatePriceFilter(tab.id)}
-                      className={`px-3.5 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
-                        templatePriceFilter === tab.id
-                          ? "bg-[#e8ecff] text-[#4262ff]"
-                          : "text-[#656b81] hover:text-[#1c1c1e]"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {activePlan !== "business" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openPricingWithReason(
-                        "Upgrade ke Paket Business untuk membuka seluruh Template Berbayar secara gratis!"
-                      )
-                    }
-                    className="text-xs font-semibold text-[#4262ff] hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Crown className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Buka semua template berbayar dengan Paket Business →</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Community Published Templates Grid */}
-              {filteredMarketplaceTemplates.length === 0 ? (
-                <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white/70 py-12 px-6 text-center space-y-2">
-                  <LayoutTemplate className="w-8 h-8 text-slate-400 mx-auto" />
-                  <p className="text-sm font-bold text-slate-700">
-                    Belum ada template komunitas pada filter ini
-                  </p>
-                  <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Klik menu <strong>⋯ → Export / Jadikan Template</strong> pada salah satu board Anda (atau dari tombol Export di dalam Board) untuk mempublikasikan template pertama beserta thumbnail!
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {filteredMarketplaceTemplates.map((tpl) =>
-                    renderMarketplaceTemplateCard(tpl)
-                  )}
-                </div>
-              )}
-
-              {/* Built-In Official Starter Templates */}
-              <section className="pt-4 border-t border-[#e6e6e6]">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                  Template Resmi Memo (Gratis)
+              {/* Built-in Starter Templates */}
+              <section className="space-y-2.5">
+                <h2 className="text-[12.5px] font-medium text-[#6e6e73]">
+                  Starter layouts
                 </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                   {BOARD_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.key}
                       type="button"
                       disabled={Boolean(creatingKey)}
                       onClick={() => void handleCreateBoard(tpl.key)}
-                      className="group text-left rounded-2xl bg-white border border-slate-200/90 p-3.5 hover:border-indigo-400 hover:shadow-md transition cursor-pointer flex flex-col justify-between"
+                      className="group text-left rounded-[10px] bg-white border border-[#e4e4e0] p-2.5 hover:border-[#b8b8b2] transition cursor-pointer flex flex-col justify-between"
                     >
                       <div>
-                        <div
-                          className="h-16 rounded-xl flex items-center justify-center text-2xl mb-2.5 border border-black/5 relative"
-                          style={{ backgroundColor: tpl.accent }}
-                        >
+                        <div className="h-16 rounded-[6px] bg-[#fafaf9] border border-[#ecece9] mb-2 flex items-center justify-center overflow-hidden">
                           {creatingKey === tpl.key ? (
-                            <Loader2 className="w-5 h-5 animate-spin text-slate-800" />
+                            <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
                           ) : (
-                            tpl.badge
+                            <StarterTemplateSchematic templateKey={tpl.key} />
                           )}
-                          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.2 rounded bg-emerald-600 text-white text-[9px] font-bold">
-                            FREE
-                          </span>
                         </div>
-                        <p className="text-xs font-bold text-slate-900 group-hover:text-indigo-600 transition line-clamp-1">
+                        <p className="text-[13px] font-medium text-[#1c1c1e] group-hover:text-[#4262ff] transition line-clamp-1">
                           {tpl.name}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                        <p className="text-[11.5px] text-[#6e6e73] mt-0.5 line-clamp-1">
                           {tpl.category}
                         </p>
                       </div>
@@ -1558,173 +1280,179 @@ export default function DashboardClient({
                   ))}
                 </div>
               </section>
+
+              {/* Community Templates */}
+              <section className="space-y-3 pt-3 border-t border-[#ecece9]">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-[12.5px] font-medium text-[#6e6e73]">
+                    Community templates
+                  </h2>
+                  <div className="inline-flex rounded-[7px] bg-[#f3f3f1] p-0.5 text-xs">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "mine", label: "Published by me" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTemplateFilter(tab.id)}
+                        className={`h-6.5 px-2.5 rounded-[5px] font-medium transition cursor-pointer ${
+                          templateFilter === tab.id
+                            ? "bg-white text-[#1c1c1e] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                            : "text-[#656871] hover:text-[#1c1c1e]"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredMarketplaceTemplates.length === 0 ? (
+                  <div className="rounded-[10px] border border-dashed border-[#dcdcd8] bg-white py-10 px-6 text-center space-y-1">
+                    <p className="text-[13.5px] font-medium text-[#1c1c1e]">
+                      No community templates found
+                    </p>
+                    <p className="text-xs text-[#6e6e73] max-w-md mx-auto">
+                      Open any board menu and choose Export / Publish template to
+                      share a reusable layout.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                    {filteredMarketplaceTemplates.map((tpl) =>
+                      renderMarketplaceTemplateCard(tpl)
+                    )}
+                  </div>
+                )}
+              </section>
             </div>
           ) : (
             <>
-              {/* Contextual Space Overview Header OR Templates Strip on Home */}
               {currentSpace ? (
-                <div className="rounded-2xl bg-white border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-4">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-2xl">
-                      {currentSpace.icon}
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
-                        Space Overview
+                <div className="pb-4 border-b border-[#ecece9] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-[6px] bg-[#f2f2ef] border border-[#e4e4e0] font-mono text-xs flex items-center justify-center text-[#555861]">
+                        {currentSpace.icon}
                       </span>
-                      <h1 className="text-2xl font-bold text-slate-900">
+                      <h1 className="text-lg font-semibold text-[#1c1c1e]">
                         {currentSpace.name}
                       </h1>
-                      <p className="text-sm text-slate-500 mt-0.5">
-                        {currentSpace.description ||
-                          "Ruang kolaborasi terfokus untuk mengelompokkan board proyek ini."}
-                      </p>
                     </div>
+                    {currentSpace.description && (
+                      <p className="text-[13px] text-[#656871] mt-1">
+                        {currentSpace.description}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => void handleCreateBoard("blank")}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
-                      Board Baru di Space
+                      <Plus className="w-3.5 h-3.5" />
+                      New board
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDeleteSpace(currentSpace.id)}
-                      title="Hapus Space (Board tetap aman)"
-                      className="p-2 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 transition cursor-pointer"
+                      title="Delete space (boards are kept)"
+                      className="w-8 h-8 rounded-[7px] border border-[#e4e4e0] bg-white text-[#6e6e73] hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
               ) : (
                 nav.type === "home" && (
-                  <section className="space-y-4">
+                  <section className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Mulai dari Template
+                      <h2 className="text-[12.5px] font-medium text-[#6e6e73]">
+                        Start from a template
                       </h2>
                       <button
                         type="button"
                         onClick={() => setNav({ type: "templates" })}
-                        className="text-xs font-semibold text-[#4262ff] hover:underline cursor-pointer"
+                        className="text-xs font-medium text-[#4262ff] hover:underline cursor-pointer"
                       >
-                        Jelajahi Template Marketplace ({marketplaceTemplates.length} Komunitas) →
+                        Browse all templates
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                       {BOARD_TEMPLATES.map((tpl) => (
                         <button
                           key={tpl.key}
                           type="button"
                           disabled={Boolean(creatingKey)}
                           onClick={() => void handleCreateBoard(tpl.key)}
-                          className="group text-left rounded-2xl bg-white border border-slate-200/90 p-3.5 hover:border-indigo-400 hover:shadow-md transition cursor-pointer flex flex-col justify-between"
+                          className="group text-left rounded-[10px] bg-white border border-[#e4e4e0] p-2.5 hover:border-[#b8b8b2] transition cursor-pointer flex flex-col justify-between"
                         >
                           <div>
-                            <div
-                              className="h-16 rounded-xl flex items-center justify-center text-2xl mb-2.5 border border-black/5"
-                              style={{ backgroundColor: tpl.accent }}
-                            >
+                            <div className="h-16 rounded-[6px] bg-[#fafaf9] border border-[#ecece9] mb-2 flex items-center justify-center overflow-hidden">
                               {creatingKey === tpl.key ? (
-                                <Loader2 className="w-5 h-5 animate-spin text-slate-800" />
+                                <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
                               ) : (
-                                tpl.badge
+                                <StarterTemplateSchematic
+                                  templateKey={tpl.key}
+                                />
                               )}
                             </div>
-                            <p className="text-xs font-bold text-slate-900 group-hover:text-indigo-600 transition line-clamp-1">
+                            <p className="text-[13px] font-medium text-[#1c1c1e] group-hover:text-[#4262ff] transition line-clamp-1">
                               {tpl.name}
                             </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                            <p className="text-[11.5px] text-[#6e6e73] mt-0.5 line-clamp-1">
                               {tpl.category}
                             </p>
                           </div>
                         </button>
                       ))}
                     </div>
-
-                    {/* Community Templates Spotlight Row on Home if any exist */}
-                    {marketplaceTemplates.length > 0 && (
-                      <div className="pt-2">
-                        <div className="flex items-center justify-between mb-2.5">
-                          <span className="text-xs font-bold text-[#050038] flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-[#4262ff]" />
-                            Template Komunitas Terbaru (Free & Paid)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setNav({ type: "templates" })}
-                            className="text-xs text-[#4262ff] font-semibold hover:underline cursor-pointer"
-                          >
-                            Lihat Semua
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                          {marketplaceTemplates
-                            .slice(0, 4)
-                            .map((tpl) => renderMarketplaceTemplateCard(tpl))}
-                        </div>
-                      </div>
-                    )}
                   </section>
                 )
               )}
 
               {/* Boards Grid */}
               <section>
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="font-miro-display text-xl font-bold text-[#050038]">
-                    {nav.type === "home" && "Boards in this team"}
-                    {nav.type === "starred" && "Starred boards"}
+                <div className="flex items-center justify-between mb-3.5">
+                  <h2 className="text-[16px] font-semibold text-[#1c1c1e]">
+                    {nav.type === "home" && "Boards"}
+                    {nav.type === "starred" && "Starred"}
                     {nav.type === "shared" && "Shared with me"}
                     {nav.type === "trash" && "Trash"}
-                    {nav.type === "space" &&
-                      `Boards in ${currentSpace?.name ?? "Space"}`}
+                    {nav.type === "space" && "Boards"}
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateBoard("blank")}
-                    className="px-3.5 py-2 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Create new
-                  </button>
                 </div>
 
                 {filteredBoards.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white/60 py-16 px-6 text-center">
-                    <Layers className="w-8 h-8 text-slate-400 mx-auto mb-3" />
-                    <p className="font-semibold text-sm text-slate-700">
-                      Belum ada board di tampilan ini
+                  <div className="rounded-[10px] border border-dashed border-[#dcdcd8] bg-white py-14 px-6 text-center">
+                    <p className="font-medium text-[13.5px] text-[#1c1c1e]">
+                      No boards here yet
                     </p>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                    <p className="text-xs text-[#6e6e73] mt-1 max-w-sm mx-auto">
                       {nav.type === "trash"
-                        ? "Board yang dipindahkan ke Trash akan muncul di sini."
-                        : "Buat board kosong baru atau pilih salah satu template di atas untuk memulai kolaborasi."}
+                        ? "Archived boards appear here."
+                        : "Create a blank board or pick a template above."}
                     </p>
                     {nav.type !== "trash" && nav.type !== "shared" && (
                       <button
                         type="button"
                         onClick={() => void handleCreateBoard("blank")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        className="mt-3.5 h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Plus className="w-4 h-4" />
-                        Buat Board Pertama
+                        <Plus className="w-3.5 h-3.5" />
+                        New board
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                     {filteredBoards.map((board) => {
                       const isGuestBoard = board.team_id !== activeTeam?.id;
-                      const isQuotaLocked =
-                        !isGuestBoard &&
-                        !board.is_archived &&
-                        !editablePoolIds.has(board.id);
                       const isStarred = starredIds.has(board.id);
                       const boardSpace = spaces.find(
                         (s) => s.id === board.space_id
@@ -1733,59 +1461,42 @@ export default function DashboardClient({
                       return (
                         <div
                           key={board.id}
-                          className="group relative rounded-[12px] bg-white border border-[#e6e6e6] hover:border-[#4262ff] hover:shadow-md transition flex flex-col justify-between"
+                          className="group relative rounded-[10px] bg-white border border-[#e4e4e0] hover:border-[#b8b8b2] transition flex flex-col justify-between"
                         >
-                          {/* Board Thumbnail Preview */}
                           <Link
                             href={`/board/${board.id}`}
-                            className="block p-3 pb-0"
+                            className="block p-2.5 pb-0"
                           >
                             <div
-                              className="h-32 rounded-xl relative overflow-hidden border border-black/5 flex items-center justify-center"
+                              className="h-28 rounded-[7px] relative overflow-hidden border border-[#ecece9] flex items-center justify-center bg-[#fafaf9]"
                               style={{
-                                backgroundColor:
-                                  board.thumbnail_accent || "#fef08a",
                                 backgroundImage:
-                                  "radial-gradient(rgba(15,23,42,0.12) 1px, transparent 1px)",
+                                  "radial-gradient(rgba(28,28,30,0.11) 1px, transparent 1px)",
                                 backgroundSize: "14px 14px",
                               }}
                             >
-                              <div className="flex items-center gap-2 opacity-90 group-hover:scale-105 transition">
-                                <div className="w-10 h-10 rounded-lg bg-white/90 shadow-xs border border-black/5" />
-                                <div className="w-12 h-8 rounded-lg bg-slate-900/10 border border-slate-900/15" />
+                              <div className="flex items-center gap-1.5 opacity-85">
+                                <div
+                                  style={{
+                                    backgroundColor:
+                                      board.thumbnail_accent || "#fff6b3",
+                                  }}
+                                  className="w-8 h-8 rounded-[4px] border border-black/8"
+                                />
+                                <div className="w-11 h-7 rounded-[4px] bg-white border border-[#dcdcd8]" />
                               </div>
 
-                              {/* Status Badges */}
-                              <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
-                                {isQuotaLocked ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      openPricingWithReason(
-                                        "Board ini berstatus View-Only karena batas Paket Free (3 board aktif). Upgrade ke Starter atau Business untuk membuka edit tanpa batas!"
-                                      );
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/85 hover:bg-amber-900 text-amber-200 text-[10px] font-semibold cursor-pointer"
-                                  >
-                                    <Lock className="w-2.5 h-2.5" />
-                                    View-Only • Upgrade
-                                  </button>
-                                ) : board.is_archived ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-rose-900/85 text-white text-[10px] font-semibold">
+                              <div className="absolute left-2 top-2 flex items-center gap-1">
+                                {board.is_archived && (
+                                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#1c1c1e]/80 text-white text-[10px] font-medium">
                                     Archived
-                                  </span>
-                                ) : (
-                                  <span className="px-2 py-0.5 rounded-full bg-white/85 text-slate-800 text-[10px] font-semibold backdrop-blur-xs">
-                                    Editable
                                   </span>
                                 )}
 
                                 {board.public_access !== "none" && (
                                   <span
-                                    title={`Public link: ${board.public_access}`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-900/80 text-emerald-100 text-[10px] font-semibold"
+                                    title={`Public access: ${board.public_access}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-white/90 border border-[#e4e4e0] text-[#555861] text-[10px] font-medium"
                                   >
                                     <Globe className="w-2.5 h-2.5" />
                                     Public
@@ -1793,16 +1504,16 @@ export default function DashboardClient({
                                 )}
                               </div>
 
-                              {/* Star Button */}
                               <button
                                 type="button"
                                 onClick={(e) =>
                                   void handleToggleStar(board.id, e)
                                 }
-                                className={`absolute right-2.5 top-2.5 p-1.5 rounded-lg backdrop-blur-xs transition cursor-pointer ${
+                                title={isStarred ? "Unstar" : "Star"}
+                                className={`absolute right-2 top-2 w-6.5 h-6.5 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
                                   isStarred
-                                    ? "bg-amber-400 text-slate-950"
-                                    : "bg-white/80 text-slate-500 opacity-0 group-hover:opacity-100 hover:text-amber-600"
+                                    ? "bg-white border border-[#e4e4e0] text-[#1c1c1e]"
+                                    : "bg-white/85 border border-[#e4e4e0] text-[#8e8e93] opacity-0 group-hover:opacity-100 hover:text-[#1c1c1e]"
                                 }`}
                               >
                                 <Star
@@ -1814,8 +1525,7 @@ export default function DashboardClient({
                             </div>
                           </Link>
 
-                          {/* Card Footer */}
-                          <div className="p-3.5 flex items-start justify-between gap-2">
+                          <div className="p-3 flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               {renamingBoardId === board.id ? (
                                 <input
@@ -1834,27 +1544,30 @@ export default function DashboardClient({
                                     if (e.key === "Escape")
                                       setRenamingBoardId(null);
                                   }}
-                                  className="w-full px-2 py-0.5 text-sm font-bold rounded border border-indigo-400 focus:outline-none"
+                                  className="w-full px-1.5 py-0.5 text-[13.5px] font-medium rounded-[5px] border border-[#4262ff] focus:outline-none"
                                 />
                               ) : (
                                 <Link
                                   href={`/board/${board.id}`}
-                                  className="block font-bold text-sm text-slate-900 truncate hover:text-indigo-600"
+                                  className="block font-medium text-[13.5px] text-[#1c1c1e] truncate hover:text-[#4262ff]"
                                 >
                                   {board.title}
                                 </Link>
                               )}
 
-                              <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
+                              <div className="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-[#6e6e73]">
                                 {boardSpace && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-medium truncate max-w-[120px]">
-                                    {boardSpace.icon} {boardSpace.name}
-                                  </span>
+                                  <>
+                                    <span className="truncate max-w-[115px]">
+                                      {boardSpace.name}
+                                    </span>
+                                    <span>·</span>
+                                  </>
                                 )}
                                 <span>
                                   {new Date(
                                     board.updated_at
-                                  ).toLocaleDateString("id-ID", {
+                                  ).toLocaleDateString("en-US", {
                                     day: "numeric",
                                     month: "short",
                                   })}
@@ -1862,7 +1575,6 @@ export default function DashboardClient({
                               </div>
                             </div>
 
-                            {/* Context Menu Trigger */}
                             <div className="relative">
                               <button
                                 type="button"
@@ -1871,7 +1583,7 @@ export default function DashboardClient({
                                     cur === board.id ? null : board.id
                                   )
                                 }
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                                className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-[#1c1c1e] hover:bg-[#f2f2f0] transition cursor-pointer"
                               >
                                 <MoreHorizontal className="w-4 h-4" />
                               </button>
@@ -1879,15 +1591,11 @@ export default function DashboardClient({
                               <AnimatePresence>
                                 {openMenuBoardId === board.id && (
                                   <motion.div
-                                    initial={{ opacity: 0, scale: 0.95, y: 4 }}
-                                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                                    exit={{ opacity: 0, scale: 0.96 }}
-                                    transition={{
-                                      type: "spring",
-                                      stiffness: 480,
-                                      damping: 30,
-                                    }}
-                                    className="absolute right-0 bottom-9 z-30 w-56 rounded-2xl bg-white border border-slate-200 shadow-xl p-1.5 text-xs space-y-0.5"
+                                    initial={{ opacity: 0, y: 4 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: 4 }}
+                                    transition={{ duration: 0.12 }}
+                                    className="absolute right-0 bottom-8 z-30 w-48 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_10px_28px_rgba(15,23,42,0.12)] p-1 text-xs space-y-0.5"
                                   >
                                     {!board.is_archived ? (
                                       <>
@@ -1895,25 +1603,13 @@ export default function DashboardClient({
                                           type="button"
                                           onClick={() => {
                                             setOpenMenuBoardId(null);
-                                            setPublishModalTarget({ board });
-                                          }}
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-[#eef2ff] text-[#4262ff] font-semibold cursor-pointer"
-                                        >
-                                          <Download className="w-3.5 h-3.5" />
-                                          Export / Jadikan Template...
-                                        </button>
-
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setOpenMenuBoardId(null);
                                             setRenamingBoardId(board.id);
                                             setRenameText(board.title);
                                           }}
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium cursor-pointer"
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
                                         >
-                                          <Pencil className="w-3.5 h-3.5" />
-                                          Ganti Nama
+                                          <Pencil className="w-3.5 h-3.5 text-[#656871]" />
+                                          Rename
                                         </button>
 
                                         <button
@@ -1921,10 +1617,10 @@ export default function DashboardClient({
                                           onClick={() =>
                                             void handleDuplicateBoard(board)
                                           }
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium cursor-pointer"
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
                                         >
-                                          <Copy className="w-3.5 h-3.5" />
-                                          Duplikasi Board
+                                          <Copy className="w-3.5 h-3.5 text-[#656871]" />
+                                          Duplicate
                                         </button>
 
                                         <button
@@ -1934,19 +1630,31 @@ export default function DashboardClient({
                                               `${window.location.origin}/board/${board.id}`
                                             );
                                             setOpenMenuBoardId(null);
-                                            showToast("Link board disalin ✓");
+                                            showToast("Board link copied");
                                           }}
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-medium cursor-pointer"
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
                                         >
-                                          <Share2 className="w-3.5 h-3.5" />
-                                          Salin Link Board
+                                          <Share2 className="w-3.5 h-3.5 text-[#656871]" />
+                                          Copy link
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuBoardId(null);
+                                            setPublishModalTarget({ board });
+                                          }}
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
+                                        >
+                                          <Download className="w-3.5 h-3.5 text-[#656871]" />
+                                          Publish template...
                                         </button>
 
                                         {teamSpaces.length > 0 &&
                                           !isGuestBoard && (
-                                            <div className="border-t border-slate-100 pt-1 mt-1">
-                                              <p className="px-2.5 py-1 text-[10px] font-bold uppercase text-slate-400">
-                                                Pindah ke Space
+                                            <div className="border-t border-[#ecece9] pt-1 mt-1">
+                                              <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">
+                                                Move to space
                                               </p>
                                               <button
                                                 type="button"
@@ -1956,9 +1664,9 @@ export default function DashboardClient({
                                                     null
                                                   )
                                                 }
-                                                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-slate-600 cursor-pointer"
+                                                className="w-full text-left px-2.5 py-1 rounded-[6px] hover:bg-[#f4f4f2] text-[#555861] cursor-pointer"
                                               >
-                                                — Tanpa Space
+                                                None
                                               </button>
                                               {teamSpaces.map((sp) => (
                                                 <button
@@ -1970,16 +1678,16 @@ export default function DashboardClient({
                                                       sp.id
                                                     )
                                                   }
-                                                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-slate-700 truncate cursor-pointer"
+                                                  className="w-full text-left px-2.5 py-1 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] truncate cursor-pointer"
                                                 >
-                                                  {sp.icon} {sp.name}
+                                                  {sp.name}
                                                 </button>
                                               ))}
                                             </div>
                                           )}
 
                                         {!isGuestBoard && (
-                                          <div className="border-t border-slate-100 pt-1 mt-1">
+                                          <div className="border-t border-[#ecece9] pt-1 mt-1">
                                             <button
                                               type="button"
                                               onClick={() =>
@@ -1988,10 +1696,10 @@ export default function DashboardClient({
                                                   true
                                                 )
                                               }
-                                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-rose-50 text-rose-600 font-medium cursor-pointer"
+                                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-rose-50 text-rose-600 cursor-pointer"
                                             >
                                               <Trash2 className="w-3.5 h-3.5" />
-                                              Pindahkan ke Trash
+                                              Move to trash
                                             </button>
                                           </div>
                                         )}
@@ -2006,20 +1714,20 @@ export default function DashboardClient({
                                               false
                                             )
                                           }
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-emerald-50 text-emerald-700 font-medium cursor-pointer"
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
                                         >
                                           <ArchiveRestore className="w-3.5 h-3.5" />
-                                          Pulihkan Board
+                                          Restore
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() =>
                                             void handlePermanentDelete(board.id)
                                           }
-                                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-rose-50 text-rose-600 font-medium cursor-pointer"
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-rose-50 text-rose-600 cursor-pointer"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
-                                          Hapus Permanen
+                                          Delete permanently
                                         </button>
                                       </>
                                     )}
@@ -2039,36 +1747,12 @@ export default function DashboardClient({
         </div>
       </main>
 
-      {/* Pricing & Plans Upgrade Modal */}
-      <AnimatePresence>
-        {showPricingModal && activeTeam && (
-          <PricingPlansModal
-            teamId={activeTeam.id}
-            teamName={activeTeam.name}
-            currentPlan={activePlan}
-            userId={profile.id}
-            highlightReason={pricingHighlightReason}
-            onPlanUpdated={(nextPlan) => {
-              setTeams((prev) =>
-                prev.map((t) =>
-                  t.id === activeTeam.id ? { ...t, plan: nextPlan } : t
-                )
-              );
-              showToast(`Paket berhasil diperbarui ke ${nextPlan.toUpperCase()}!`);
-            }}
-            onClose={() => setShowPricingModal(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Export & Publish Template Modal (Custom Thumbnail + Free/Paid) */}
       <AnimatePresence>
         {publishModalTarget && (
           <PublishTemplateModal
             board={publishModalTarget.board}
             userId={profile.id}
             creatorName={profile.full_name || profile.email || "Creator"}
-            teamPlan={activePlan}
             existingTemplate={publishModalTarget.existingTemplate}
             onPublished={(saved) => {
               setMarketplaceTemplates((prev) => {
@@ -2077,46 +1761,14 @@ export default function DashboardClient({
                   ? prev.map((t) => (t.id === saved.id ? saved : t))
                   : [saved, ...prev];
               });
-              showToast(`Template "${saved.title}" dipublikasikan!`);
-            }}
-            onOpenUpgrade={() => {
-              setPublishModalTarget(null);
-              setPricingHighlightReason(
-                getPlanUpgradeReason("sell_paid_template")
-              );
-              setShowPricingModal(true);
+              showToast(`Published "${saved.title}"`);
             }}
             onClose={() => setPublishModalTarget(null)}
           />
         )}
       </AnimatePresence>
 
-      {/* Buy Paid Template Modal */}
-      <AnimatePresence>
-        {buyModalTemplate && (
-          <BuyTemplateModal
-            template={buyModalTemplate}
-            userId={profile.id}
-            onPurchasedAndUse={(purchasedTpl) => {
-              setPurchasedIds((prev) => new Set([...prev, purchasedTpl.id]));
-              setBuyModalTemplate(null);
-              showToast(`Pembelian "${purchasedTpl.title}" berhasil!`);
-              setTimeout(() => {
-                void handleUseMarketplaceTemplate(purchasedTpl);
-              }, 60);
-            }}
-            onOpenUpgradeBusiness={() => {
-              setBuyModalTemplate(null);
-              openPricingWithReason(
-                "Aktifkan Paket Business untuk membuka seluruh Template Berbayar tanpa perlu membeli satu per satu!"
-              );
-            }}
-            onClose={() => setBuyModalTemplate(null)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Command Palette Modal (Cmd+K / Ctrl+K) */}
+      {/* Command Palette (Cmd+K) */}
       <AnimatePresence>
         {cmdOpen && (
           <motion.div
@@ -2124,37 +1776,35 @@ export default function DashboardClient({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setCmdOpen(false)}
-            className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-start justify-center pt-24 p-4"
+            className="fixed inset-0 z-50 bg-black/35 flex items-start justify-center pt-24 p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: -10 }}
+              initial={{ opacity: 0, scale: 0.97, y: -6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: -8 }}
+              exit={{ opacity: 0, scale: 0.98, y: -4 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+              className="w-full max-w-md rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] overflow-hidden"
             >
-              <div className="p-3.5 border-b border-slate-100 flex items-center gap-2.5">
-                <Command className="w-4 h-4 text-indigo-600" />
+              <div className="px-3.5 h-11 border-b border-[#ecece9] flex items-center gap-2.5">
+                <Command className="w-3.5 h-3.5 text-[#6e6e73]" />
                 <input
                   type="text"
                   autoFocus
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Ketik nama board, space, atau template..."
-                  className="flex-1 text-sm focus:outline-none"
+                  placeholder="Jump to board or create from template..."
+                  className="flex-1 text-[13px] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setCmdOpen(false)}
-                  className="p-1 rounded-lg hover:bg-slate-100 text-slate-400"
+                  className="w-6 h-6 rounded-[5px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#8e8e93]"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="max-h-80 overflow-y-auto p-2 space-y-1">
-                <p className="px-2.5 py-1 text-[10px] font-bold uppercase text-slate-400">
-                  Quick Actions
-                </p>
+              <div className="max-h-76 overflow-y-auto p-1.5 space-y-0.5 text-xs">
+                <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">Create</p>
                 {BOARD_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.key}
@@ -2163,15 +1813,17 @@ export default function DashboardClient({
                       setCmdOpen(false);
                       void handleCreateBoard(tpl.key);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-indigo-50 text-left text-xs font-semibold text-slate-800 cursor-pointer"
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-left text-[#1c1c1e] cursor-pointer"
                   >
-                    <span>{tpl.badge}</span>
-                    <span>Buat Board: {tpl.name}</span>
+                    <span>New {tpl.name}</span>
+                    <span className="text-[11px] text-[#8e8e93]">
+                      {tpl.category}
+                    </span>
                   </button>
                 ))}
 
-                <p className="px-2.5 pt-2 py-1 text-[10px] font-bold uppercase text-slate-400">
-                  Jump to Board
+                <p className="px-2.5 pt-2 py-1 text-[11px] text-[#8e8e93]">
+                  Boards
                 </p>
                 {activeTeamBoards
                   .filter(
@@ -2188,10 +1840,10 @@ export default function DashboardClient({
                         setCmdOpen(false);
                         router.push(`/board/${b.id}`);
                       }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-100 text-left text-xs font-medium text-slate-700 cursor-pointer"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-left text-[#1c1c1e] cursor-pointer"
                     >
                       <span className="truncate">{b.title}</span>
-                      <span className="text-[10px] text-slate-400">Open →</span>
+                      <span className="text-[11px] text-[#8e8e93]">Open</span>
                     </button>
                   ))}
               </div>
@@ -2200,38 +1852,42 @@ export default function DashboardClient({
         )}
       </AnimatePresence>
 
-      {/* Create Space Modal */}
+      {/* New Space Modal */}
       <AnimatePresence>
         {showNewSpaceModal && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setShowNewSpaceModal(false)}
+            className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-6"
+              exit={{ opacity: 0, scale: 0.98, y: 6 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[400px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] p-5"
             >
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-lg">Buat Space Proyek Baru</h3>
+                <h3 className="font-semibold text-[15px] text-[#1c1c1e]">
+                  New space
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowNewSpaceModal(false)}
-                  className="p-1 rounded-lg hover:bg-slate-100 text-slate-400"
+                  className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#6e6e73]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <form
                 onSubmit={(e) => void handleCreateSpace(e)}
-                className="space-y-4"
+                className="space-y-3.5"
               >
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Pilih Ikon
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1.5">
+                    Symbol
                   </label>
                   <div className="flex gap-1.5 flex-wrap">
                     {SPACE_ICONS.map((ic) => (
@@ -2239,10 +1895,10 @@ export default function DashboardClient({
                         key={ic}
                         type="button"
                         onClick={() => setNewSpaceIcon(ic)}
-                        className={`w-9 h-9 rounded-xl text-lg flex items-center justify-center border transition cursor-pointer ${
+                        className={`w-8 h-8 rounded-[6px] font-mono text-xs flex items-center justify-center border transition cursor-pointer ${
                           newSpaceIcon === ic
-                            ? "border-indigo-600 bg-indigo-50"
-                            : "border-slate-200 hover:bg-slate-50"
+                            ? "border-[#4262ff] bg-[#eef2ff] text-[#4262ff]"
+                            : "border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#555861]"
                         }`}
                       >
                         {ic}
@@ -2251,43 +1907,43 @@ export default function DashboardClient({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Space
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1">
+                    Name
                   </label>
                   <input
                     type="text"
                     required
                     value={newSpaceName}
                     onChange={(e) => setNewSpaceName(e.target.value)}
-                    placeholder="Misal: Q1 Mobile App Redesign"
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
+                    placeholder="Q2 Platform Architecture"
+                    className="w-full h-9 px-3 text-[13px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Deskripsi Konteks (Opsional)
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1">
+                    Description (optional)
                   </label>
                   <textarea
                     rows={2}
                     value={newSpaceDesc}
                     onChange={(e) => setNewSpaceDesc(e.target.value)}
-                    placeholder="Tujuan proyek, anggota, dan ringkasan artefak..."
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
+                    placeholder="Project scope and shared boards..."
+                    className="w-full px-3 py-2 text-[13px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
                   />
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
+                <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowNewSpaceModal(false)}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    className="h-8 px-3 rounded-[7px] text-xs font-medium text-[#555861] hover:bg-[#f3f3f1] cursor-pointer"
                   >
-                    Batal
+                    Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                    className="h-8 px-3.5 rounded-[7px] text-xs font-medium bg-[#4262ff] hover:bg-[#3353ef] text-white cursor-pointer"
                   >
-                    Simpan Space
+                    Create space
                   </button>
                 </div>
               </form>
@@ -2296,7 +1952,6 @@ export default function DashboardClient({
         )}
       </AnimatePresence>
 
-      {/* Create Team Modal */}
       <AnimatePresence>
         {showTeamMembersModal && activeTeam && (
           <TeamMembersModal
@@ -2307,60 +1962,66 @@ export default function DashboardClient({
           />
         )}
       </AnimatePresence>
+
+      {/* New Team Modal */}
       <AnimatePresence>
         {showNewTeamModal && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setShowNewTeamModal(false)}
+            className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-6"
+              exit={{ opacity: 0, scale: 0.98, y: 6 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] p-5"
             >
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-lg">Buat Team Workspace Baru</h3>
+                <h3 className="font-semibold text-[15px] text-[#1c1c1e]">
+                  New team
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowNewTeamModal(false)}
-                  className="p-1 rounded-lg hover:bg-slate-100 text-slate-400"
+                  className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#6e6e73]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <form
                 onSubmit={(e) => void handleCreateTeam(e)}
-                className="space-y-4"
+                className="space-y-3.5"
               >
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Team / Organisasi
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1">
+                    Team name
                   </label>
                   <input
                     type="text"
                     required
                     value={newTeamName}
                     onChange={(e) => setNewTeamName(e.target.value)}
-                    placeholder="Misal: Koda Engineering"
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
+                    placeholder="Acme Engineering"
+                    className="w-full h-9 px-3 text-[13px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
                   />
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
+                <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowNewTeamModal(false)}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    className="h-8 px-3 rounded-[7px] text-xs font-medium text-[#555861] hover:bg-[#f3f3f1] cursor-pointer"
                   >
-                    Batal
+                    Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                    className="h-8 px-3.5 rounded-[7px] text-xs font-medium bg-[#4262ff] hover:bg-[#3353ef] text-white cursor-pointer"
                   >
-                    Buat Team
+                    Create team
                   </button>
                 </div>
               </form>
@@ -2369,70 +2030,51 @@ export default function DashboardClient({
         )}
       </AnimatePresence>
 
-      {/* Creator Payout & Earnings Dashboard Modal */}
-      <AnimatePresence>
-        {showCreatorPayoutModal && (
-          <CreatorPayoutModal
-            userId={profile.id}
-            creatorName={profile.full_name || profile.email || "Creator"}
-            myTemplates={marketplaceTemplates.filter(
-              (t) => t.creator_id === profile.id
-            )}
-            onClose={() => setShowCreatorPayoutModal(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* First-Time Onboarding Profiler Wizard */}
+      {/* First-Time Workspace Setup */}
       <AnimatePresence>
         {showOnboarding && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 14 }}
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl p-7"
+              exit={{ opacity: 0, scale: 0.98, y: 6 }}
+              className="w-full max-w-[440px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] p-6"
             >
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-semibold mb-3">
-                <Sparkles className="w-3.5 h-3.5" />
-                Selamat datang di Memo!
-              </div>
-              <h3 className="text-2xl font-bold text-slate-900">
-                Sesuaikan pengalaman workspace Anda
+              <h3 className="text-[17px] font-semibold text-[#1c1c1e]">
+                Welcome to Memo
               </h3>
-              <p className="text-sm text-slate-500 mt-1">
-                Workspace, Space pertama, dan <em>My First Board</em> Anda sudah
-                siap digunakan.
+              <p className="text-[13px] text-[#656871] mt-1">
+                Select your primary role and workflow.
               </p>
 
               <form
                 onSubmit={(e) => void handleCompleteOnboarding(e)}
-                className="mt-5 space-y-4"
+                className="mt-4 space-y-4"
               >
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                    Peran Utama Anda
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1.5">
+                    Role
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[
-                      "Product & PM",
-                      "Engineering & System",
-                      "UX / Product Design",
-                      "Agile & Workshop",
+                      "Product Management",
+                      "Software Engineering",
+                      "Product Design",
+                      "Operations & Agile",
                     ].map((r) => (
                       <button
                         key={r}
                         type="button"
                         onClick={() => setOnboardRole(r)}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold text-left transition cursor-pointer ${
+                        className={`h-8.5 px-2.5 rounded-[7px] border text-xs font-medium text-left transition cursor-pointer ${
                           onboardRole === r
-                            ? "border-indigo-600 bg-indigo-50 text-indigo-700"
-                            : "border-slate-200 hover:bg-slate-50 text-slate-700"
+                            ? "border-[#4262ff] bg-[#eef2ff] text-[#4262ff]"
+                            : "border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#1c1c1e]"
                         }`}
                       >
                         {r}
@@ -2442,24 +2084,24 @@ export default function DashboardClient({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                    Fokus Kolaborasi Utama
+                  <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1.5">
+                    Primary workflow
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[
                       "System Architecture & Flows",
                       "Brainstorming & Ideation",
-                      "Kanban & Sprint Planning",
-                      "Client Presentations",
+                      "Sprint Planning",
+                      "Slide Presentations",
                     ].map((u) => (
                       <button
                         key={u}
                         type="button"
                         onClick={() => setOnboardUseCase(u)}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold text-left transition cursor-pointer ${
+                        className={`h-8.5 px-2.5 rounded-[7px] border text-xs font-medium text-left transition cursor-pointer ${
                           onboardUseCase === u
-                            ? "border-indigo-600 bg-indigo-50 text-indigo-700"
-                            : "border-slate-200 hover:bg-slate-50 text-slate-700"
+                            ? "border-[#4262ff] bg-[#eef2ff] text-[#4262ff]"
+                            : "border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#1c1c1e]"
                         }`}
                       >
                         {u}
@@ -2468,14 +2110,12 @@ export default function DashboardClient({
                   </div>
                 </div>
 
-                <div className="pt-2 flex items-center justify-end gap-2">
-                  <button
-                    type="submit"
-                    className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition cursor-pointer"
-                  >
-                    Masuk ke Workspace Memo →
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  className="w-full h-9 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium text-[13px] transition cursor-pointer"
+                >
+                  Continue to workspace
+                </button>
               </form>
             </motion.div>
           </motion.div>

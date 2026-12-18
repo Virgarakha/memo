@@ -21,19 +21,11 @@ import {
 } from "@/lib/image-paste";
 import { BOARD_TEMPLATES } from "@/lib/templates";
 import {
-  canUsePlanFeature,
   cloneTemplateWidgetsForBoard,
-  formatCategoryToPlanFeature,
-  formatRupiah,
-  getPlanUpgradeReason,
-  isAiCanvasDropAllowedForPlan,
   parsePortableTemplateJson,
-  type PlanFeatureKey,
 } from "@/lib/plans-and-templates";
 import ShareModal from "@/components/board/ShareModal";
-import PricingPlansModal from "@/components/pricing/PricingPlansModal";
 import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
-import BuyTemplateModal from "@/components/templates/BuyTemplateModal";
 import EmbedInsertModal from "@/components/board/EmbedInsertModal";
 import VersionHistoryModal from "@/components/board/VersionHistoryModal";
 import VoiceHuddleBar from "@/components/board/VoiceHuddleBar";
@@ -41,8 +33,38 @@ import TeamScreenShare from "@/components/board/TeamScreenShare";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import FormatsMenu from "@/components/board/FormatsMenu";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
-import SlidePresentationOverlay from "@/components/board/SlidePresentationOverlay";
+import type { DiagramFocusLaunchMode } from "@/components/board/MiroDiagramCardWidget";
+import MiroDiagramFocusOverlay from "@/components/board/MiroDiagramFocusOverlay";
+import { buildDiagramDataFromAiFlowchart } from "@/lib/diagram-engine";
+import SlidePresentationOverlay, {
+  type LiveSlideReaction,
+} from "@/components/board/SlidePresentationOverlay";
 import BoardContextMenu from "@/components/board/BoardContextMenu";
+import BoardCommandPalette, {
+  type CommandPaletteAction,
+} from "@/components/board/BoardCommandPalette";
+import {
+  LiveCursorChatInputBubble,
+  STAMP_PRESETS,
+  StampWheelDock,
+} from "@/components/board/CanvasStampAndCursorChat";
+import BoardFindReplaceBar from "@/components/board/BoardFindReplaceBar";
+import { parseSqlOrPrismaToDiagramData } from "@/lib/sql-to-diagram";
+import { clusterStickyWidgetsIntoFrames } from "@/lib/sticky-clusterizer";
+import {
+  enqueueOutboxDeletes,
+  enqueueOutboxUpserts,
+  flushBoardOutboxToSupabase,
+  getOutboxPendingCount,
+} from "@/lib/offline-outbox";
+import {
+  buildTableDataFromCsvRows,
+  convertKanbanDataToTableData,
+  convertTableDataToKanbanData,
+  downloadCsvContent,
+  parseCsvOrTsvRows,
+  serializeWidgetToCsv,
+} from "@/lib/csv-board";
 import LayersPanel, {
   getWidgetDisplayLayerName,
 } from "@/components/board/LayersPanel";
@@ -107,10 +129,10 @@ import type {
   CanvasTool,
   CanvasWidget,
   ConnectorRouting,
+  FlowTransitionType,
   HistoryCommand,
   LivePresenceUser,
   MarketplaceTemplate,
-  PlanTier,
   Profile,
   ShapeVariant,
   Space,
@@ -127,14 +149,16 @@ import {
   ArrowUpRight,
   Check,
   Circle,
+  Cloud,
   Code2,
+  Columns3,
   Copy,
-  Crown,
   Diamond,
   Download,
   Eye,
   EyeOff,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Frame as FrameIcon,
   GitFork,
@@ -149,6 +173,7 @@ import {
   LayoutGrid,
   LayoutPanelLeft,
   LayoutTemplate,
+  Link2,
   Loader2,
   Lock,
   Map as MapPinIcon,
@@ -157,6 +182,7 @@ import {
   Minus,
   MoreHorizontal,
   MousePointer2,
+  MousePointerClick,
   Navigation,
   Network,
   Pencil,
@@ -166,6 +192,7 @@ import {
   Plus,
   Presentation,
   Redo2,
+  Search,
   Shapes,
   Share2,
   SlidersHorizontal,
@@ -173,7 +200,9 @@ import {
   SmilePlus,
   Sparkles,
   Square,
+  Stamp,
   StickyNote,
+  Table2,
   ThumbsUp,
   Timer,
   Trash2,
@@ -184,6 +213,7 @@ import {
   Unlock,
   Upload,
   Video,
+  WifiOff,
   Workflow,
   X,
 } from "lucide-react";
@@ -330,6 +360,7 @@ type DragInteraction =
       kind: "draw_frame_flow";
       fromFrameId: string;
       fromSide: AnchorSide;
+      isHotspot?: boolean;
       startX: number;
       startY: number;
       currentX: number;
@@ -496,16 +527,43 @@ export default function CanvasWorkspace({
   const colorSnapshotBeforeRef = useRef<CanvasWidget[] | null>(null);
   const [showPublishTemplateModal, setShowPublishTemplateModal] =
     useState(false);
-  const [showPricingModal, setShowPricingModal] = useState(false);
-  const [pricingHighlightReason, setPricingHighlightReason] = useState<
-    string | null
-  >(null);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
   const [showFlowArrows, setShowFlowArrows] = useState(true);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [showStampWheel, setShowStampWheel] = useState(false);
+  const [activeStampEmoji, setActiveStampEmoji] = useState("👍");
+  const [cursorChatOpen, setCursorChatOpen] = useState(false);
+  const [cursorChatText, setCursorChatText] = useState("");
+  const cursorChatTextRef = useRef("");
+  const cursorChatClearTimerRef = useRef<number | null>(null);
+  const lastMouseScreenRef = useRef<{ x: number; y: number }>({
+    x: 560,
+    y: 360,
+  });
+  const [syncStatus, setSyncStatus] = useState<"synced" | "saving" | "offline">(
+    "synced"
+  );
+  const [pendingOutboxCount, setPendingOutboxCount] = useState<number>(() =>
+    getOutboxPendingCount(initialBoard.id)
+  );
+  const [focusedDiagram, setFocusedDiagram] = useState<{
+    widgetId: string;
+    mode: DiagramFocusLaunchMode;
+  } | null>(null);
+  const [diagramAiDrawerOpen, setDiagramAiDrawerOpen] = useState(false);
+  const [sidekickCollapseTick, setSidekickCollapseTick] = useState(0);
+  const [liveSlideReactions, setLiveSlideReactions] = useState<
+    LiveSlideReaction[]
+  >([]);
+  const reactionCounterRef = useRef(0);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingCsvWorldRef = useRef<{ x: number; y: number } | null>(null);
   const [activeFrameFlowDrag, setActiveFrameFlowDrag] = useState<{
     fromFrameId: string;
     fromSide: AnchorSide;
+    isHotspot?: boolean;
     currentX: number;
     currentY: number;
     hoveredTargetFrameId: string | null;
@@ -515,17 +573,10 @@ export default function CanvasWorkspace({
   const [knownCollaborators, setKnownCollaborators] = useState<
     Array<{ id: string; name: string; email: string; handle: string }>
   >([]);
-  const [teamPlan, setTeamPlan] = useState<PlanTier>(
-    () => (currentTeam?.plan as PlanTier) || "free"
-  );
   const [communityTemplates, setCommunityTemplates] = useState<
     MarketplaceTemplate[]
   >(initialMarketplaceTemplates);
-  const [purchasedTemplateIds, setPurchasedTemplateIds] = useState<Set<string>>(
-    () => new Set(initialPurchasedTemplateIds)
-  );
-  const [buyTemplateTarget, setBuyTemplateTarget] =
-    useState<MarketplaceTemplate | null>(null);
+  void initialPurchasedTemplateIds;
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleInput, setTitleInput] = useState(initialBoard.title);
 
@@ -778,43 +829,6 @@ export default function CanvasWorkspace({
     }
   }, [focusWidgetId, focusWidgetOnMount]);
 
-  // Auto-sync workspace plan from Supabase when tab regains focus (plans are managed exclusively via Supabase)
-  useEffect(() => {
-    if (typeof window === "undefined" || !currentTeam?.id) return;
-    const teamId = currentTeam.id;
-    let cancelled = false;
-
-    async function syncBoardPlanFromSupabase() {
-      const { data } = await supabase
-        .from("teams")
-        .select("plan")
-        .eq("id", teamId)
-        .maybeSingle();
-      if (cancelled || !data) return;
-      const dbPlan = (data.plan || "free") as PlanTier;
-      setTeamPlan((prev) => {
-        if (prev !== dbPlan) {
-          showClipboardFeedback(
-            `Status paket disinkronkan dari Supabase: ${dbPlan.toUpperCase()} ✓`
-          );
-          router.refresh();
-          return dbPlan;
-        }
-        return prev;
-      });
-    }
-
-    function onFocus() {
-      void syncBoardPlanFromSupabase();
-    }
-
-    window.addEventListener("focus", onFocus);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [currentTeam?.id, router, showClipboardFeedback, supabase]);
-
   // Synced Workshop Timer tick
   useEffect(() => {
     if (!board.timer_ends_at) {
@@ -956,7 +970,38 @@ export default function CanvasWorkspace({
         cursorY,
         selectedIds: selIds,
         camera: cam,
+        cursorChat: cursorChatTextRef.current || null,
       });
+    },
+    [persona.clientId, sendRealtimeBroadcast]
+  );
+
+  const handleCursorChatChange = useCallback(
+    (nextVal: string) => {
+      setCursorChatText(nextVal);
+      cursorChatTextRef.current = nextVal;
+      if (isChannelJoinedRef.current && peerCountRef.current > 0) {
+        sendRealtimeBroadcast("peer_cursor_chat", {
+          clientId: persona.clientId,
+          cursorChat: nextVal.trim() ? nextVal : null,
+        });
+      }
+      if (cursorChatClearTimerRef.current !== null) {
+        window.clearTimeout(cursorChatClearTimerRef.current);
+      }
+      if (nextVal.trim()) {
+        cursorChatClearTimerRef.current = window.setTimeout(() => {
+          cursorChatClearTimerRef.current = null;
+          cursorChatTextRef.current = "";
+          setCursorChatText("");
+          if (isChannelJoinedRef.current && peerCountRef.current > 0) {
+            sendRealtimeBroadcast("peer_cursor_chat", {
+              clientId: persona.clientId,
+              cursorChat: null,
+            });
+          }
+        }, 12_000);
+      }
     },
     [persona.clientId, sendRealtimeBroadcast]
   );
@@ -1000,6 +1045,7 @@ export default function CanvasWorkspace({
                   cursorY: existing?.cursorY ?? list[0].cursorY ?? null,
                   selectedIds: existing?.selectedIds ?? list[0].selectedIds ?? [],
                   camera: existing?.camera ?? list[0].camera,
+                  cursorChat: existing?.cursorChat ?? list[0].cursorChat ?? null,
                 };
               }
             });
@@ -1029,6 +1075,25 @@ export default function CanvasWorkspace({
                 cursorY: (payload.cursorY as number | null) ?? null,
                 selectedIds: (payload.selectedIds as string[]) ?? [],
                 camera: (payload.camera as Camera | undefined) ?? target.camera,
+                cursorChat:
+                  payload.cursorChat !== undefined
+                    ? (payload.cursorChat as string | null)
+                    : target.cursorChat,
+              },
+            };
+          });
+        })
+        .on("broadcast", { event: "peer_cursor_chat" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (!cid || cid === persona.clientId) return;
+          setPeers((prev) => {
+            const target = prev[cid];
+            if (!target) return prev;
+            return {
+              ...prev,
+              [cid]: {
+                ...target,
+                cursorChat: (payload.cursorChat as string | null) ?? null,
               },
             };
           });
@@ -1107,6 +1172,24 @@ export default function CanvasWorkspace({
             remoteLaserClearTimerRef.current = null;
             setRemoteLaserPoint(null);
           }, 500);
+        })
+        .on("broadcast", { event: "team_slide_reaction" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (cid === persona.clientId) return;
+          const id = String(payload?.id || generateUuid());
+          const emoji = String(payload?.emoji || "👏");
+          const senderName = String(payload?.senderName || "Rekan Tim");
+          const offsetPct = Math.min(
+            86,
+            Math.max(12, Number(payload?.offsetPct) || 50)
+          );
+          setLiveSlideReactions((prev) => [
+            ...prev.slice(-16),
+            { id, emoji, senderName, offsetPct },
+          ]);
+          window.setTimeout(() => {
+            setLiveSlideReactions((prev) => prev.filter((r) => r.id !== id));
+          }, 2400);
         })
         .on(
           "postgres_changes",
@@ -1209,6 +1292,14 @@ export default function CanvasWorkspace({
   const persistWidgetsUpsert = useCallback(
     async (items: CanvasWidget[]) => {
       if (!canEdit || items.length === 0) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const queued = enqueueOutboxUpserts(board.id, items);
+        setPendingOutboxCount(queued);
+        setSyncStatus("offline");
+        return;
+      }
+
+      setSyncStatus("saving");
       // Upsert frames first so parent_frame_id references are valid
       const sorted = [...items].sort((a, b) =>
         a.type === "frame" && b.type !== "frame" ? -1 : 1
@@ -1231,7 +1322,26 @@ export default function CanvasWorkspace({
           created_by: w.created_by,
           author_name: w.author_name,
         }));
-      await supabase.from("board_widgets").upsert(payload, { onConflict: "id" });
+      try {
+        const { error } = await supabase
+          .from("board_widgets")
+          .upsert(payload, { onConflict: "id" });
+        if (error) {
+          const queued = enqueueOutboxUpserts(board.id, items);
+          setPendingOutboxCount(queued);
+          setSyncStatus("offline");
+          return;
+        }
+        if (getOutboxPendingCount(board.id) > 0) {
+          const res = await flushBoardOutboxToSupabase(supabase, board.id);
+          setPendingOutboxCount(res.remaining);
+        }
+        setSyncStatus("synced");
+      } catch {
+        const queued = enqueueOutboxUpserts(board.id, items);
+        setPendingOutboxCount(queued);
+        setSyncStatus("offline");
+      }
     },
     [board.id, canEdit, supabase]
   );
@@ -1240,10 +1350,88 @@ export default function CanvasWorkspace({
     async (ids: string[]) => {
       if (!canEdit || ids.length === 0) return;
       sendRealtimeBroadcast("widgets_delete", { ids });
-      await supabase.from("board_widgets").delete().in("id", ids);
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const queued = enqueueOutboxDeletes(board.id, ids);
+        setPendingOutboxCount(queued);
+        setSyncStatus("offline");
+        return;
+      }
+
+      setSyncStatus("saving");
+      try {
+        const { error } = await supabase
+          .from("board_widgets")
+          .delete()
+          .in("id", ids);
+        if (error) {
+          const queued = enqueueOutboxDeletes(board.id, ids);
+          setPendingOutboxCount(queued);
+          setSyncStatus("offline");
+          return;
+        }
+        if (getOutboxPendingCount(board.id) > 0) {
+          const res = await flushBoardOutboxToSupabase(supabase, board.id);
+          setPendingOutboxCount(res.remaining);
+        }
+        setSyncStatus("synced");
+      } catch {
+        const queued = enqueueOutboxDeletes(board.id, ids);
+        setPendingOutboxCount(queued);
+        setSyncStatus("offline");
+      }
     },
-    [canEdit, sendRealtimeBroadcast, supabase]
+    [board.id, canEdit, sendRealtimeBroadcast, supabase]
   );
+
+  // Offline-first network listener & automatic reconnect outbox flusher
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+
+    async function tryFlushPendingOutbox() {
+      if (!canEdit || !navigator.onLine) return;
+      const count = getOutboxPendingCount(board.id);
+      if (count === 0) {
+        if (!cancelled) setSyncStatus("synced");
+        return;
+      }
+      if (!cancelled) setSyncStatus("saving");
+      const res = await flushBoardOutboxToSupabase(supabase, board.id);
+      if (cancelled) return;
+      setPendingOutboxCount(res.remaining);
+      if (res.flushed && res.remaining === 0) {
+        setSyncStatus("synced");
+        broadcastWidgetsUpsert(widgetsRef.current, true);
+        showClipboardFeedback(
+          "Koneksi pulih — perubahan offline berhasil disinkronkan ✓"
+        );
+      } else if (res.remaining > 0) {
+        setSyncStatus("offline");
+      }
+    }
+
+    function handleOnline() {
+      void tryFlushPendingOutbox();
+    }
+
+    function handleOffline() {
+      setSyncStatus("offline");
+    }
+
+    if (!navigator.onLine) {
+      handleOffline();
+    } else if (getOutboxPendingCount(board.id) > 0) {
+      void tryFlushPendingOutbox();
+    }
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [board.id, broadcastWidgetsUpsert, canEdit, showClipboardFeedback, supabase]);
 
   const pushHistory = useCallback(
     (label: string, before: CanvasWidget[], after: CanvasWidget[]) => {
@@ -1785,6 +1973,13 @@ export default function CanvasWorkspace({
             delete nextStyle.flowFromSide;
           }
         }
+        if (nextStyle.prototypeTargetFrameId) {
+          nextStyle.prototypeTargetFrameId =
+            idMap.get(nextStyle.prototypeTargetFrameId) ?? null;
+          if (!nextStyle.prototypeTargetFrameId) {
+            delete nextStyle.prototypeFromSide;
+          }
+        }
         if (nextStyle.isFlowStart && !nextStyle.nextFrameId) {
           nextStyle.isFlowStart = false;
         }
@@ -1889,6 +2084,13 @@ export default function CanvasWorkspace({
         nextStyle.nextFrameId = idMap.get(nextStyle.nextFrameId) ?? null;
         if (!nextStyle.nextFrameId) {
           delete nextStyle.flowFromSide;
+        }
+      }
+      if (nextStyle.prototypeTargetFrameId) {
+        nextStyle.prototypeTargetFrameId =
+          idMap.get(nextStyle.prototypeTargetFrameId) ?? null;
+        if (!nextStyle.prototypeTargetFrameId) {
+          delete nextStyle.prototypeFromSide;
         }
       }
       if (nextStyle.isFlowStart && !nextStyle.nextFrameId) {
@@ -2246,27 +2448,8 @@ export default function CanvasWorkspace({
     ]
   );
 
-  const requirePlanFeature = useCallback(
-    (feature: PlanFeatureKey): boolean => {
-      if (canUsePlanFeature(teamPlan, feature)) return true;
-      const reason = getPlanUpgradeReason(feature);
-      setShowFormatsMenu(false);
-      setShowExportMenu(false);
-      setShowTimerMenu(false);
-      setPricingHighlightReason(reason);
-      if (currentTeam && currentProfile) {
-        setShowPricingModal(true);
-      } else {
-        showClipboardFeedback(reason);
-      }
-      return false;
-    },
-    [currentProfile, currentTeam, showClipboardFeedback, teamPlan]
-  );
-
   const handleExportPdf = useCallback(async () => {
     setShowExportMenu(false);
-    if (!requirePlanFeature("export_pro")) return;
     showClipboardFeedback(
       frames.length > 0
         ? `Merender ${frames.length} Slide ke dokumen PDF...`
@@ -2279,11 +2462,10 @@ export default function CanvasWorkspace({
       console.error("Failed exporting PDF:", err);
       showClipboardFeedback("Gagal mengekspor PDF.");
     }
-  }, [board.title, frames, requirePlanFeature, showClipboardFeedback]);
+  }, [board.title, frames, showClipboardFeedback]);
 
   const handleExportSingleFrame = useCallback(
     async (frame: CanvasWidget, format: "pdf" | "png") => {
-      if (format === "pdf" && !requirePlanFeature("export_pro")) return;
       showClipboardFeedback(
         `Mengekspor "${frame.content || "Slide"}" ke ${format.toUpperCase()}...`
       );
@@ -2302,13 +2484,12 @@ export default function CanvasWorkspace({
         showClipboardFeedback(`Gagal mengekspor slide ke .${format}.`);
       }
     },
-    [board.title, requirePlanFeature, showClipboardFeedback]
+    [board.title, showClipboardFeedback]
   );
 
   const handleRestoreVersionSnapshot = useCallback(
     async (restoredWidgets: CanvasWidget[], versionLabel: string) => {
       if (!canEdit) return;
-      if (!requirePlanFeature("version_restore")) return;
       const before = widgetsRef.current;
       const oldIds = before.map((w) => w.id);
 
@@ -2967,12 +3148,37 @@ export default function CanvasWorkspace({
         setSpacePressed(true);
       }
 
-      if (presentingIndex !== null) {
-        // Keyboard navigation is handled directly inside SlidePresentationOverlay
+      if (presentingIndex !== null || focusedDiagram !== null) {
+        if (
+          focusedDiagram !== null &&
+          (e.metaKey || e.ctrlKey) &&
+          e.key.toLowerCase() === "j"
+        ) {
+          e.preventDefault();
+          setShowSidekickPanel((o) => !o);
+        }
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCommandPalette((prev) => !prev);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        setShowFindReplace((prev) => !prev);
         return;
       }
 
       if (isTyping) return;
+
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setCursorChatOpen(true);
+        return;
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -3037,6 +3243,9 @@ export default function CanvasWorkspace({
         setContextMenu(null);
         setFloatingPopover(null);
         setCustomHexDraft(null);
+        setShowStampWheel(false);
+        setShowFindReplace(false);
+        setCursorChatOpen(false);
         setActiveTool(canEdit ? "select" : "hand");
         setActiveCommentId(null);
         // Figma step-up: if currently drilled inside a Frame, pressing Esc selects the parent Frame first!
@@ -3113,6 +3322,7 @@ export default function CanvasWorkspace({
     canComment,
     canEdit,
     editingWidgetId,
+    focusedDiagram,
     frames.length,
     handleAddMindMapNode,
     handleDeleteSelected,
@@ -3468,21 +3678,31 @@ export default function CanvasWorkspace({
     const before = widgetsRef.current;
     const changed: CanvasWidget[] = [];
     const after = before.map((w) => {
+      if (w.is_locked) return w;
       if (
-        w.type !== "frame" ||
-        w.is_locked ||
-        (!w.style.nextFrameId && !w.style.isFlowStart)
+        w.type === "frame" &&
+        (w.style.nextFrameId || w.style.isFlowStart)
       ) {
-        return w;
+        const nextStyle = { ...w.style, nextFrameId: null, isFlowStart: false };
+        delete nextStyle.flowFromSide;
+        const updated: CanvasWidget = {
+          ...w,
+          style: nextStyle,
+        };
+        changed.push(updated);
+        return updated;
       }
-      const nextStyle = { ...w.style, nextFrameId: null, isFlowStart: false };
-      delete nextStyle.flowFromSide;
-      const updated: CanvasWidget = {
-        ...w,
-        style: nextStyle,
-      };
-      changed.push(updated);
-      return updated;
+      if (w.type !== "frame" && w.style.prototypeTargetFrameId) {
+        const nextStyle = { ...w.style, prototypeTargetFrameId: null };
+        delete nextStyle.prototypeFromSide;
+        const updated: CanvasWidget = {
+          ...w,
+          style: nextStyle,
+        };
+        changed.push(updated);
+        return updated;
+      }
+      return w;
     });
     if (changed.length === 0) return;
     setWidgets(after);
@@ -3501,23 +3721,25 @@ export default function CanvasWorkspace({
   const handleStartFrameFlowDrag = useCallback(
     (
       e: React.PointerEvent<HTMLButtonElement>,
-      frame: CanvasWidget,
-      side: AnchorSide
+      sourceWidget: CanvasWidget,
+      side: AnchorSide,
+      isHotspot = false
     ) => {
-      if (!canEdit || frame.is_locked || embedViewOnly) return;
+      if (!canEdit || sourceWidget.is_locked || embedViewOnly) return;
       e.stopPropagation();
       e.preventDefault();
       setContextMenu(null);
       setFloatingPopover(null);
       setEditingWidgetId(null);
-      setSelectedIds([frame.id]);
+      setSelectedIds([sourceWidget.id]);
       setShowFlowArrows(true);
 
-      const anchor = getRectAnchorOnSide(frame, side);
+      const anchor = getRectAnchorOnSide(sourceWidget, side);
       interactionRef.current = {
         kind: "draw_frame_flow",
-        fromFrameId: frame.id,
+        fromFrameId: sourceWidget.id,
         fromSide: side,
+        isHotspot,
         startX: anchor.x,
         startY: anchor.y,
         currentX: anchor.x,
@@ -3525,8 +3747,9 @@ export default function CanvasWorkspace({
         hoveredTargetFrameId: null,
       };
       setActiveFrameFlowDrag({
-        fromFrameId: frame.id,
+        fromFrameId: sourceWidget.id,
         fromSide: side,
+        isHotspot,
         currentX: anchor.x,
         currentY: anchor.y,
         hoveredTargetFrameId: null,
@@ -3539,6 +3762,319 @@ export default function CanvasWorkspace({
       }
     },
     [canEdit, embedViewOnly]
+  );
+
+  const handleSetWidgetHotspotTarget = useCallback(
+    (
+      widgetId: string,
+      toFrameId: string | null,
+      fromSide?: AnchorSide
+    ) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const source = before.find(
+        (w) => w.id === widgetId && w.type !== "frame"
+      );
+      if (!source || source.is_locked) return;
+
+      const targetFrame = toFrameId
+        ? before.find((w) => w.id === toFrameId && w.type === "frame") ?? null
+        : null;
+      const resolvedToId = targetFrame ? targetFrame.id : null;
+
+      let updatedSource: CanvasWidget | null = null;
+      const after = before.map((w) => {
+        if (w.id !== widgetId) return w;
+        const nextStyle = {
+          ...w.style,
+          prototypeTargetFrameId: resolvedToId,
+        };
+        if (resolvedToId && fromSide) {
+          nextStyle.prototypeFromSide = fromSide;
+        } else if (!resolvedToId) {
+          delete nextStyle.prototypeFromSide;
+        }
+        updatedSource = { ...w, style: nextStyle };
+        return updatedSource;
+      });
+
+      if (!updatedSource) return;
+      setWidgets(after);
+      setShowFlowArrows(true);
+      pushHistory(
+        resolvedToId ? "Pasang Hotspot Prototype" : "Lepas Hotspot Prototype",
+        before,
+        after
+      );
+      broadcastWidgetsUpsert([updatedSource], true);
+      void persistWidgetsUpsert([updatedSource]);
+      if (targetFrame) {
+        showClipboardFeedback(
+          `Hotspot interaktif → "${getWidgetDisplayLayerName(targetFrame)}" ✓`
+        );
+      } else {
+        showClipboardFeedback("Hotspot interaktif dilepas");
+      }
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleCycleFlowTransition = useCallback(
+    (widgetId: string, isHotspot = false) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const target = before.find((w) => w.id === widgetId);
+      if (!target || target.is_locked) return;
+
+      const order: FlowTransitionType[] = [
+        "slide",
+        "dissolve",
+        "zoom",
+        "instant",
+      ];
+      const current = isHotspot
+        ? (target.style.prototypeTransition ?? "dissolve")
+        : (target.style.flowTransition ?? "slide");
+      const next = order[(order.indexOf(current) + 1) % order.length];
+
+      const updated: CanvasWidget = {
+        ...target,
+        style: isHotspot
+          ? { ...target.style, prototypeTransition: next }
+          : { ...target.style, flowTransition: next },
+      };
+      const after = before.map((w) => (w.id === widgetId ? updated : w));
+      setWidgets(after);
+      pushHistory("Ubah Transisi Slide", before, after);
+      broadcastWidgetsUpsert([updated], true);
+      void persistWidgetsUpsert([updated]);
+      const labels: Record<FlowTransitionType, string> = {
+        slide: "Slide",
+        dissolve: "Dissolve (Fade)",
+        zoom: "Smart Zoom",
+        instant: "Instant",
+      };
+      showClipboardFeedback(`Transisi diubah ke: ${labels[next]} ✓`);
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleCopyPresentationLink = useCallback(
+    async (explicitFrameId?: string) => {
+      if (typeof window === "undefined") return;
+      let targetFrameId = explicitFrameId ?? null;
+      if (!targetFrameId && selectedIds.length > 0) {
+        const sel = widgetMap.get(selectedIds[0]);
+        if (sel?.type === "frame") {
+          targetFrameId = sel.id;
+        } else if (sel?.parent_frame_id) {
+          targetFrameId = sel.parent_frame_id;
+        }
+      }
+      const chain = targetFrameId
+        ? frameFlowGraph.flowChainByFrameId.get(targetFrameId)
+        : frameFlowGraph.flows[0];
+      const qs = chain
+        ? `?flow=${chain.flowIndex}`
+        : targetFrameId
+          ? `?frame=${targetFrameId}`
+          : "";
+      const url = `${window.location.origin}/present/${board.id}${qs}`;
+      await copyTextSafe(url);
+      showClipboardFeedback(
+        "Link khusus Mode Presentasi / Prototype Player disalin ✓"
+      );
+    },
+    [board.id, frameFlowGraph, selectedIds, showClipboardFeedback, widgetMap]
+  );
+
+  const handleSendSlideReaction = useCallback(
+    (emoji: string) => {
+      reactionCounterRef.current += 1;
+      const id = generateUuid();
+      const offsetPct = 14 + ((reactionCounterRef.current * 27) % 70);
+      setLiveSlideReactions((prev) => [
+        ...prev.slice(-16),
+        { id, emoji, senderName: persona.name, offsetPct },
+      ]);
+      window.setTimeout(() => {
+        setLiveSlideReactions((prev) => prev.filter((r) => r.id !== id));
+      }, 2400);
+      sendRealtimeBroadcast("team_slide_reaction", {
+        clientId: persona.clientId,
+        id,
+        emoji,
+        senderName: persona.name,
+        offsetPct,
+      });
+    },
+    [persona.clientId, persona.name, sendRealtimeBroadcast]
+  );
+
+  const handleImportCsvFileAt = useCallback(
+    async (file: File, targetPoint?: { x: number; y: number }) => {
+      if (!canEdit) return;
+      try {
+        const rawText = await file.text();
+        const matrix = parseCsvOrTsvRows(rawText);
+        if (matrix.length === 0) {
+          showClipboardFeedback("File CSV kosong atau format tidak terbaca.");
+          return;
+        }
+        const tableData = buildTableDataFromCsvRows(matrix);
+        const before = widgetsRef.current;
+        const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+        const el = viewportRef.current;
+        const fallbackCenter = el
+          ? screenToWorld(
+              el.clientWidth / 2,
+              el.clientHeight / 2,
+              0,
+              0,
+              cameraRef.current
+            )
+          : { x: 240, y: 180 };
+        const center = targetPoint ?? fallbackCenter;
+        const width = Math.min(960, Math.max(520, tableData.columns.length * 165));
+        const height = Math.min(640, Math.max(240, 110 + tableData.rows.length * 40));
+        const x = Math.round(center.x - width / 2);
+        const y = Math.round(center.y - height / 2);
+        const currentFrames = before.filter(
+          (w) => w.type === "frame" && !w.style.hidden
+        );
+        const parentFrameId = findContainingFrameId(
+          { x, y, width, height },
+          currentFrames
+        );
+        const cleanTitle =
+          file.name.replace(/\.(csv|tsv|txt)$/i, "").trim() || "Imported CSV";
+
+        const created: CanvasWidget = {
+          id: generateUuid(),
+          board_id: board.id,
+          parent_frame_id: parentFrameId,
+          type: "table",
+          x,
+          y,
+          width,
+          height,
+          rotation: 0,
+          z_index: maxZ + 1,
+          content: cleanTitle,
+          style: {
+            fill: "#ffffff",
+            stroke: "#16a34a",
+            tableData,
+          },
+          is_locked: false,
+          created_by: persona.userId,
+          author_name: persona.name,
+        };
+
+        const after = [...before, created];
+        setWidgets(after);
+        setSelectedIds([created.id]);
+        pushHistory("Import CSV Table", before, after);
+        broadcastWidgetsUpsert([created], true);
+        void persistWidgetsUpsert([created]);
+        showClipboardFeedback(
+          `CSV "${file.name}" diimpor menjadi Table (${tableData.rows.length} baris) ✓`
+        );
+      } catch {
+        showClipboardFeedback("Gagal membaca file CSV.");
+      }
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleExportWidgetCsv = useCallback(
+    (widget: CanvasWidget) => {
+      const csv = serializeWidgetToCsv(widget);
+      if (!csv) {
+        showClipboardFeedback("Objek ini tidak memiliki data Table / Kanban.");
+        return;
+      }
+      downloadCsvContent(widget.content || widget.type, csv);
+      showClipboardFeedback(`Berhasil di-export ke .CSV ✓`);
+    },
+    [showClipboardFeedback]
+  );
+
+  const handleConvertTableKanban = useCallback(
+    (widget: CanvasWidget) => {
+      if (!canEdit || widget.is_locked) return;
+      const before = widgetsRef.current;
+      let converted: CanvasWidget | null = null;
+
+      if (widget.type === "table" && widget.style.tableData) {
+        const kanbanData = convertTableDataToKanbanData(widget.style.tableData);
+        const nextStyle = { ...widget.style, kanbanData, stroke: "#0284c7" };
+        delete nextStyle.tableData;
+        converted = {
+          ...widget,
+          type: "kanban",
+          width: Math.max(720, kanbanData.columns.length * 240),
+          height: Math.max(380, widget.height),
+          style: nextStyle,
+        };
+      } else if (widget.type === "kanban" && widget.style.kanbanData) {
+        const tableData = convertKanbanDataToTableData(widget.style.kanbanData);
+        const nextStyle = { ...widget.style, tableData, stroke: "#16a34a" };
+        delete nextStyle.kanbanData;
+        converted = {
+          ...widget,
+          type: "table",
+          width: 680,
+          height: Math.min(620, Math.max(260, 115 + tableData.rows.length * 40)),
+          style: nextStyle,
+        };
+      }
+
+      if (!converted) return;
+      const finalWidget = converted;
+      const after = before.map((w) => (w.id === widget.id ? finalWidget : w));
+      setWidgets(after);
+      pushHistory(
+        finalWidget.type === "kanban" ? "Table → Kanban" : "Kanban → Table",
+        before,
+        after
+      );
+      broadcastWidgetsUpsert([finalWidget], true);
+      void persistWidgetsUpsert([finalWidget]);
+      showClipboardFeedback(
+        finalWidget.type === "kanban"
+          ? "Table dikonversi menjadi Kanban Board ✓"
+          : "Kanban Board dikonversi menjadi Table ✓"
+      );
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
   );
 
   // Launch Miro-style Dedicated Slide Presentation Page (strictly scoped to the connected Prototype Flow chain!)
@@ -3772,6 +4308,50 @@ export default function CanvasWorkspace({
 
     const before = widgetsRef.current;
     const maxZ = before.reduce((m, w) => Math.max(m, w.z_index), 0) + 1;
+
+    // Stamp / Reaction Sticker Tool
+    if (activeTool === "stamp") {
+      e.preventDefault();
+      const preset =
+        STAMP_PRESETS.find((p) => p.emoji === activeStampEmoji) ??
+        STAMP_PRESETS[0];
+      const size = 56;
+      const x = Math.round(world.x - size / 2);
+      const y = Math.round(world.y - size / 2);
+      const parentFrameId = findContainingFrameId(
+        { x, y, width: size, height: size },
+        frames
+      );
+      const newSticker: CanvasWidget = {
+        id: generateUuid(),
+        board_id: board.id,
+        parent_frame_id: parentFrameId,
+        type: "sticker",
+        x,
+        y,
+        width: size,
+        height: size,
+        rotation: 0,
+        z_index: maxZ + 10,
+        content: preset.emoji,
+        style: {
+          stickerData: {
+            emoji: preset.emoji,
+            label: preset.label,
+            badgeColor: preset.bg,
+          },
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+      const after = [...before, newSticker];
+      setWidgets(after);
+      pushHistory(`Stamp ${preset.emoji}`, before, after);
+      broadcastWidgetsUpsert([newSticker], true);
+      void persistWidgetsUpsert([newSticker]);
+      return;
+    }
 
     // Sticky Note Tool
     if (activeTool === "sticky") {
@@ -4052,6 +4632,9 @@ export default function CanvasWorkspace({
     if (activeTool === "comment" && canComment) {
       return; // Allow pinning comment right onto a widget!
     }
+    if (activeTool === "stamp" && canEdit) {
+      return; // Allow stamping sticker directly onto any sticky, card, or frame!
+    }
 
     e.stopPropagation();
 
@@ -4244,6 +4827,7 @@ export default function CanvasWorkspace({
   }
 
   function handleSurfacePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    lastMouseScreenRef.current = { x: e.clientX, y: e.clientY };
     const rect = viewportRectRef.current;
     const cam = cameraRef.current;
     const world = screenToWorld(
@@ -4490,11 +5074,20 @@ export default function CanvasWorkspace({
     }
 
     if (inter.kind === "draw_frame_flow") {
-      const candidateFrames = widgetsRef.current.filter(
-        (w) =>
-          w.type === "frame" &&
-          !w.style.hidden &&
-          w.id !== inter.fromFrameId
+      const allNow = widgetsRef.current;
+      const sourceWidget = allNow.find((w) => w.id === inter.fromFrameId);
+      const visibleFramesNow = allNow.filter(
+        (w) => w.type === "frame" && !w.style.hidden
+      );
+      const excludedFrameId = inter.isHotspot
+        ? (sourceWidget?.parent_frame_id ??
+          (sourceWidget
+            ? findContainingFrameId(sourceWidget, visibleFramesNow)
+            : null))
+        : inter.fromFrameId;
+
+      const candidateFrames = visibleFramesNow.filter(
+        (f) => f.id !== inter.fromFrameId && f.id !== excludedFrameId
       );
       let hitFrameId: string | null = null;
       for (let i = candidateFrames.length - 1; i >= 0; i--) {
@@ -4515,6 +5108,7 @@ export default function CanvasWorkspace({
       setActiveFrameFlowDrag({
         fromFrameId: inter.fromFrameId,
         fromSide: inter.fromSide,
+        isHotspot: inter.isHotspot,
         currentX: world.x,
         currentY: world.y,
         hoveredTargetFrameId: hitFrameId,
@@ -4569,6 +5163,30 @@ export default function CanvasWorkspace({
         inter.currentY - inter.startY
       );
       const before = widgetsRef.current;
+
+      if (inter.isHotspot) {
+        const sourceWidget = before.find(
+          (w) => w.id === inter.fromFrameId && w.type !== "frame"
+        );
+        if (!sourceWidget) return;
+        if (inter.hoveredTargetFrameId) {
+          handleSetWidgetHotspotTarget(
+            sourceWidget.id,
+            inter.hoveredTargetFrameId,
+            inter.fromSide
+          );
+          return;
+        }
+        if (dragDist >= 32 && sourceWidget.style.prototypeTargetFrameId) {
+          handleSetWidgetHotspotTarget(sourceWidget.id, null);
+          return;
+        }
+        showClipboardFeedback(
+          "Tarik titik Hotspot ungu ke Slide/Frame tujuan agar objek ini bisa diklik saat presentasi"
+        );
+        return;
+      }
+
       const fromFrame = before.find(
         (w) => w.id === inter.fromFrameId && w.type === "frame"
       );
@@ -4922,7 +5540,6 @@ export default function CanvasWorkspace({
   function handleVoteSticky(widget: CanvasWidget, e?: React.MouseEvent) {
     e?.stopPropagation();
     if (!canEdit) return;
-    if (!requirePlanFeature("engage")) return;
     const nextVotes = (widget.style.votes ?? 0) + 1;
     const updated: CanvasWidget = {
       ...widget,
@@ -5125,7 +5742,6 @@ export default function CanvasWorkspace({
 
   function handleStartTimer(minutes: number | null) {
     setShowTimerMenu(false);
-    if (minutes !== null && !requirePlanFeature("timer")) return;
     const endsAt = minutes
       ? new Date(Date.now() + minutes * 60 * 1000).toISOString()
       : null;
@@ -5152,8 +5768,6 @@ export default function CanvasWorkspace({
     presetKey: string
   ) {
     if (!canEdit) return;
-    const gated = formatCategoryToPlanFeature(category);
-    if (gated && !requirePlanFeature(gated)) return;
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const spawn = getViewportSpawnOrigin();
@@ -5351,23 +5965,64 @@ export default function CanvasWorkspace({
     drop: SidekickCanvasDrop
   ): string[] {
     if (!canEdit) return [];
-    const gatedDrop = formatCategoryToPlanFeature(drop.kind);
-    if (gatedDrop && !requirePlanFeature(gatedDrop)) {
-      clearAiCursorTimers();
-      setAiCursor(null);
-      return [];
-    }
-    if (
-      !isAiCanvasDropAllowedForPlan(teamPlan, drop.kind) &&
-      !requirePlanFeature("ai_structured_generation")
-    ) {
-      clearAiCursorTimers();
-      setAiCursor(null);
-      return [];
-    }
     clearAiCursorTimers();
 
     const before = widgetsRef.current;
+
+    // A0. POPULATE SELECTED OR FOCUSED MIRO `Diagram` CARD DIRECTLY WHEN AI GENERATES A FLOWCHART!
+    if (
+      drop.kind === "flowchart" &&
+      drop.flowchart &&
+      drop.flowchart.nodes.length > 0
+    ) {
+      const targetDiagram =
+        (focusedDiagram
+          ? before.find(
+              (w) => w.id === focusedDiagram.widgetId && w.type === "diagram"
+            )
+          : undefined) ??
+        before.find(
+          (w) =>
+            selectedIds.includes(w.id) && w.type === "diagram" && !w.is_locked
+        );
+
+      if (targetDiagram && !targetDiagram.is_locked) {
+        const diagramData = buildDiagramDataFromAiFlowchart(drop.flowchart);
+        const updatedDiagram: CanvasWidget = {
+          ...targetDiagram,
+          content:
+            drop.flowchart.title ||
+            drop.summaryTitle ||
+            (targetDiagram.content && targetDiagram.content !== "Diagram"
+              ? targetDiagram.content
+              : "Flowchart"),
+          height: Math.max(targetDiagram.height, 500),
+          style: {
+            ...targetDiagram.style,
+            diagramData,
+          },
+        };
+        const nextWidgets = before.map((w) =>
+          w.id === targetDiagram.id ? updatedDiagram : w
+        );
+        setWidgets(nextWidgets);
+        setSelectedIds([updatedDiagram.id]);
+        pushHistory(
+          `AI Diagram: ${updatedDiagram.content}`,
+          before,
+          nextWidgets
+        );
+        broadcastWidgetsUpsert([updatedDiagram], true);
+        void persistWidgetsUpsert([updatedDiagram]);
+        if (!focusedDiagram) {
+          frameWorldBoundsForSidekick([updatedDiagram]);
+        } else {
+          setFocusedDiagram({ widgetId: updatedDiagram.id, mode: "code" });
+        }
+        setAiCursor(null);
+        return [updatedDiagram.id];
+      }
+    }
 
     // A. IN-PLACE UPDATE ON SELECTED WIDGET(S) (Text, Shape, Sticky, Doc, Table, Kanban)
     if (drop.kind === "update_selected") {
@@ -5535,9 +6190,6 @@ export default function CanvasWorkspace({
     prompt: string
   ) {
     if (!canEdit) return;
-    const gated = formatCategoryToPlanFeature(category);
-    if (gated && !requirePlanFeature(gated)) return;
-    if (!requirePlanFeature("ai_structured_generation")) return;
     const formatMap: Partial<Record<FormatCategoryKey, SidekickCanvasDrop["kind"]>> = {
       table: "table",
       kanban: "kanban",
@@ -5610,13 +6262,6 @@ export default function CanvasWorkspace({
 
   async function handleRunFlowNode(flowWidget: CanvasWidget) {
     if (!canEdit) return;
-    if (!requirePlanFeature("flows")) return;
-    if (
-      flowWidget.style.flowData?.targetFormat === "prototype" &&
-      !requirePlanFeature("prototype")
-    ) {
-      return;
-    }
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const { updatedFlow, generatedArtifact } = runFlowNodeSynthesis(
@@ -5671,7 +6316,6 @@ export default function CanvasWorkspace({
 
   async function handleStartTalktrackRecording() {
     if (!canEdit || isRecordingTalktrack) return;
-    if (!requirePlanFeature("talktrack")) return;
     let stream: MediaStream | null = null;
     let mediaRecorder: MediaRecorder | null = null;
     const audioChunks: Blob[] = [];
@@ -5864,6 +6508,142 @@ export default function CanvasWorkspace({
     };
   }
 
+  function handleGenerateErdFromCode(
+    codeWidget: CanvasWidget,
+    codeText: string
+  ) {
+    if (!canEdit) return;
+    const parsed = parseSqlOrPrismaToDiagramData(codeText);
+    if (!parsed) {
+      showClipboardFeedback(
+        "Tidak ditemukan definisi CREATE TABLE SQL atau model Prisma pada Code Block ini."
+      );
+      return;
+    }
+
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const erdId = generateUuid();
+    const erdWidget: CanvasWidget = {
+      id: erdId,
+      board_id: board.id,
+      parent_frame_id: null,
+      type: "diagram",
+      x: Math.round(codeWidget.x + codeWidget.width + 90),
+      y: Math.round(codeWidget.y),
+      width: 760,
+      height: 500,
+      rotation: 0,
+      z_index: baseZ + 1,
+      content: parsed.title,
+      style: {
+        diagramData: parsed.diagramData,
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const linkConn: CanvasWidget = {
+      id: generateUuid(),
+      board_id: board.id,
+      parent_frame_id: null,
+      type: "connector",
+      x: Math.round(codeWidget.x + codeWidget.width),
+      y: Math.round(codeWidget.y + codeWidget.height / 2),
+      width: 90,
+      height: 10,
+      rotation: 0,
+      z_index: baseZ + 2,
+      content: "SQL → ERD",
+      style: {
+        fromId: codeWidget.id,
+        toId: erdId,
+        stroke: "#4262ff",
+        strokeWidth: 2.5,
+        routing: "curved",
+        endArrow: true,
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const created = [erdWidget, linkConn];
+    const after = [...before, ...created];
+    setWidgets(after);
+    setSelectedIds([erdId]);
+    pushHistory("Generate SQL ERD Diagram", before, after);
+    broadcastWidgetsUpsert(created, true);
+    void persistWidgetsUpsert(created);
+    focusWidgetOnMount(erdId);
+    showClipboardFeedback(
+      `Diagram ERD berhasil dibuat (${parsed.tableCount} tabel) ✓`
+    );
+  }
+
+  function handleClusterStickies() {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const selectedStickies = before.filter(
+      (w) =>
+        selectedIds.includes(w.id) &&
+        w.type === "sticky" &&
+        !w.is_locked &&
+        !w.style.hidden
+    );
+    const targetStickies =
+      selectedStickies.length >= 2
+        ? selectedStickies
+        : before.filter(
+            (w) => w.type === "sticky" && !w.is_locked && !w.style.hidden
+          );
+
+    if (targetStickies.length < 2) {
+      showClipboardFeedback(
+        "Tambahkan minimal 2 sticky notes untuk dikelompokkan per topik."
+      );
+      return;
+    }
+
+    const res = clusterStickyWidgetsIntoFrames({
+      stickiesToCluster: targetStickies,
+      allWidgets: before,
+      boardId: board.id,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (!res) return;
+
+    setWidgets(res.nextAllWidgets);
+    setSelectedIds(res.createdFrames.map((f) => f.id));
+    pushHistory("Cluster Stickies by Topic", before, res.nextAllWidgets);
+    const toSync = [...res.createdFrames, ...res.updatedStickies];
+    broadcastWidgetsUpsert(toSync, true);
+    void persistWidgetsUpsert(toSync);
+    if (res.createdFrames[0]) {
+      focusWidgetOnMount(res.createdFrames[0].id);
+    }
+    showClipboardFeedback(
+      `${res.updatedStickies.length} sticky notes dikelompokkan ke ${res.clusterCount} Frame Topik ✓`
+    );
+  }
+
+  function handleApplyFindReplacements(
+    updatedBatch: CanvasWidget[],
+    summaryLabel: string
+  ) {
+    if (!canEdit || updatedBatch.length === 0) return;
+    const before = widgetsRef.current;
+    const map = new Map(updatedBatch.map((u) => [u.id, u]));
+    const after = before.map((w) => map.get(w.id) ?? w);
+    setWidgets(after);
+    pushHistory(summaryLabel, before, after);
+    broadcastWidgetsUpsert(updatedBatch, true);
+    void persistWidgetsUpsert(updatedBatch);
+    showClipboardFeedback(`${summaryLabel} ✓`);
+  }
+
   async function handleInsertTemplate(templateKey: string) {
     if (!canEdit) return;
     setShowTemplatesDrawer(false);
@@ -5903,24 +6683,8 @@ export default function CanvasWorkspace({
     if (added[0]) focusWidgetOnMount(added[0].id);
   }
 
-  function isCommunityTemplateUnlocked(tpl: MarketplaceTemplate): boolean {
-    if (!tpl.is_paid || tpl.price_idr <= 0) return true;
-    if (currentProfile && tpl.creator_id === currentProfile.id) return true;
-    if (teamPlan === "business") return true;
-    return purchasedTemplateIds.has(tpl.id);
-  }
-
   async function handleInsertCommunityTemplate(tpl: MarketplaceTemplate) {
     if (!canEdit) return;
-    if (!isCommunityTemplateUnlocked(tpl)) {
-      if (!currentProfile) {
-        showClipboardFeedback("Silakan login untuk membeli template berbayar.");
-        return;
-      }
-      setShowTemplatesDrawer(false);
-      setBuyTemplateTarget(tpl);
-      return;
-    }
 
     setShowTemplatesDrawer(false);
     const before = widgetsRef.current;
@@ -5999,7 +6763,6 @@ export default function CanvasWorkspace({
 
   function handleExportSvg() {
     setShowExportMenu(false);
-    if (!requirePlanFeature("export_pro")) return;
     const { svg } = serializeBoardToSvg(board.title, widgets);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     downloadBlob(blob, `${slugify(board.title)}.svg`);
@@ -6030,7 +6793,6 @@ export default function CanvasWorkspace({
 
   function handleExportJson() {
     setShowExportMenu(false);
-    if (!requirePlanFeature("export_pro")) return;
     const payload = {
       version: 1,
       title: board.title,
@@ -6465,8 +7227,6 @@ export default function CanvasWorkspace({
     worldY: number
   ) {
     if (!canEdit) return;
-    const gated = formatCategoryToPlanFeature(category);
-    if (gated && !requirePlanFeature(gated)) return;
     const before = widgetsRef.current;
     const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
     const rawCreated = buildFormatPreset(category, presetKey, {
@@ -6561,7 +7321,22 @@ export default function CanvasWorkspace({
       (f) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
     );
-    if (imageFiles.length === 0 && pdfFiles.length === 0) return;
+    const csvFiles = allFiles.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return (
+        lower.endsWith(".csv") ||
+        lower.endsWith(".tsv") ||
+        f.type === "text/csv" ||
+        f.type === "text/tab-separated-values"
+      );
+    });
+    if (
+      imageFiles.length === 0 &&
+      pdfFiles.length === 0 &&
+      csvFiles.length === 0
+    ) {
+      return;
+    }
     const rect = viewportRectRef.current;
     const dropWorld = screenToWorld(
       e.clientX,
@@ -6587,6 +7362,12 @@ export default function CanvasWorkspace({
         .catch(() => {
           showClipboardFeedback("Gagal mengunggah file PDF.");
         });
+    });
+    csvFiles.forEach((csvFile, idx) => {
+      void handleImportCsvFileAt(csvFile, {
+        x: point.x + idx * 44,
+        y: point.y + idx * 44,
+      });
     });
   }
 
@@ -6714,7 +7495,12 @@ export default function CanvasWorkspace({
     let maxX = 2400;
     let maxY = 1800;
     for (const w of widgets) {
-      if (w.type !== "connector" && w.type !== "pen" && w.type !== "frame") {
+      if (
+        w.type !== "connector" &&
+        w.type !== "pen" &&
+        w.type !== "frame" &&
+        !w.style.prototypeTargetFrameId
+      ) {
         continue;
       }
       const b = getWidgetBounds(w, widgetMap);
@@ -6940,27 +7726,46 @@ export default function CanvasWorkspace({
               </div>
             )}
 
-            {/* Role / Quota Status Pill & Request Editor Rights Trigger */}
-            {sessionInfo.is_quota_locked ? (
-              currentTeam && currentProfile ? (
-                <button
-                  type="button"
-                  onClick={() => setShowPricingModal(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#ffd02f] hover:bg-[#ffca14] text-[#050038] text-[11px] font-bold transition cursor-pointer"
-                >
-                  <Lock className="w-3 h-3" />
-                  View-Only (Free Limit) • Upgrade Paket
-                </button>
-              ) : (
-                <Link
-                  href="/dashboard"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-[#ffd02f] hover:bg-[#ffca14] text-[#050038] text-[11px] font-bold transition"
-                >
-                  <Lock className="w-3 h-3" />
-                  View-Only (Free Limit) • Upgrade
-                </Link>
-              )
-            ) : !canEdit ? (
+            {/* Quiet Sync Status Indicator */}
+            {canEdit && (
+              <span
+                title={
+                  syncStatus === "offline"
+                    ? `Offline: ${pendingOutboxCount} changes queued locally`
+                    : syncStatus === "saving"
+                      ? "Saving changes..."
+                      : "All changes saved"
+                }
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] text-[11px] font-medium transition ${
+                  syncStatus === "offline"
+                    ? "bg-[#f3f3f1] text-[#1c1c1e] border border-[#dcdcd8]"
+                    : "text-[#8e8e93]"
+                }`}
+              >
+                {syncStatus === "offline" ? (
+                  <>
+                    <WifiOff className="w-3 h-3 shrink-0" />
+                    <span>
+                      Offline
+                      {pendingOutboxCount > 0 ? ` (${pendingOutboxCount})` : ""}
+                    </span>
+                  </>
+                ) : syncStatus === "saving" ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span>Saving</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#8e8e93]/60 shrink-0" />
+                    <span>Saved</span>
+                  </>
+                )}
+              </span>
+            )}
+
+            {/* Role Status Pill & Request Editor Rights Trigger */}
+            {!canEdit ? (
               <div className="flex items-center gap-1.5">
                 <span className="px-2 py-0.5 rounded-[6px] bg-[#f2f2f3] text-[#656b81] text-[11px] font-semibold capitalize">
                   {effectiveRole} only
@@ -6985,19 +7790,23 @@ export default function CanvasWorkspace({
           {/* Top-Right Miro Collaboration & Facilitation Bar */}
           <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2 flex items-center gap-0.5 whitespace-nowrap shrink-0">
             {/* Zone 1: Facilitation & Board Utility Icons (Uniform 32x32 buttons) */}
+            <button
+              type="button"
+              onClick={() => setShowCommandPalette(true)}
+              title="Search & Command Palette (Ctrl+K)"
+              className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
+            >
+              <Search className="w-[17px] h-[17px]" />
+            </button>
+
             <div className="relative flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   if (!canEdit) return;
-                  if (!requirePlanFeature("timer")) return;
                   setShowTimerMenu((o) => !o);
                 }}
-                title={
-                  canUsePlanFeature(teamPlan, "timer")
-                    ? "Timer"
-                    : "Timer (Tersedia mulai Paket Starter)"
-                }
+                title="Timer"
                 className={`h-8 ${
                   timerRemainingSec !== null && timerRemainingSec > 0
                     ? "px-2 bg-[#ffd02f] text-[#050038] font-bold"
@@ -7014,28 +7823,25 @@ export default function CanvasWorkspace({
               </button>
 
               {showTimerMenu && canEdit && (
-                <div className="absolute right-0 top-10 z-40 w-44 rounded-[14px] miro-popover p-1.5 space-y-0.5 text-xs">
-                  <p className="px-2.5 py-1 text-[11px] font-semibold text-[#656b81]">
-                    Timer
-                  </p>
+                <div className="absolute right-0 top-10 z-40 w-40 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_10px_28px_rgba(15,23,42,0.12)] p-1 space-y-0.5 text-xs">
                   {[1, 3, 5, 10].map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => handleStartTimer(m)}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] font-medium text-[#1c1c1e] cursor-pointer"
                     >
-                      <span>{m} menit</span>
-                      <Play className="w-3 h-3 text-[#4262ff]" />
+                      <span>{m} min</span>
+                      <Play className="w-3 h-3 text-[#656871]" />
                     </button>
                   ))}
                   {timerRemainingSec !== null && (
                     <button
                       type="button"
                       onClick={() => handleStartTimer(null)}
-                      className="w-full text-left px-2.5 py-1.5 rounded-[8px] hover:bg-rose-50 text-rose-600 font-semibold cursor-pointer"
+                      className="w-full text-left px-2.5 py-1.5 rounded-[6px] hover:bg-rose-50 text-rose-600 font-medium cursor-pointer"
                     >
-                      Matikan Timer
+                      Stop timer
                     </button>
                   )}
                 </div>
@@ -7048,21 +7854,11 @@ export default function CanvasWorkspace({
                 type="button"
                 disabled={!canEdit}
                 onClick={() => {
-                  if (
-                    !board.private_mode_active &&
-                    !requirePlanFeature("private_mode")
-                  ) {
-                    return;
-                  }
                   void handlePatchBoard({
                     private_mode_active: !board.private_mode_active,
                   });
                 }}
-                title={
-                  canUsePlanFeature(teamPlan, "private_mode")
-                    ? "Private Mode (Sembunyikan isi sticky note rekan lain)"
-                    : "Private Mode (Tersedia mulai Paket Starter)"
-                }
+                title="Private Mode (Sembunyikan isi sticky note rekan lain)"
                 className={`h-8 ${
                   board.private_mode_active
                     ? "px-2 bg-[#4262ff] text-white"
@@ -7119,10 +7915,6 @@ export default function CanvasWorkspace({
                   color: persona.color,
                 }}
                 avatarUrl={currentProfile?.avatar_url ?? null}
-                lockedOnPlan={!canUsePlanFeature(teamPlan, "voice_huddle")}
-                onRequireUpgrade={() => {
-                  requirePlanFeature("voice_huddle");
-                }}
               />
             )}
 
@@ -7135,10 +7927,6 @@ export default function CanvasWorkspace({
                   userId: persona.userId,
                   name: persona.name,
                   color: persona.color,
-                }}
-                lockedOnPlan={!canUsePlanFeature(teamPlan, "team_screen_share")}
-                onRequireUpgrade={() => {
-                  requirePlanFeature("team_screen_share");
                 }}
                 externalStartTick={screenShareStartTick}
                 onNotify={showClipboardFeedback}
@@ -7171,11 +7959,11 @@ export default function CanvasWorkspace({
               <AnimatePresence>
                 {showExportMenu && (
                   <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                    transition={{ type: "spring", stiffness: 480, damping: 30 }}
-                    className="absolute right-0 top-10 z-40 w-64 rounded-[14px] miro-popover p-1.5 text-[13px] space-y-0.5"
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 top-10 z-40 w-56 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1 text-[12.5px] space-y-0.5"
                   >
                     {currentProfile && (
                       <button
@@ -7184,78 +7972,71 @@ export default function CanvasWorkspace({
                           setShowExportMenu(false);
                           setShowPublishTemplateModal(true);
                         }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] bg-[#eef2ff] hover:bg-[#e1e8ff] font-semibold text-[#4262ff] cursor-pointer mb-1"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] font-medium text-[#1c1c1e] cursor-pointer"
                       >
-                        <LayoutTemplate className="w-4 h-4 shrink-0" />
-                        <span>Publish & Export Template...</span>
+                        <LayoutTemplate className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                        <span>Publish template...</span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => void handleExportPdf()}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5 min-w-0 truncate">
-                        <FileText className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span className="truncate">
-                          {frames.length > 0
-                            ? `Export Slides ke PDF (${frames.length} hal)`
-                            : "Export Board ke PDF (.pdf)"}
-                        </span>
+                      <FileText className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">
+                        {frames.length > 0
+                          ? `Export PDF (${frames.length} slides)`
+                          : "Export PDF"}
                       </span>
-                      {!canUsePlanFeature(teamPlan, "export_pro") && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
-                          PRO
-                        </span>
-                      )}
                     </button>
                     <button
                       type="button"
                       onClick={handleExportPng}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-[#4262ff]" />
-                      Save as image (PNG)
+                      <Download className="w-3.5 h-3.5 text-[#555861]" />
+                      <span>Export PNG</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleExportSvg}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Download className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Save as vector (SVG)</span>
-                      </span>
-                      {!canUsePlanFeature(teamPlan, "export_pro") && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
-                          PRO
-                        </span>
-                      )}
+                      <Download className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span>Export SVG</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleExportJson}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Download className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>Export board backup (.json)</span>
-                      </span>
-                      {!canUsePlanFeature(teamPlan, "export_pro") && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
-                          PRO
-                        </span>
-                      )}
+                      <Download className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span>Export JSON backup</span>
                     </button>
                     {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => importInputRef.current?.click()}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] hover:bg-[#f2f2f3] font-medium text-[#1c1c1e] border-t border-[#ececec] cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4 text-[#656b81]" />
-                        Import template / backup (.json)
-                      </button>
+                      <div className="pt-1 mt-1 border-t border-[#ecece9] space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExportMenu(false);
+                            pendingCsvWorldRef.current = null;
+                            csvInputRef.current?.click();
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-[#555861]" />
+                          <span>Import CSV</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => importInputRef.current?.click()}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5 text-[#555861]" />
+                          <span>Import JSON</span>
+                        </button>
+                      </div>
                     )}
                   </motion.div>
                 )}
@@ -7318,27 +8099,6 @@ export default function CanvasWorkspace({
                   <Navigation className="w-3.5 h-3.5" />
                 </button>
               )}
-
-              {currentTeam && currentProfile && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPricingHighlightReason(null);
-                    setShowPricingModal(true);
-                  }}
-                  title="Paket Workspace & Upgrade"
-                  className={`hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[6px] text-[10.5px] font-bold leading-none transition cursor-pointer shrink-0 ${
-                    teamPlan === "business"
-                      ? "bg-[#ffd02f] text-[#050038]"
-                      : teamPlan === "starter"
-                        ? "bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#4262ff]"
-                        : "bg-[#f2f2f3] hover:bg-[#e7e7ea] text-[#4a4d57]"
-                  }`}
-                >
-                  <Crown className="w-3 h-3 text-amber-500 shrink-0" />
-                  <span className="uppercase tracking-wide">{teamPlan}</span>
-                </button>
-              )}
             </div>
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
@@ -7348,15 +8108,15 @@ export default function CanvasWorkspace({
               <button
                 type="button"
                 onClick={() => setShowSidekickPanel((o) => !o)}
-                title="Miro AI Sidekick Chat (Ctrl+J)"
-                className={`h-8 px-2.5 rounded-[7px] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                title="AI Sidekick (Ctrl+J)"
+                className={`h-8 px-2.5 rounded-[7px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
                   showSidekickPanel
-                    ? "bg-[#f4f2ff] hover:bg-[#ebe6ff] text-[#5b3ff8] border border-[#dfd8ff]"
+                    ? "bg-[#eef2ff] text-[#4262ff]"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden lg:inline">Sidekick</span>
+                <span className="hidden lg:inline">AI</span>
               </button>
 
               <button
@@ -7364,14 +8124,14 @@ export default function CanvasWorkspace({
                 onClick={() => {
                   if (frames.length === 0) {
                     showClipboardFeedback(
-                      "Tambahkan Slide / Frame (F) terlebih dahulu untuk memulai presentasi"
+                      "Add a frame (F) first to start presenting"
                     );
                     return;
                   }
                   handleStartPresentation();
                 }}
-                title="Presentasikan Slide (Mulai dari Slide terpilih)"
-                className="h-8 px-2.5 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                title="Present slides"
+                className="h-8 px-2.5 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Presentation className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden md:inline">Present</span>
@@ -7397,41 +8157,39 @@ export default function CanvasWorkspace({
 
       {/* Talktrack Recording Floating HUD */}
       {isRecordingTalktrack && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-slate-950 text-white text-xs font-semibold flex items-center gap-3 shadow-2xl">
-          <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-          <span className="flex items-center gap-1.5">
-            <Video className="w-3.5 h-3.5 text-teal-400" />
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-[8px] bg-[#1c1c1e] text-white text-xs font-medium flex items-center gap-3 shadow-lg">
+          <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+          <span className="tabular-nums">
             Recording Talktrack ({Math.floor(talktrackElapsedSec / 60)}:
-            {String(talktrackElapsedSec % 60).padStart(2, "0")}) — Geser &amp;
-            zoom layar
+            {String(talktrackElapsedSec % 60).padStart(2, "0")})
           </span>
           <button
             type="button"
             onClick={() => void handleFinishTalktrackRecording(true)}
-            className="px-3 py-1 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold cursor-pointer"
+            className="px-2.5 py-1 rounded-[5px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium cursor-pointer"
           >
-            Simpan ke Kanvas
+            Save
           </button>
           <button
             type="button"
             onClick={() => void handleFinishTalktrackRecording(false)}
-            className="text-slate-400 hover:text-white cursor-pointer"
+            className="text-[#a1a1aa] hover:text-white cursor-pointer"
           >
-            Batal
+            Cancel
           </button>
         </div>
       )}
 
       {/* Following Banner */}
       {followingClientId && peers[followingClientId] && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold flex items-center gap-2 shadow-lg">
-          <span>Mengikuti layar {peers[followingClientId].name}</span>
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-[8px] bg-[#1c1c1e] text-white text-xs font-medium flex items-center gap-2.5 shadow-md">
+          <span>Following {peers[followingClientId].name}</span>
           <button
             type="button"
             onClick={() => setFollowingClientId(null)}
-            className="text-amber-300 hover:underline cursor-pointer"
+            className="text-[#a1a1aa] hover:text-white underline cursor-pointer"
           >
-            Berhenti
+            Stop
           </button>
         </div>
       )}
@@ -7441,16 +8199,15 @@ export default function CanvasWorkspace({
         remoteLiveSlide &&
         frames.length > 0 &&
         dismissedSlideSessionId !== remoteLiveSlide.sessionId && (
-          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#050038] text-white border border-white/15 text-xs font-semibold flex items-center gap-3 shadow-2xl">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-[8px] bg-[#1c1c1e] text-white text-xs font-medium flex items-center gap-3 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
             <span>
-              <strong>{remoteLiveSlide.presenterName}</strong> sedang presentasi
-              Slide{" "}
+              <strong>{remoteLiveSlide.presenterName}</strong> is presenting (
               {Math.min(
                 remoteLiveSlide.slideIndex + 1,
                 remoteLiveSlide.frameIds?.length || frames.length
               )}
-              /{remoteLiveSlide.frameIds?.length || frames.length}
+              /{remoteLiveSlide.frameIds?.length || frames.length})
             </span>
             <button
               type="button"
@@ -7466,16 +8223,16 @@ export default function CanvasWorkspace({
                   )
                 );
               }}
-              className="px-3 py-1 rounded-full bg-[#4262ff] hover:bg-[#3353ef] text-white font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded-[5px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium cursor-pointer"
             >
-              Gabung Presentasi
+              Join
             </button>
             <button
               type="button"
               onClick={() =>
                 setDismissedSlideSessionId(remoteLiveSlide.sessionId)
               }
-              className="text-slate-400 hover:text-white cursor-pointer"
+              className="text-[#a1a1aa] hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -7526,10 +8283,10 @@ export default function CanvasWorkspace({
           <div className="p-2.5 border-t border-slate-100">
             <Link
               href="/dashboard"
-              className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="w-full h-8 px-3 rounded-[7px] bg-[#f3f3f1] hover:bg-[#e8e8e5] text-[#1c1c1e] text-xs font-medium flex items-center justify-center gap-1.5"
             >
               <Home className="w-3.5 h-3.5" />
-              Semua Space di Dashboard
+              All boards
             </Link>
           </div>
         </aside>
@@ -7594,23 +8351,18 @@ export default function CanvasWorkspace({
               </ToolButton>
             )}
 
-            {/* Miro AI Sidekick Button in Left Creation Dock */}
-            <button
-              type="button"
+            {/* AI Sidekick Button in Left Creation Dock */}
+            <ToolButton
+              active={showSidekickPanel}
               onClick={() => {
                 setShowFormatsMenu(false);
                 setShowTemplatesDrawer(false);
                 setShowSidekickPanel((o) => !o);
               }}
-              title="Sidekick AI Chat (Ctrl+J)"
-              className={`w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
-                showSidekickPanel
-                  ? "bg-gradient-to-br from-[#7c3aed] to-[#4262ff] text-white shadow-xs"
-                  : "text-[#6d28d9] bg-[#f5f3ff] hover:bg-[#ede9fe]"
-              }`}
+              label="AI Sidekick (Ctrl+J)"
             >
               <Sparkles className="w-[18px] h-[18px]" />
-            </button>
+            </ToolButton>
 
             {/* Miro "Create Format (+)" Document Icon */}
             {canEdit && (
@@ -7877,14 +8629,26 @@ export default function CanvasWorkspace({
                 </ToolButton>
 
                 <ToolButton
+                  active={activeTool === "stamp" || showStampWheel}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer(false);
+                    setShowStampWheel((o) => {
+                      const next = !o;
+                      if (next) setActiveTool("stamp");
+                      else if (activeTool === "stamp") setActiveTool("select");
+                      return next;
+                    });
+                  }}
+                  label="Stamp Stickers & Live Cursor Chat (/)"
+                >
+                  <Stamp className="w-[18px] h-[18px]" />
+                </ToolButton>
+
+                <ToolButton
                   active={false}
-                  locked={!canUsePlanFeature(teamPlan, "engage")}
                   onClick={() => void handleInsertFormatPreset("engage", "default")}
-                  label={
-                    canUsePlanFeature(teamPlan, "engage")
-                      ? "Stickers, emojis & Engage polls"
-                      : "Live Voting & Engage Polls (PRO — Paket Starter)"
-                  }
+                  label="Engage Voting Poll"
                 >
                   <SmilePlus className="w-[18px] h-[18px]" />
                 </ToolButton>
@@ -7917,15 +8681,10 @@ export default function CanvasWorkspace({
                 </ToolButton>
                 <ToolButton
                   active={false}
-                  locked={!canUsePlanFeature(teamPlan, "prototype")}
                   onClick={() =>
                     void handleInsertFormatPreset("prototype", "mobile_app")
                   }
-                  label={
-                    canUsePlanFeature(teamPlan, "prototype")
-                      ? "Prototype"
-                      : "Prototype (PRO — Paket Starter)"
-                  }
+                  label="Prototype"
                 >
                   <Smartphone className="w-[18px] h-[18px]" />
                 </ToolButton>
@@ -7983,6 +8742,46 @@ export default function CanvasWorkspace({
         </div>
       )}
 
+      {/* Stamp / Reaction Sticker Wheel & Cursor Chat Dock */}
+      <StampWheelDock
+        open={showStampWheel && canEdit && presentingIndex === null}
+        activeEmoji={activeStampEmoji}
+        onSelectStamp={(emoji) => {
+          setActiveStampEmoji(emoji);
+          setActiveTool("stamp");
+          setShowStampWheel(false);
+        }}
+        onOpenCursorChat={() => setCursorChatOpen(true)}
+        onClose={() => setShowStampWheel(false)}
+      />
+
+      {/* Live Cursor Chat Floating Bubble (Triggered via `/` anywhere on canvas) */}
+      <LiveCursorChatInputBubble
+        open={cursorChatOpen && presentingIndex === null}
+        screenX={lastMouseScreenRef.current.x}
+        screenY={lastMouseScreenRef.current.y}
+        color={persona.color}
+        text={cursorChatText}
+        onChangeText={handleCursorChatChange}
+        onClose={() => setCursorChatOpen(false)}
+      />
+
+      {/* Board-Wide Find & Replace Bar (`Ctrl+H`) */}
+      <AnimatePresence>
+        {showFindReplace && presentingIndex === null && !focusedDiagram && (
+          <BoardFindReplaceBar
+            widgets={widgets}
+            canEdit={canEdit}
+            onFocusWidget={(wId) => {
+              focusWidgetOnMount(wId);
+              setSelectedIds([wId]);
+            }}
+            onApplyWidgetReplacements={handleApplyFindReplacements}
+            onClose={() => setShowFindReplace(false)}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Miro Cascading Formats & Activities Flyout Menu */}
       <AnimatePresence>
         {showFormatsMenu && canEdit && (
@@ -7994,10 +8793,6 @@ export default function CanvasWorkspace({
                   ? "left-80"
                   : "left-17"
             }
-            teamPlan={teamPlan}
-            onRequireUpgrade={(feat) => {
-              requirePlanFeature(feat);
-            }}
             onSelectPreset={(cat, preset) =>
               void handleInsertFormatPreset(cat, preset)
             }
@@ -8044,65 +8839,45 @@ export default function CanvasWorkspace({
             {communityTemplates.length > 0 && (
               <>
                 <p className="px-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4262ff]">
-                  Template Komunitas (Free & Paid)
+                  Template Komunitas Open Source
                 </p>
-                {communityTemplates.map((ct) => {
-                  const unlocked = isCommunityTemplateUnlocked(ct);
-                  return (
-                    <button
-                      key={ct.id}
-                      type="button"
-                      onClick={() => void handleInsertCommunityTemplate(ct)}
-                      className="w-full text-left p-2 rounded-xl border border-slate-200/80 hover:border-[#4262ff] hover:bg-[#eef2ff]/40 transition flex items-start gap-2.5 cursor-pointer"
+                {communityTemplates.map((ct) => (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    onClick={() => void handleInsertCommunityTemplate(ct)}
+                    className="w-full text-left p-2 rounded-xl border border-slate-200/80 hover:border-[#4262ff] hover:bg-[#eef2ff]/40 transition flex items-start gap-2.5 cursor-pointer"
+                  >
+                    <div
+                      style={{
+                        backgroundColor: ct.thumbnail_accent || "#f4f5f8",
+                      }}
+                      className="w-12 h-9 rounded-lg overflow-hidden border border-black/5 flex items-center justify-center shrink-0"
                     >
-                      <div
-                        style={{
-                          backgroundColor: ct.thumbnail_accent || "#f4f5f8",
-                        }}
-                        className="w-12 h-9 rounded-lg overflow-hidden border border-black/5 flex items-center justify-center shrink-0"
-                      >
-                        {ct.thumbnail_url ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={ct.thumbnail_url}
-                            alt={ct.title}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <LayoutTemplate className="w-4 h-4 text-[#4262ff]" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {ct.title}
-                          </p>
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 ${
-                              !ct.is_paid
-                                ? "bg-emerald-100 text-emerald-800"
-                                : unlocked
-                                  ? "bg-blue-100 text-blue-800"
-                                  : "bg-[#050038] text-[#ffd02f]"
-                            }`}
-                          >
-                            {!ct.is_paid
-                              ? "FREE"
-                              : unlocked
-                                ? "Unlocked"
-                                : formatRupiah(ct.price_idr)}
-                          </span>
-                        </div>
-                        <p className="text-[10.5px] text-slate-500 truncate">
-                          oleh {ct.creator_name} • {ct.widget_count} item
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-                <div className="border-t border-slate-100 my-1.5" />
-                <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Template Resmi Memo
+                      {ct.thumbnail_url ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={ct.thumbnail_url}
+                          alt={ct.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <LayoutTemplate className="w-4 h-4 text-[#4262ff]" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-[#1c1c1e] truncate">
+                        {ct.title}
+                      </p>
+                      <p className="text-[10.5px] text-[#6e6e73] truncate">
+                        by {ct.creator_name} · {ct.widget_count} items
+                      </p>
+                    </div>
+                  </button>
+                ))}
+                <div className="border-t border-[#ecece9] my-1.5" />
+                <p className="px-1 text-[11px] text-[#8e8e93]">
+                  Starter layouts
                 </p>
               </>
             )}
@@ -8597,6 +9372,19 @@ export default function CanvasWorkspace({
                   >
                     <Group className="w-3.5 h-3.5" />
                   </button>
+                  {selectedIds.filter(
+                    (id) => widgetMap.get(id)?.type === "sticky"
+                  ).length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={handleClusterStickies}
+                      title="Cluster selected stickies by topic"
+                      className="h-7 px-2 rounded-[6px] bg-[#f3f3f1] hover:bg-[#e8e8e5] text-[#1c1c1e] font-medium text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <LayoutGrid className="w-3 h-3 text-[#555861]" />
+                      <span>Cluster</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -8728,10 +9516,10 @@ export default function CanvasWorkspace({
                             </div>
 
                             <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+                              <div className="flex items-center justify-between text-[11px] font-medium text-[#555861]">
                                 <span className="inline-flex items-center gap-1">
-                                  <Workflow className="w-3 h-3 text-[#0d99ff]" />
-                                  Arah Presentasi
+                                  <Workflow className="w-3 h-3 text-[#555861]" />
+                                  Presentation flow
                                 </span>
                                 {frameFlowGraph.hasFlowArrows && (
                                   <button
@@ -8739,9 +9527,9 @@ export default function CanvasWorkspace({
                                     onClick={() =>
                                       setShowFlowArrows((prev) => !prev)
                                     }
-                                    className="text-[10px] font-semibold text-[#0d99ff] hover:underline cursor-pointer"
+                                    className="text-[10.5px] font-medium text-[#4262ff] hover:underline cursor-pointer"
                                   >
-                                    {showFlowArrows ? "Sembunyikan" : "Tampilkan"}
+                                    {showFlowArrows ? "Hide" : "Show"}
                                   </button>
                                 )}
                               </div>
@@ -8753,25 +9541,25 @@ export default function CanvasWorkspace({
                                       primarySelected.id
                                     )
                                   }
-                                  className={`flex-1 py-1 px-2 rounded-[7px] text-[10.5px] font-semibold border transition cursor-pointer ${
+                                  className={`flex-1 py-1 px-2 rounded-[6px] text-[10.5px] font-medium border transition cursor-pointer ${
                                     primarySelected.style.isFlowStart ||
                                     (frameFlowGraph.hasFlowArrows &&
                                       frameFlowGraph.startFrameId ===
                                         primarySelected.id)
-                                      ? "bg-[#e0f2fe] border-[#0d99ff] text-[#0369a1]"
-                                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                      ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                      : "bg-[#fafaf9] border-[#e4e4e0] text-[#555861] hover:bg-[#f2f2f0]"
                                   }`}
                                 >
-                                  ▶ Flow Start
+                                  Flow start
                                 </button>
                                 {frames.length >= 2 && (
                                   <button
                                     type="button"
                                     onClick={handleAutoConnectFramesFlow}
-                                    title="Hubungkan semua Slide otomatis (1 → 2 → 3)"
-                                    className="flex-1 py-1 px-2 rounded-[7px] text-[10.5px] font-semibold border border-[#bae6fd] bg-[#f0f9ff] hover:bg-[#e0f2fe] text-[#0284c7] transition cursor-pointer"
+                                    title="Auto-connect slides in order"
+                                    className="flex-1 py-1 px-2 rounded-[6px] text-[10.5px] font-medium border border-[#e4e4e0] bg-[#fafaf9] hover:bg-[#f2f2f0] text-[#1c1c1e] transition cursor-pointer"
                                   >
-                                    1→2→3 Auto
+                                    Auto-connect
                                   </button>
                                 )}
                               </div>
@@ -8784,11 +9572,45 @@ export default function CanvasWorkspace({
                                       null
                                     )
                                   }
-                                  className="w-full py-1 rounded-[7px] text-[10.5px] font-semibold border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                                  className="w-full py-1 rounded-[6px] text-[10.5px] font-medium border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
                                 >
-                                  Putuskan Arrow dari Slide Ini
+                                  Disconnect flow arrow
                                 </button>
                               )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleCopyPresentationLink(
+                                    primarySelected.id
+                                  )
+                                }
+                                className="w-full py-1 px-2 rounded-[6px] text-[10.5px] font-medium border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                              >
+                                <Link2 className="w-3 h-3 text-[#555861]" />
+                                Copy player link
+                              </button>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100 space-y-1">
+                              <span className="text-[11px] font-medium text-[#555861]">
+                                Speaker notes
+                              </span>
+                              <textarea
+                                rows={2}
+                                value={primarySelected.style.speakerNotes ?? ""}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  handleInlineFormatPatch(primarySelected.id, {
+                                    style: {
+                                      ...primarySelected.style,
+                                      speakerNotes: val,
+                                    },
+                                  });
+                                }}
+                                placeholder="Private presenter notes..."
+                                className="w-full rounded-[6px] border border-[#dcdcd8] bg-[#fafaf9] px-2 py-1.5 text-[11px] text-[#1c1c1e] placeholder:text-[#8e8e93] focus:outline-none focus:border-[#4262ff] resize-none"
+                              />
                             </div>
                           </motion.div>
                         )}
@@ -8871,6 +9693,55 @@ export default function CanvasWorkspace({
                 >
                   <FrameIcon className="w-3.5 h-3.5" />
                 </button>
+              )}
+
+              {/* 7B. Unlink Interactive Hotspot button when widget has a hotspot target */}
+              {primarySelected.type !== "frame" &&
+                !primarySelected.is_locked &&
+                Boolean(primarySelected.style.prototypeTargetFrameId) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSetWidgetHotspotTarget(primarySelected.id, null)
+                    }
+                    title="Lepas Hotspot Interaktif dari objek ini"
+                    className="w-7 h-7 rounded-[7px] bg-violet-50 hover:bg-rose-50 text-violet-700 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                  >
+                    <MousePointerClick className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+              {/* 7C. CSV Export & Table <-> Kanban 1-Click Converter */}
+              {(primarySelected.type === "table" ||
+                primarySelected.type === "kanban") && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleExportWidgetCsv(primarySelected)}
+                    title="Export ke file .CSV"
+                    className="w-7 h-7 rounded-[7px] hover:bg-emerald-50 text-emerald-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                  </button>
+                  {!primarySelected.is_locked && (
+                    <button
+                      type="button"
+                      onClick={() => handleConvertTableKanban(primarySelected)}
+                      title={
+                        primarySelected.type === "table"
+                          ? "Konversi Table menjadi Kanban Board"
+                          : "Konversi Kanban Board menjadi Table"
+                      }
+                      className="w-7 h-7 rounded-[7px] hover:bg-sky-50 text-sky-700 flex items-center justify-center cursor-pointer"
+                    >
+                      {primarySelected.type === "table" ? (
+                        <Columns3 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Table2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                </>
               )}
 
               {/* 8. Image Fit Ratio Icon */}
@@ -9028,12 +9899,15 @@ export default function CanvasWorkspace({
               : "cursor-crosshair"
         }`}
       >
-        {/* Drag-and-Drop Image Visual Overlay */}
+        {/* Drag-and-Drop Image / PDF / CSV Visual Overlay */}
         {isDraggingImageOver && (
           <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#4262ff] bg-[#4262ff]/8 pointer-events-none flex items-center justify-center">
             <div className="px-5 py-3 rounded-xl miro-popover flex items-center gap-2.5 text-sm font-semibold text-[#4262ff]">
               <ImagePlus className="w-5 h-5" />
-              <span>Lepaskan gambar di sini untuk ditempel ke board</span>
+              <span>
+                Lepaskan Gambar, PDF, atau file .CSV di sini untuk ditempel ke
+                board
+              </span>
             </div>
           </div>
         )}
@@ -9811,6 +10685,50 @@ export default function CanvasWorkspace({
               );
             }
 
+            if (w.type === "sticker") {
+              const st = w.style.stickerData;
+              const emoji = st?.emoji || w.content || "👍";
+              const bg = st?.badgeColor || "#ffffff";
+              return (
+                <motion.div
+                  key={w.id}
+                  initial={{ opacity: 0, scale: 0.4, rotate: -12 }}
+                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                  transition={{ type: "spring", stiffness: 520, damping: 24 }}
+                  onPointerDown={(e) => handleWidgetPointerDown(e, w)}
+                  title={`${st?.label || "Sticker"} oleh ${w.author_name}`}
+                  style={{
+                    left: w.x,
+                    top: w.y,
+                    width: w.width,
+                    height: w.height,
+                    backgroundColor: bg,
+                    clipPath: childClip.clipPath,
+                    outline: isSelected
+                      ? "2.5px solid #4262ff"
+                      : peerSel
+                        ? `2.5px solid ${peerSel.color}`
+                        : "2px solid #ffffff",
+                  }}
+                  className="absolute rounded-full shadow-[0_6px_16px_rgba(5,0,56,0.16)] flex items-center justify-center select-none cursor-grab active:cursor-grabbing hover:scale-108 transition-transform"
+                >
+                  <span
+                    style={{
+                      fontSize: Math.max(18, Math.round(Math.min(w.width, w.height) * 0.54)),
+                    }}
+                    className="leading-none pointer-events-none"
+                  >
+                    {emoji}
+                  </span>
+                  {isSelected && canEdit && !w.is_locked && (
+                    <ResizeHandle
+                      onPointerDown={(e) => handleResizePointerDown(e, w)}
+                    />
+                  )}
+                </motion.div>
+              );
+            }
+
             // Structured Miro Formats (table, kanban, doc, prototype, timeline, matrix, journey, engage, talktrack, flow)
             return (
               <motion.div
@@ -9826,10 +10744,6 @@ export default function CanvasWorkspace({
                 <FormatWidgetRenderer
                   widget={w}
                   canEdit={canEdit}
-                  teamPlan={teamPlan}
-                  onRequireUpgrade={(feat) => {
-                    requirePlanFeature(feat);
-                  }}
                   isSelected={isSelected}
                   peerSelectionColor={peerSel?.color}
                   isPlayingTalktrack={playingTalktrackId === w.id}
@@ -9837,6 +10751,20 @@ export default function CanvasWorkspace({
                   onUpdateWidget={handleInlineFormatPatch}
                   onRunFlowNode={(fw) => void handleRunFlowNode(fw)}
                   onTogglePlayTalktrack={handleTogglePlayTalktrack}
+                  onOpenDiagramFocus={(dId, launchMode) => {
+                    setSelectedIds([dId]);
+                    setEditingWidgetId(null);
+                    setContextMenu(null);
+                    setFloatingPopover(null);
+                    if (launchMode === "ai" || launchMode === "connect_ai") {
+                      setFocusedDiagram({ widgetId: dId, mode: launchMode });
+                      setShowSidekickPanel(true);
+                      setSidekickExpandTick((t) => t + 1);
+                    } else {
+                      setFocusedDiagram({ widgetId: dId, mode: launchMode });
+                    }
+                  }}
+                  onGenerateErdFromCode={handleGenerateErdFromCode}
                   renderAnchors={() =>
                     activeTool === "connector" ? <AnchorDots widget={w} /> : null
                   }
@@ -9887,6 +10815,20 @@ export default function CanvasWorkspace({
                 <path
                   d="M 1 1.5 L 11 6 L 1 10.5 z"
                   fill="#0d99ff"
+                />
+              </marker>
+              <marker
+                id="prototype-hotspot-arrowhead"
+                viewBox="0 0 12 12"
+                refX="9.5"
+                refY="6"
+                markerWidth="6.5"
+                markerHeight="6.5"
+                orient="auto"
+              >
+                <path
+                  d="M 1 1.5 L 11 6 L 1 10.5 z"
+                  fill="#7c3aed"
                 />
               </marker>
             </defs>
@@ -10076,9 +11018,9 @@ export default function CanvasWorkspace({
                       strokeWidth={2.5}
                     />
                     <foreignObject
-                      x={midX - 58}
+                      x={midX - 82}
                       y={midY - 15}
-                      width={116}
+                      width={164}
                       height={30}
                       className="pointer-events-none"
                     >
@@ -10098,21 +11040,44 @@ export default function CanvasWorkspace({
                           {canEdit &&
                             !edge.fromFrame.is_locked &&
                             !embedViewOnly && (
-                              <button
-                                type="button"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleSetFrameFlowTarget(
-                                    edge.fromFrame.id,
-                                    null
-                                  );
-                                }}
-                                title="Hapus panah arah presentasi ini"
-                                className="w-3.5 h-3.5 rounded-full hover:bg-white/25 flex items-center justify-center cursor-pointer"
-                              >
-                                <X className="w-2.5 h-2.5 stroke-[2.8]" />
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCycleFlowTransition(
+                                      edge.fromFrame.id,
+                                      false
+                                    );
+                                  }}
+                                  title="Klik untuk mengganti animasi transisi antar-slide (Slide / Fade / Zoom / Instant)"
+                                  className="px-1.5 py-0.2 rounded-full bg-white/20 hover:bg-white/30 text-[9.5px] font-semibold cursor-pointer"
+                                >
+                                  {edge.transition === "dissolve"
+                                    ? "Fade"
+                                    : edge.transition === "zoom"
+                                      ? "Zoom"
+                                      : edge.transition === "instant"
+                                        ? "Inst"
+                                        : "Slide"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSetFrameFlowTarget(
+                                      edge.fromFrame.id,
+                                      null
+                                    );
+                                  }}
+                                  title="Hapus panah arah presentasi ini"
+                                  className="w-3.5 h-3.5 rounded-full hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                                >
+                                  <X className="w-2.5 h-2.5 stroke-[2.8]" />
+                                </button>
+                              </>
                             )}
                         </div>
                       </div>
@@ -10121,19 +11086,137 @@ export default function CanvasWorkspace({
                 );
               })}
 
-            {/* LIVE RUBBER-BAND PROTOTYPE ARROW WHILE DRAGGING */}
+            {/* INTERACTIVE HOTSPOT ARROWS (CHILD WIDGET INSIDE SLIDE -> TARGET SLIDE) */}
+            {showFlowArrows &&
+              frameFlowGraph.hotspotEdges.map((hEdge) => {
+                if (activeFrameFlowDrag?.fromFrameId === hEdge.fromWidget.id) {
+                  return null;
+                }
+                const { path, start, midX, midY } = buildFrameFlowSvgPath(
+                  hEdge.fromWidget,
+                  hEdge.toFrame,
+                  hEdge.fromWidget.style.prototypeFromSide
+                );
+                const toNum = frameFlowGraph.flowOrderByFrameId.get(
+                  hEdge.toFrame.id
+                );
+                const targetTag = toNum
+                  ? `#${toNum}`
+                  : (hEdge.toFrame.content || "Slide").slice(0, 12);
+
+                return (
+                  <g
+                    key={`hotspot-flow-${hEdge.fromWidget.id}-${hEdge.toFrame.id}`}
+                    className="pointer-events-none"
+                  >
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth={5.2}
+                      strokeLinecap="round"
+                      opacity={0.85}
+                    />
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke="#7c3aed"
+                      strokeWidth={2.5}
+                      strokeLinecap="round"
+                      strokeDasharray="6 4"
+                      markerEnd="url(#prototype-hotspot-arrowhead)"
+                    />
+                    <circle
+                      cx={start.x}
+                      cy={start.y}
+                      r={4.5}
+                      fill="#ffffff"
+                      stroke="#7c3aed"
+                      strokeWidth={2.4}
+                    />
+                    <foreignObject
+                      x={midX - 86}
+                      y={midY - 15}
+                      width={172}
+                      height={30}
+                      className="pointer-events-none"
+                    >
+                      <div className="w-full h-full flex items-center justify-center pointer-events-none">
+                        <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#7c3aed] text-white border border-white/90 text-[10px] font-bold shadow-md">
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedIds([hEdge.toFrame.id]);
+                            }}
+                            title={`Hotspot Interaktif → ${getWidgetDisplayLayerName(hEdge.toFrame)}`}
+                            className="cursor-pointer select-none whitespace-nowrap"
+                          >
+                            ⚡ → {targetTag}
+                          </span>
+                          {canEdit &&
+                            !hEdge.fromWidget.is_locked &&
+                            !embedViewOnly && (
+                              <>
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCycleFlowTransition(
+                                      hEdge.fromWidget.id,
+                                      true
+                                    );
+                                  }}
+                                  title="Klik untuk ganti transisi saat Hotspot diklik"
+                                  className="px-1.5 py-0.2 rounded-full bg-white/20 hover:bg-white/30 text-[9.5px] font-semibold cursor-pointer"
+                                >
+                                  {hEdge.transition === "slide"
+                                    ? "Slide"
+                                    : hEdge.transition === "zoom"
+                                      ? "Zoom"
+                                      : hEdge.transition === "instant"
+                                        ? "Inst"
+                                        : "Fade"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSetWidgetHotspotTarget(
+                                      hEdge.fromWidget.id,
+                                      null
+                                    );
+                                  }}
+                                  title="Lepas Hotspot Interaktif"
+                                  className="w-3.5 h-3.5 rounded-full hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                                >
+                                  <X className="w-2.5 h-2.5 stroke-[2.8]" />
+                                </button>
+                              </>
+                            )}
+                        </div>
+                      </div>
+                    </foreignObject>
+                  </g>
+                );
+              })}
+
+            {/* LIVE RUBBER-BAND PROTOTYPE / HOTSPOT ARROW WHILE DRAGGING */}
             {activeFrameFlowDrag &&
               (() => {
-                const sourceFrame = widgetMap.get(
+                const sourceWidget = widgetMap.get(
                   activeFrameFlowDrag.fromFrameId
                 );
-                if (!sourceFrame || sourceFrame.type !== "frame") return null;
+                if (!sourceWidget) return null;
+                const isHotspotDrag = Boolean(activeFrameFlowDrag.isHotspot);
+                const strokeColor = isHotspotDrag ? "#7c3aed" : "#0d99ff";
                 const snappedTarget = activeFrameFlowDrag.hoveredTargetFrameId
                   ? widgetMap.get(activeFrameFlowDrag.hoveredTargetFrameId) ??
                     null
                   : null;
                 const preview = buildFrameFlowPreviewPath(
-                  sourceFrame,
+                  sourceWidget,
                   activeFrameFlowDrag.fromSide,
                   {
                     x: activeFrameFlowDrag.currentX,
@@ -10157,17 +11240,21 @@ export default function CanvasWorkspace({
                     <path
                       d={preview.path}
                       fill="none"
-                      stroke="#0d99ff"
+                      stroke={strokeColor}
                       strokeWidth={3}
                       strokeLinecap="round"
                       strokeDasharray={snappedTarget ? undefined : "7 5"}
-                      markerEnd="url(#prototype-flow-arrowhead)"
+                      markerEnd={
+                        isHotspotDrag
+                          ? "url(#prototype-hotspot-arrowhead)"
+                          : "url(#prototype-flow-arrowhead)"
+                      }
                     />
                     <circle
                       cx={preview.start.x}
                       cy={preview.start.y}
                       r={5.5}
-                      fill="#0d99ff"
+                      fill={strokeColor}
                       stroke="#ffffff"
                       strokeWidth={2}
                     />
@@ -10175,6 +11262,37 @@ export default function CanvasWorkspace({
                 );
               })()}
           </svg>
+
+          {/* INTERACTIVE PROTOTYPE HOTSPOT HANDLE ON SELECTED CHILD WIDGET */}
+          {canEdit &&
+            !embedViewOnly &&
+            selectedIds.length === 1 &&
+            primarySelected &&
+            !primarySelected.is_locked &&
+            primarySelected.type !== "frame" &&
+            primarySelected.type !== "connector" &&
+            primarySelected.type !== "pen" &&
+            frames.length > 0 && (
+              <button
+                type="button"
+                onPointerDown={(e) =>
+                  handleStartFrameFlowDrag(e, primarySelected, "right", true)
+                }
+                onClick={(e) => e.stopPropagation()}
+                title="Hotspot Prototype: Tarik ke Slide/Frame tujuan agar tombol/objek ini bisa diklik saat Presentasi"
+                style={{
+                  left: primarySelected.x + primarySelected.width + 2,
+                  top: primarySelected.y + primarySelected.height / 2,
+                }}
+                className={`absolute -translate-y-1/2 w-6 h-6 rounded-full border-2 shadow-md flex items-center justify-center transition-transform hover:scale-115 cursor-crosshair z-40 ${
+                  primarySelected.style.prototypeTargetFrameId
+                    ? "bg-[#7c3aed] border-white text-white"
+                    : "bg-white border-[#7c3aed] text-[#7c3aed] hover:bg-[#7c3aed] hover:text-white"
+                }`}
+              >
+                <MousePointerClick className="w-3.5 h-3.5" />
+              </button>
+            )}
 
           {/* B2. REAL-TIME SMART ALIGNMENT GUIDES (Miro Snap-to-Object Pink Guides) */}
           {smartGuides.map((g, idx) => (
@@ -10313,16 +11431,16 @@ export default function CanvasWorkspace({
                             onChange={(e) => setReplyText(e.target.value)}
                             placeholder={
                               comment.content === "Tulis komentar..."
-                                ? "Tulis komentar... (ketik @nama)"
-                                : "Balas atau @mention..."
+                                ? "Write a comment... (use @name)"
+                                : "Reply or @mention..."
                             }
-                            className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
+                            className="flex-1 px-2.5 py-1.5 rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
                           />
                           <button
                             type="submit"
-                            className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-semibold cursor-pointer"
+                            className="px-3 py-1.5 rounded-[7px] bg-[#4262ff] text-white font-medium cursor-pointer"
                           >
-                            Kirim
+                            Send
                           </button>
                         </form>
                       </div>
@@ -10369,6 +11487,14 @@ export default function CanvasWorkspace({
                   {peer.name}
                   {peer.isVisitor ? " (Visitor)" : ""}
                 </span>
+                {peer.cursorChat && (
+                  <div
+                    style={{ backgroundColor: peer.color }}
+                    className="ml-3 mt-1 px-3 py-1.5 rounded-2xl rounded-tl-[4px] text-white text-xs font-semibold max-w-[240px] break-words shadow-lg ring-2 ring-white/80"
+                  >
+                    {peer.cursorChat}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -10495,8 +11621,8 @@ export default function CanvasWorkspace({
               </div>
             )}
             {frames.length === 0 ? (
-              <p className="text-[11px] text-slate-500 py-2">
-                Gunakan tool Frame (F) untuk membuat area slide atau pengelompokan.
+              <p className="text-[11px] text-[#6e6e73] py-2">
+                Press F to create a frame or slide.
               </p>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1">
@@ -10572,8 +11698,8 @@ export default function CanvasWorkspace({
               </button>
             </div>
             {rootComments.length === 0 ? (
-              <p className="text-[11px] text-slate-500 py-2">
-                Belum ada komentar aktif di board ini.
+              <p className="text-[11px] text-[#6e6e73] py-2">
+                No open comments on this board.
               </p>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1">
@@ -10723,6 +11849,36 @@ export default function CanvasWorkspace({
         </div>
       </div>
 
+      {/* Full-Screen Miro Diagram Focus Mode Editor (`Back to canvas`) */}
+      {focusedDiagram &&
+        presentingIndex === null &&
+        (() => {
+          const diagWidget = widgetMap.get(focusedDiagram.widgetId);
+          if (!diagWidget || diagWidget.type !== "diagram") return null;
+          return (
+            <MiroDiagramFocusOverlay
+              widget={diagWidget}
+              editable={canEdit && !diagWidget.is_locked}
+              initialMode={focusedDiagram.mode}
+              isAiPanelOpen={diagramAiDrawerOpen && showSidekickPanel}
+              onUpdateWidget={handleInlineFormatPatch}
+              onOpenAiSidekickForDiagram={() => {
+                setSelectedIds([diagWidget.id]);
+                if (!showSidekickPanel || !diagramAiDrawerOpen) {
+                  setShowSidekickPanel(true);
+                  setSidekickExpandTick((t) => t + 1);
+                } else {
+                  setSidekickCollapseTick((t) => t + 1);
+                }
+              }}
+              onBackToCanvas={() => {
+                setFocusedDiagram(null);
+                setSidekickCollapseTick((t) => t + 1);
+              }}
+            />
+          );
+        })()}
+
       {/* Miro AI Sidekick Chat & Prompt Dock */}
       {showSidekickPanel && !embedViewOnly && presentingIndex === null && (
         <AiSidekickPanel
@@ -10732,11 +11888,12 @@ export default function CanvasWorkspace({
           allWidgets={widgets}
           selectedIds={selectedIds}
           canEdit={canEdit}
-          teamPlan={teamPlan}
-          onRequireUpgrade={(feat) => {
-            requirePlanFeature(feat);
-          }}
+          inDiagramFocusMode={Boolean(
+            focusedDiagram && presentingIndex === null
+          )}
+          onExpandedChange={setDiagramAiDrawerOpen}
           forceExpandTick={sidekickExpandTick}
+          forceCollapseTick={sidekickCollapseTick}
           externalPromptRequest={sidekickExternalRequest}
           onConsumeExternalRequest={() => setSidekickExternalRequest(null)}
           onAiGenerationStart={handleAiGenerationStart}
@@ -10768,7 +11925,6 @@ export default function CanvasWorkspace({
             isVisitor={persona.isVisitor}
             hasCopiedItems={hasCopiedItems}
             backgroundStyle={board.background_style}
-            teamPlan={teamPlan}
             onClose={() => setContextMenu(null)}
             onPasteAt={(wx, wy) => void handleContextPasteAt(wx, wy)}
             onCreateStickyAt={handleQuickCreateStickyAt}
@@ -10865,6 +12021,220 @@ export default function CanvasWorkspace({
             onAutoConnectFramesFlow={handleAutoConnectFramesFlow}
             onClearAllFrameFlows={handleClearAllFrameFlows}
             onToggleShowFlowArrows={() => setShowFlowArrows((v) => !v)}
+            onCopyPresentationLink={(fId) =>
+              void handleCopyPresentationLink(fId)
+            }
+            onDisconnectWidgetHotspot={(wId) =>
+              handleSetWidgetHotspotTarget(wId, null)
+            }
+            onOpenCommandPalette={() => setShowCommandPalette(true)}
+            onOpenFindReplace={() => setShowFindReplace(true)}
+            onClusterStickies={handleClusterStickies}
+            stickiesCount={
+              widgets.filter((w) => w.type === "sticky" && !w.style.hidden)
+                .length
+            }
+            onOpenCursorChat={() => setCursorChatOpen(true)}
+            onImportCsvAt={(wx, wy) => {
+              pendingCsvWorldRef.current = { x: wx, y: wy };
+              csvInputRef.current?.click();
+            }}
+            onExportWidgetCsv={handleExportWidgetCsv}
+            onConvertTableKanban={handleConvertTableKanban}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Hidden CSV File Picker */}
+      <input
+        ref={csvInputRef}
+        type="file"
+        accept=".csv,.tsv,text/csv,text/tab-separated-values"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const pt = pendingCsvWorldRef.current ?? undefined;
+          pendingCsvWorldRef.current = null;
+          e.target.value = "";
+          if (file) {
+            void handleImportCsvFileAt(file, pt);
+          }
+        }}
+      />
+
+      {/* Ctrl+K Command Palette & Board Search */}
+      <AnimatePresence>
+        {showCommandPalette && presentingIndex === null && (
+          <BoardCommandPalette
+            boardTitle={board.title}
+            widgets={widgets}
+            comments={comments}
+            actions={
+              [
+                ...(frames.length > 0
+                  ? [
+                      {
+                        id: "present",
+                        label: "Start presentation",
+                        subtitle: `${frames.length} slides on this board`,
+                        icon: "present" as const,
+                        onRun: () => handleStartPresentation(),
+                      },
+                      {
+                        id: "copy-present-link",
+                        label: "Copy presentation player link",
+                        subtitle: `/present/${board.id}`,
+                        icon: "link" as const,
+                        onRun: () => void handleCopyPresentationLink(),
+                      },
+                    ]
+                  : []),
+                ...(canEdit && frames.length >= 2
+                  ? [
+                      {
+                        id: "auto-flow",
+                        label: "Auto-connect presentation flow",
+                        subtitle: "Link slides sequentially by canvas position",
+                        icon: "flow" as const,
+                        onRun: handleAutoConnectFramesFlow,
+                      },
+                    ]
+                  : []),
+                ...(canEdit
+                  ? [
+                      {
+                        id: "import-csv",
+                        label: "Import CSV as table",
+                        subtitle: "Convert a spreadsheet file into an editable table",
+                        icon: "csv" as const,
+                        onRun: () => {
+                          pendingCsvWorldRef.current = null;
+                          csvInputRef.current?.click();
+                        },
+                      },
+                      {
+                        id: "new-frame",
+                        label: "New frame",
+                        shortcut: "F",
+                        icon: "frame" as const,
+                        onRun: () => {
+                          const el = viewportRef.current;
+                          const c = el
+                            ? screenToWorld(
+                                el.clientWidth / 2,
+                                el.clientHeight / 2,
+                                0,
+                                0,
+                                cameraRef.current
+                              )
+                            : { x: 240, y: 180 };
+                          handleQuickCreateSlideFrameAt(c.x, c.y);
+                        },
+                      },
+                      {
+                        id: "new-sticky",
+                        label: "New sticky note",
+                        shortcut: "N",
+                        icon: "sticky" as const,
+                        onRun: () => {
+                          const el = viewportRef.current;
+                          const c = el
+                            ? screenToWorld(
+                                el.clientWidth / 2,
+                                el.clientHeight / 2,
+                                0,
+                                0,
+                                cameraRef.current
+                              )
+                            : { x: 240, y: 180 };
+                          handleQuickCreateStickyAt(c.x, c.y);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  id: "find-replace",
+                  label: "Find & replace",
+                  subtitle: "Search and replace text across all board objects",
+                  shortcut: "Ctrl+H",
+                  icon: "table" as const,
+                  onRun: () => setShowFindReplace(true),
+                },
+                ...(canEdit &&
+                widgets.filter((w) => w.type === "sticky" && !w.style.hidden)
+                  .length >= 2
+                  ? [
+                      {
+                        id: "cluster-stickies",
+                        label: "Cluster stickies by topic",
+                        subtitle: "Group sticky notes into auto-sized topic frames",
+                        icon: "ai" as const,
+                        onRun: handleClusterStickies,
+                      },
+                    ]
+                  : []),
+                ...(canEdit
+                  ? [
+                      {
+                        id: "insert-code-erd",
+                        label: "Insert code block & SQL → ERD",
+                        subtitle: "Syntax-highlighted code or visual ERD from SQL/Prisma",
+                        icon: "flow" as const,
+                        onRun: () =>
+                          void handleInsertFormatPreset("code", "sql"),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "open-sidekick",
+                  label: "Open AI Sidekick",
+                  shortcut: "Ctrl+J",
+                  icon: "ai" as const,
+                  onRun: () => {
+                    setShowSidekickPanel(true);
+                    setSidekickExpandTick((t) => t + 1);
+                  },
+                },
+                {
+                  id: "open-layers",
+                  label: "Toggle Layers panel",
+                  shortcut: "Alt+1",
+                  icon: "layers" as const,
+                  onRun: () => {
+                    setShowSpaceSidebar(false);
+                    setShowLayersPanel((v) => !v);
+                  },
+                },
+                {
+                  id: "fit-screen",
+                  label: "Fit board to screen",
+                  icon: "fit" as const,
+                  onRun: handleFitToScreen,
+                },
+                {
+                  id: "export-png",
+                  label: "Export board as PNG",
+                  icon: "export" as const,
+                  onRun: handleExportPng,
+                },
+              ] satisfies CommandPaletteAction[]
+            }
+            onFocusWidget={(wId) => {
+              focusWidgetOnMount(wId);
+              setSelectedIds([wId]);
+            }}
+            onFocusComment={(c) => {
+              const el = viewportRef.current;
+              if (el) {
+                setCamera((prev) => ({
+                  ...prev,
+                  x: el.clientWidth / 2 - c.x * prev.zoom,
+                  y: el.clientHeight / 2 - c.y * prev.zoom,
+                }));
+              }
+              setActiveCommentId(c.id);
+            }}
+            onClose={() => setShowCommandPalette(false)}
           />
         )}
       </AnimatePresence>
@@ -10873,10 +12243,20 @@ export default function CanvasWorkspace({
       <AnimatePresence>
         {presentingIndex !== null && (
           <SlidePresentationOverlay
+            boardId={board.id}
             boardTitle={board.title}
             frames={activePresentationFrames}
             allWidgets={widgets}
             initialIndex={presentingIndex}
+            flowIndex={
+              activePresentationFrames[0]
+                ? (frameFlowGraph.flowChainByFrameId.get(
+                    activePresentationFrames[0].id
+                  )?.flowIndex ?? null)
+                : null
+            }
+            liveReactions={liveSlideReactions}
+            onSendReaction={handleSendSlideReaction}
             privateModeActive={board.private_mode_active}
             currentPersonaName={persona.name}
             currentUserId={persona.userId}
@@ -10884,7 +12264,6 @@ export default function CanvasWorkspace({
             isLiveBroadcastingToTeam={isLiveSlideBroadcasting}
             onToggleLiveBroadcast={() => {
               if (!isLiveSlideBroadcasting) {
-                if (!requirePlanFeature("team_screen_share")) return;
                 const sid = `${persona.clientId}-${Date.now()}`;
                 liveSlideSessionIdRef.current = sid;
                 setFollowingSlidePresenterId(null);
@@ -10956,7 +12335,6 @@ export default function CanvasWorkspace({
               setRemoteLaserPoint(null);
             }}
             onRequestStartScreenShare={() => {
-              if (!requirePlanFeature("team_screen_share")) return;
               setScreenShareStartTick((t) => t + 1);
             }}
             onUpdateWidget={handleInlineFormatPatch}
@@ -11025,7 +12403,7 @@ export default function CanvasWorkspace({
         )}
       </AnimatePresence>
 
-      {/* Publish & Export Board as Community Template Modal (Custom Thumbnail + Free/Paid) */}
+      {/* Publish & Export Board as Open-Source Community Template Modal */}
       <AnimatePresence>
         {showPublishTemplateModal && currentProfile && (
           <PublishTemplateModal
@@ -11035,7 +12413,6 @@ export default function CanvasWorkspace({
             creatorName={
               currentProfile.full_name || currentProfile.email || persona.name
             }
-            teamPlan={teamPlan}
             onPublished={(saved) => {
               setCommunityTemplates((prev) => {
                 const exists = prev.some((t) => t.id === saved.id);
@@ -11047,65 +12424,7 @@ export default function CanvasWorkspace({
                 `Template "${saved.title}" berhasil dipublikasikan ✓`
               );
             }}
-            onOpenUpgrade={() => {
-              setShowPublishTemplateModal(false);
-              requirePlanFeature("sell_paid_template");
-            }}
             onClose={() => setShowPublishTemplateModal(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Workspace Plans & Upgrade Modal */}
-      <AnimatePresence>
-        {showPricingModal && currentTeam && currentProfile && (
-          <PricingPlansModal
-            teamId={currentTeam.id}
-            teamName={currentTeam.name}
-            currentPlan={teamPlan}
-            userId={currentProfile.id}
-            highlightReason={
-              pricingHighlightReason ||
-              (sessionInfo.is_quota_locked
-                ? "Board ini terkunci View-Only pada Paket Free. Upgrade ke Starter atau Business untuk langsung membuka akses edit!"
-                : null)
-            }
-            onPlanUpdated={(nextPlan) => {
-              setTeamPlan(nextPlan);
-              setPricingHighlightReason(null);
-              router.refresh();
-              showClipboardFeedback(
-                `Paket workspace aktif: ${nextPlan.toUpperCase()} ✓`
-              );
-            }}
-            onClose={() => {
-              setShowPricingModal(false);
-              setPricingHighlightReason(null);
-            }}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Buy Paid Community Template Modal */}
-      <AnimatePresence>
-        {buyTemplateTarget && currentProfile && (
-          <BuyTemplateModal
-            template={buyTemplateTarget}
-            userId={currentProfile.id}
-            onPurchasedAndUse={(purchased) => {
-              setPurchasedTemplateIds(
-                (prev) => new Set([...prev, purchased.id])
-              );
-              setBuyTemplateTarget(null);
-              setTimeout(() => {
-                void handleInsertCommunityTemplate(purchased);
-              }, 50);
-            }}
-            onOpenUpgradeBusiness={() => {
-              setBuyTemplateTarget(null);
-              setShowPricingModal(true);
-            }}
-            onClose={() => setBuyTemplateTarget(null)}
           />
         )}
       </AnimatePresence>
@@ -11119,13 +12438,11 @@ export default function CanvasWorkspace({
 
 function ToolButton({
   active,
-  locked,
   onClick,
   label,
   children,
 }: {
   active: boolean;
-  locked?: boolean;
   onClick: () => void;
   label: string;
   children: React.ReactNode;
@@ -11142,11 +12459,6 @@ function ToolButton({
       }`}
     >
       {children}
-      {locked && (
-        <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#ffd02f] border border-white flex items-center justify-center shadow-2xs pointer-events-none">
-          <Crown className="w-2 h-2 text-[#050038]" />
-        </span>
-      )}
     </button>
   );
 }

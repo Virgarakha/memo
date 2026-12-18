@@ -42,8 +42,6 @@ interface VoiceHuddleBarProps {
     color: string;
   };
   avatarUrl?: string | null;
-  lockedOnPlan?: boolean;
-  onRequireUpgrade?: () => void;
 }
 
 const RTC_ICE_SERVERS: RTCIceServer[] = [
@@ -82,8 +80,6 @@ export default function VoiceHuddleBar({
   boardId,
   persona,
   avatarUrl = null,
-  lockedOnPlan = false,
-  onRequireUpgrade,
 }: VoiceHuddleBarProps) {
   const supabase = useMemo(() => createClient(), []);
 
@@ -571,18 +567,8 @@ export default function VoiceHuddleBar({
         <button
           type="button"
           disabled={joining}
-          onClick={() => {
-            if (lockedOnPlan) {
-              onRequireUpgrade?.();
-              return;
-            }
-            void handleJoinHuddle();
-          }}
-          title={
-            lockedOnPlan
-              ? "Live Voice Huddle (Tersedia mulai Paket Starter)"
-              : "Live Voice Huddle (WebRTC Audio)"
-          }
+          onClick={() => void handleJoinHuddle()}
+          title="Live Voice Huddle (WebRTC Audio)"
           className={`h-8 rounded-[7px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${
             activeCount > 0
               ? "px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"

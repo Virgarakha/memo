@@ -3,11 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
-import {
-  canUsePlanFeature,
-  formatCategoryToPlanFeature,
-} from "@/lib/plans-and-templates";
-import type { CanvasWidget, PlanTier } from "@/types/memo";
+import type { CanvasWidget } from "@/types/memo";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -19,6 +15,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Frame as FrameIcon,
   GitCompareArrows,
@@ -32,11 +29,13 @@ import {
   Map as MapIcon,
   Maximize2,
   MessageSquarePlus,
+  MousePointerClick,
   Network,
   Pencil,
   Play,
   Presentation,
   Scissors,
+  Search,
   Smartphone,
   Sparkles,
   Square,
@@ -83,75 +82,82 @@ const QUICK_FORMATS: Array<{
     preset: "simple",
     label: "Table",
     icon: Table2,
-    colorClass: "text-emerald-600",
+    colorClass: "text-[#555861]",
+  },
+  {
+    category: "code",
+    preset: "sql",
+    label: "Code & SQL → ERD",
+    icon: Code2,
+    colorClass: "text-[#555861]",
   },
   {
     category: "kanban",
     preset: "kanban_default",
-    label: "Kanban Board",
+    label: "Kanban",
     icon: Columns3,
-    colorClass: "text-sky-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "doc",
     preset: "default",
-    label: "Doc / Catatan",
+    label: "Document",
     icon: FileText,
-    colorClass: "text-blue-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "prototype",
     preset: "mobile_app",
-    label: "Prototype Mobile",
+    label: "Prototype",
     icon: Smartphone,
-    colorClass: "text-violet-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "timeline",
     preset: "roadmap_q",
-    label: "Timeline Roadmap",
+    label: "Timeline",
     icon: GitCompareArrows,
-    colorClass: "text-teal-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "matrix",
     preset: "impact_effort",
     label: "2x2 Matrix",
     icon: Grid2x2,
-    colorClass: "text-amber-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "journey",
     preset: "default",
-    label: "Customer Journey",
+    label: "Journey map",
     icon: MapIcon,
-    colorClass: "text-indigo-600",
+    colorClass: "text-[#555861]",
   },
   {
     category: "engage",
     preset: "default",
-    label: "Live Voting Poll",
+    label: "Voting poll",
     icon: Vote,
-    colorClass: "text-rose-600",
+    colorClass: "text-[#555861]",
   },
 ];
 
 function formatWidgetTypeName(type: CanvasWidget["type"]): string {
   switch (type) {
     case "sticky":
-      return "Sticky Note";
+      return "Sticky note";
     case "shape":
       return "Shape";
     case "text":
-      return "Teks";
+      return "Text";
     case "frame":
-      return "Frame / Slide";
+      return "Frame";
     case "image":
-      return "Gambar";
+      return "Image";
     case "connector":
       return "Connector";
     case "pen":
-      return "Coretan Pen";
+      return "Stroke";
     case "table":
       return "Table";
     case "kanban":
@@ -165,17 +171,23 @@ function formatWidgetTypeName(type: CanvasWidget["type"]): string {
     case "matrix":
       return "Matrix";
     case "journey":
-      return "Journey Map";
+      return "Journey map";
     case "engage":
-      return "Live Poll";
+      return "Voting poll";
     case "talktrack":
       return "Talktrack";
     case "flow":
-      return "AI Flow";
+      return "AI flow";
+    case "diagram":
+      return "Diagram";
+    case "code":
+      return "Code block";
+    case "sticker":
+      return "Reaction";
     case "embed":
-      return "Rich Embed";
+      return "Embed";
     default:
-      return "Objek";
+      return "Object";
   }
 }
 
@@ -193,7 +205,6 @@ export interface BoardContextMenuProps {
   isVisitor: boolean;
   hasCopiedItems: boolean;
   backgroundStyle: string;
-  teamPlan?: PlanTier;
   onClose: () => void;
   // Clipboard & Quick Creation at (worldX, worldY)
   onPasteAt: (worldX: number, worldY: number) => void;
@@ -267,6 +278,17 @@ export interface BoardContextMenuProps {
   onAutoConnectFramesFlow?: () => void;
   onClearAllFrameFlows?: () => void;
   onToggleShowFlowArrows?: () => void;
+  // Interactive Hotspot, Presentation Link, Command Palette & CSV actions
+  onCopyPresentationLink?: (frameId?: string) => void;
+  onDisconnectWidgetHotspot?: (widgetId: string) => void;
+  onOpenCommandPalette?: () => void;
+  onOpenFindReplace?: () => void;
+  onClusterStickies?: () => void;
+  stickiesCount?: number;
+  onOpenCursorChat?: () => void;
+  onImportCsvAt?: (worldX: number, worldY: number) => void;
+  onExportWidgetCsv?: (widget: CanvasWidget) => void;
+  onConvertTableKanban?: (widget: CanvasWidget) => void;
 }
 
 export default function BoardContextMenu({
@@ -283,7 +305,6 @@ export default function BoardContextMenu({
   isVisitor,
   hasCopiedItems,
   backgroundStyle,
-  teamPlan = "free",
   onClose,
   onPasteAt,
   onCreateStickyAt,
@@ -335,6 +356,16 @@ export default function BoardContextMenu({
   onAutoConnectFramesFlow,
   onClearAllFrameFlows,
   onToggleShowFlowArrows,
+  onCopyPresentationLink,
+  onDisconnectWidgetHotspot,
+  onOpenCommandPalette,
+  onOpenFindReplace,
+  onClusterStickies,
+  stickiesCount = 0,
+  onOpenCursorChat,
+  onImportCsvAt,
+  onExportWidgetCsv,
+  onConvertTableKanban,
 }: BoardContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{
@@ -400,22 +431,18 @@ export default function BoardContextMenu({
         e.preventDefault();
         e.stopPropagation();
       }}
-      className="fixed z-50 w-60 rounded-[14px] miro-popover py-1.5 text-[13px] text-[#1c1c1e] select-none"
+      className="fixed z-50 w-56 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.14)] py-1 text-[12.5px] text-[#1c1c1e] select-none"
     >
-      {/* =====================================================================
-          MODE A: RIGHT-CLICKED ON A WIDGET (OR MULTI-SELECTION)
-         ===================================================================== */}
       {targetWidget ? (
         <>
-          {/* Context Header Badge */}
-          <div className="px-3 py-1.5 flex items-center justify-between border-b border-slate-100">
-            <span className="text-[11px] font-bold text-slate-800 truncate">
+          <div className="px-3 py-1 flex items-center justify-between border-b border-[#ecece9]">
+            <span className="text-[11px] font-medium text-[#6e6e73] truncate">
               {selectedCount > 1
-                ? `${selectedCount} dipilih`
+                ? `${selectedCount} selected`
                 : formatWidgetTypeName(targetWidget.type)}
             </span>
             {isLocked && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#f3f3f1] text-[#555861] text-[10px] font-medium">
                 <Lock className="w-2.5 h-2.5" />
                 Locked
               </span>
@@ -488,15 +515,21 @@ export default function BoardContextMenu({
                 }
               />
 
+              {onCopyPresentationLink && (
+                <MenuRow
+                  icon={<Link2 className="w-3.5 h-3.5 text-[#555861]" />}
+                  label="Copy presentation link"
+                  onClick={() =>
+                    runAndClose(() => onCopyPresentationLink(targetWidget.id))
+                  }
+                />
+              )}
+
               {canEdit && !isLocked && onToggleFrameFlowStart && (
                 <MenuRow
-                  icon={
-                    <Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />
-                  }
+                  icon={<Workflow className="w-3.5 h-3.5 text-[#555861]" />}
                   label={
-                    isFrameFlowStart
-                      ? "Flow Start Aktif ✓"
-                      : "Jadikan Flow Start (Slide #1)"
+                    isFrameFlowStart ? "Flow start ✓" : "Set as flow start"
                   }
                   accent={isFrameFlowStart}
                   onClick={() =>
@@ -510,8 +543,8 @@ export default function BoardContextMenu({
                 Boolean(targetWidget.style.nextFrameId) &&
                 onDisconnectFrameFlow && (
                   <MenuRow
-                    icon={<Unlink className="w-3.5 h-3.5 text-rose-500" />}
-                    label="Putuskan Arrow Presentasi"
+                    icon={<Unlink className="w-3.5 h-3.5 text-[#555861]" />}
+                    label="Disconnect flow arrow"
                     onClick={() =>
                       runAndClose(() => onDisconnectFrameFlow(targetWidget.id))
                     }
@@ -520,8 +553,8 @@ export default function BoardContextMenu({
 
               {canEdit && framesCount >= 2 && onAutoConnectFramesFlow && (
                 <MenuRow
-                  icon={<Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />}
-                  label="Auto-Connect Slide (1→2→3)"
+                  icon={<Workflow className="w-3.5 h-3.5 text-[#555861]" />}
+                  label="Auto-connect slides"
                   onClick={() => runAndClose(onAutoConnectFramesFlow)}
                 />
               )}
@@ -531,7 +564,6 @@ export default function BoardContextMenu({
                   <MenuRow
                     icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
                     label="Export PDF"
-                    locked={!canUsePlanFeature(teamPlan, "export_pro")}
                     onClick={() =>
                       runAndClose(() => onExportSingleFrame(targetWidget, "pdf"))
                     }
@@ -674,7 +706,7 @@ export default function BoardContextMenu({
                           <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
                             <label className="flex items-center justify-between cursor-pointer">
                               <span className="font-semibold text-slate-700">
-                                Auto-Hug Isi (Figma)
+                                Auto-hug content
                               </span>
                               <input
                                 type="checkbox"
@@ -766,7 +798,7 @@ export default function BoardContextMenu({
                         />
                         <MenuRow
                           icon={<TypeIcon className="w-3.5 h-3.5 text-slate-600" />}
-                          label="Teks"
+                          label="Text"
                           onClick={() =>
                             runAndClose(() => onCreateTextAt(worldX, worldY))
                           }
@@ -780,7 +812,7 @@ export default function BoardContextMenu({
                         />
                         <MenuRow
                           icon={<ImagePlus className="w-3.5 h-3.5 text-sky-600" />}
-                          label="Upload Gambar..."
+                          label="Upload image..."
                           onClick={() =>
                             runAndClose(() => onUploadImageAt(worldX, worldY))
                           }
@@ -788,15 +820,11 @@ export default function BoardContextMenu({
                         <div className="my-1 border-t border-slate-100" />
                         {QUICK_FORMATS.slice(0, 4).map((fmt) => {
                           const Icon = fmt.icon;
-                          const gated = formatCategoryToPlanFeature(fmt.category);
-                          const isFmtLocked =
-                            gated !== null && !canUsePlanFeature(teamPlan, gated);
                           return (
                             <MenuRow
                               key={fmt.category}
                               icon={<Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />}
                               label={fmt.label}
-                              locked={isFmtLocked}
                               onClick={() =>
                                 runAndClose(() =>
                                   onCreateFormatAt(
@@ -827,6 +855,14 @@ export default function BoardContextMenu({
                   label="Tidy up"
                   accent
                   onClick={() => runAndClose(onTidyUpSelected)}
+                />
+              )}
+              {onClusterStickies && stickiesCount >= 2 && (
+                <MenuRow
+                  icon={<Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />}
+                  label="Cluster Stickies by Topic"
+                  accent
+                  onClick={() => runAndClose(onClusterStickies)}
                 />
               )}
               {selectedCount >= 2 && onGroupSelected && (
@@ -1035,11 +1071,58 @@ export default function BoardContextMenu({
               </>
             )}
 
+            {canMutateTarget &&
+              Boolean(targetWidget.style.prototypeTargetFrameId) &&
+              onDisconnectWidgetHotspot && (
+                <MenuRow
+                  icon={<MousePointerClick className="w-3.5 h-3.5 text-[#555861]" />}
+                  label="Disconnect hotspot"
+                  onClick={() =>
+                    runAndClose(() =>
+                      onDisconnectWidgetHotspot(targetWidget.id)
+                    )
+                  }
+                />
+              )}
+
+            {(targetWidget.type === "table" ||
+              targetWidget.type === "kanban") && (
+              <>
+                {onExportWidgetCsv && (
+                  <MenuRow
+                    icon={<FileSpreadsheet className="w-3.5 h-3.5 text-[#555861]" />}
+                    label="Export CSV"
+                    onClick={() =>
+                      runAndClose(() => onExportWidgetCsv(targetWidget))
+                    }
+                  />
+                )}
+                {canMutateTarget && onConvertTableKanban && (
+                  <MenuRow
+                    icon={
+                      targetWidget.type === "table" ? (
+                        <Columns3 className="w-3.5 h-3.5 text-[#555861]" />
+                      ) : (
+                        <Table2 className="w-3.5 h-3.5 text-[#555861]" />
+                      )
+                    }
+                    label={
+                      targetWidget.type === "table"
+                        ? "Convert to Kanban"
+                        : "Convert to table"
+                    }
+                    onClick={() =>
+                      runAndClose(() => onConvertTableKanban(targetWidget))
+                    }
+                  />
+                )}
+              </>
+            )}
+
             {canEdit && targetWidget.type === "sticky" && (
               <MenuRow
                 icon={<ThumbsUp className="w-3.5 h-3.5 text-amber-600" />}
                 label={`Vote (${(targetWidget.style.votes ?? 0) + 1})`}
-                locked={!canUsePlanFeature(teamPlan, "engage")}
                 onClick={() => runAndClose(() => onVoteSticky(targetWidget))}
               />
             )}
@@ -1058,7 +1141,6 @@ export default function BoardContextMenu({
               <MenuRow
                 icon={<Sparkles className="w-3.5 h-3.5 text-purple-600" />}
                 label="Run Flow"
-                locked={!canUsePlanFeature(teamPlan, "flows")}
                 onClick={() => runAndClose(() => onRunFlowNode(targetWidget))}
               />
             )}
@@ -1322,7 +1404,7 @@ export default function BoardContextMenu({
                       }
                       className="w-full py-1.5 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-bold cursor-pointer"
                     >
-                      Buat Frame ({draftFramePadding}px • R{draftFrameRadius})
+                      Create frame ({draftFramePadding}px · R{draftFrameRadius})
                     </button>
                   </div>
                 )}
@@ -1382,9 +1464,6 @@ export default function BoardContextMenu({
                   >
                     {QUICK_FORMATS.map((fmt) => {
                       const Icon = fmt.icon;
-                      const gated = formatCategoryToPlanFeature(fmt.category);
-                      const isFmtLocked =
-                        gated !== null && !canUsePlanFeature(teamPlan, gated);
                       return (
                         <MenuRow
                           key={fmt.category}
@@ -1392,7 +1471,6 @@ export default function BoardContextMenu({
                             <Icon className={`w-3.5 h-3.5 ${fmt.colorClass}`} />
                           }
                           label={fmt.label}
-                          locked={isFmtLocked}
                           onClick={() =>
                             runAndClose(() =>
                               onCreateFormatAt(
@@ -1427,9 +1505,54 @@ export default function BoardContextMenu({
 
           {/* Board & View Controls */}
           <div className="py-1">
+            {onOpenCommandPalette && (
+              <MenuRow
+                icon={<Search className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Command palette"
+                shortcut="Ctrl+K"
+                onClick={() => runAndClose(onOpenCommandPalette)}
+              />
+            )}
+
+            {onOpenFindReplace && totalWidgetsCount > 0 && (
+              <MenuRow
+                icon={<Search className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Find & replace..."
+                shortcut="Ctrl+H"
+                onClick={() => runAndClose(onOpenFindReplace)}
+              />
+            )}
+
+            {canEdit && onClusterStickies && stickiesCount >= 2 && (
+              <MenuRow
+                icon={<LayoutGrid className="w-3.5 h-3.5 text-[#555861]" />}
+                label={`Cluster stickies (${stickiesCount})`}
+                onClick={() => runAndClose(onClusterStickies)}
+              />
+            )}
+
+            {onOpenCursorChat && (
+              <MenuRow
+                icon={<MessageSquarePlus className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Cursor chat"
+                shortcut="/"
+                onClick={() => runAndClose(onOpenCursorChat)}
+              />
+            )}
+
+            {canEdit && onImportCsvAt && (
+              <MenuRow
+                icon={<FileSpreadsheet className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Import CSV"
+                onClick={() =>
+                  runAndClose(() => onImportCsvAt(worldX, worldY))
+                }
+              />
+            )}
+
             {totalWidgetsCount > 0 && (
               <MenuRow
-                icon={<CheckSquare className="w-3.5 h-3.5 text-slate-500" />}
+                icon={<CheckSquare className="w-3.5 h-3.5 text-[#555861]" />}
                 label={`Select all (${totalWidgetsCount})`}
                 shortcut="Ctrl+A"
                 onClick={() => runAndClose(onSelectAll)}
@@ -1438,27 +1561,33 @@ export default function BoardContextMenu({
 
             {framesCount > 0 && (
               <MenuRow
-                icon={<Presentation className="w-3.5 h-3.5 text-indigo-600" />}
+                icon={<Presentation className="w-3.5 h-3.5 text-[#555861]" />}
                 label={`Present (${framesCount})`}
                 onClick={() => runAndClose(() => onPresentFrame())}
               />
             )}
 
+            {framesCount > 0 && onCopyPresentationLink && (
+              <MenuRow
+                icon={<Link2 className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Copy presentation link"
+                onClick={() => runAndClose(() => onCopyPresentationLink())}
+              />
+            )}
+
             {canEdit && framesCount >= 2 && onAutoConnectFramesFlow && (
               <MenuRow
-                icon={<Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />}
-                label="Auto-Connect Slide (1→2→3)"
+                icon={<Workflow className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Auto-connect slides"
                 onClick={() => runAndClose(onAutoConnectFramesFlow)}
               />
             )}
 
             {hasFlowArrows && onToggleShowFlowArrows && (
               <MenuRow
-                icon={<Workflow className="w-3.5 h-3.5 text-slate-500" />}
+                icon={<Workflow className="w-3.5 h-3.5 text-[#555861]" />}
                 label={
-                  showFlowArrows
-                    ? "Sembunyikan Arrow Presentasi"
-                    : "Tampilkan Arrow Presentasi"
+                  showFlowArrows ? "Hide flow arrows" : "Show flow arrows"
                 }
                 onClick={() => runAndClose(onToggleShowFlowArrows)}
               />
@@ -1466,8 +1595,8 @@ export default function BoardContextMenu({
 
             {canEdit && hasFlowArrows && onClearAllFrameFlows && (
               <MenuRow
-                icon={<Unlink className="w-3.5 h-3.5 text-rose-500" />}
-                label="Reset Semua Arrow Presentasi"
+                icon={<Unlink className="w-3.5 h-3.5 text-[#555861]" />}
+                label="Clear flow arrows"
                 onClick={() => runAndClose(onClearAllFrameFlows)}
               />
             )}
@@ -1496,7 +1625,6 @@ export default function BoardContextMenu({
               <MenuRow
                 icon={<FileText className="w-3.5 h-3.5 text-rose-600" />}
                 label="Export PDF"
-                locked={!canUsePlanFeature(teamPlan, "export_pro")}
                 onClick={() => runAndClose(onExportPdf)}
               />
             )}
@@ -1517,7 +1645,6 @@ function MenuRow({
   icon,
   label,
   shortcut,
-  locked,
   danger,
   accent,
   disabled,
@@ -1526,7 +1653,6 @@ function MenuRow({
   icon: React.ReactNode;
   label: string;
   shortcut?: string;
-  locked?: boolean;
   danger?: boolean;
   accent?: boolean;
   disabled?: boolean;
@@ -1549,16 +1675,10 @@ function MenuRow({
         <span className="shrink-0">{icon}</span>
         <span className="truncate">{label}</span>
       </span>
-      {locked ? (
-        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold shrink-0">
-          PRO
+      {shortcut && (
+        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+          {shortcut}
         </span>
-      ) : (
-        shortcut && (
-          <span className="text-[10px] font-mono text-slate-400 shrink-0">
-            {shortcut}
-          </span>
-        )
       )}
     </button>
   );

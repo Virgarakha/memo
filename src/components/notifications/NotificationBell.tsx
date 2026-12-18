@@ -11,7 +11,6 @@ import {
   CheckCheck,
   KeyRound,
   MessageSquare,
-  Sparkles,
   Trash2,
   UserPlus,
 } from "lucide-react";
@@ -26,13 +25,13 @@ function NotifKindIcon({ kind }: { kind: string }) {
     case "mention":
       return <AtSign className="w-3.5 h-3.5 text-[#4262ff]" />;
     case "comment_reply":
-      return <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />;
+      return <MessageSquare className="w-3.5 h-3.5 text-[#1c1c1e]" />;
     case "access_request":
-      return <KeyRound className="w-3.5 h-3.5 text-amber-600" />;
+      return <KeyRound className="w-3.5 h-3.5 text-[#1c1c1e]" />;
     case "team_invite":
-      return <UserPlus className="w-3.5 h-3.5 text-violet-600" />;
+      return <UserPlus className="w-3.5 h-3.5 text-[#1c1c1e]" />;
     default:
-      return <Sparkles className="w-3.5 h-3.5 text-sky-600" />;
+      return <Bell className="w-3.5 h-3.5 text-[#656871]" />;
   }
 }
 
@@ -137,16 +136,16 @@ export default function NotificationBell({
           setOpen(nextOpen);
           if (nextOpen) void loadNotifications();
         }}
-        title="Notifikasi (@mention, komentar, undangan tim)"
-        className={`relative w-8 h-8 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+        title="Notifications"
+        className={`relative w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
           open
-            ? "bg-[#e8ecff] text-[#4262ff]"
-            : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+            ? "bg-[#eef2ff] text-[#4262ff]"
+            : "text-[#1c1c1e] hover:bg-[#f2f2f0]"
         }`}
       >
-        <Bell className="w-[17px] h-[17px]" />
+        <Bell className="w-4 h-4" strokeWidth={1.75} />
         {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#4262ff] text-white text-[9.5px] font-semibold flex items-center justify-center ring-2 ring-white tabular-nums">
             {unreadCount > 9 ? "9+" : unreadCount}
           </span>
         )}
@@ -155,34 +154,34 @@ export default function NotificationBell({
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 480, damping: 30 }}
-            className="absolute right-0 top-10 z-50 w-84 rounded-[18px] bg-white border border-[#e5e5e1] shadow-[0_16px_42px_rgba(5,0,56,0.16)] overflow-hidden text-xs"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.14 }}
+            className="absolute right-0 top-10 z-50 w-80 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] overflow-hidden text-xs"
           >
-            <div className="px-4 py-3 border-b border-[#ecece8] flex items-center justify-between gap-2">
-              <span className="font-bold text-[13px] text-[#050038]">
-                Notifikasi {unreadCount > 0 ? `(${unreadCount} baru)` : ""}
+            <div className="px-3.5 py-2.5 border-b border-[#ecece9] flex items-center justify-between gap-2">
+              <span className="font-semibold text-[13px] text-[#1c1c1e]">
+                Notifications{unreadCount > 0 ? ` (${unreadCount})` : ""}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {unreadCount > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleMarkAllRead()}
-                    title="Tandai semua dibaca"
-                    className="px-2 py-1 rounded-lg hover:bg-[#eef2ff] text-[#4262ff] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    title="Mark all as read"
+                    className="h-6 px-2 rounded-[6px] hover:bg-[#f4f4f2] text-[#4262ff] font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Dibaca</span>
+                    <span>Mark read</span>
                   </button>
                 )}
                 {items.length > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleClearAll()}
-                    title="Bersihkan semua"
-                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="Clear all"
+                    className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -190,15 +189,12 @@ export default function NotificationBell({
               </div>
             </div>
 
-            <div className="max-h-80 overflow-y-auto divide-y divide-[#f1f1ef]">
+            <div className="max-h-80 overflow-y-auto divide-y divide-[#f1f1ee]">
               {items.length === 0 ? (
-                <div className="py-10 px-4 text-center text-[#656b81] space-y-1">
-                  <Bell className="w-6 h-6 text-slate-300 mx-auto" />
-                  <p className="font-semibold text-[#1c1c1e]">
-                    Belum ada notifikasi
-                  </p>
-                  <p className="text-[11px]">
-                    Sebut <code>@nama</code> pada komentar board atau undang anggota tim untuk menerima notifikasi.
+                <div className="py-9 px-4 text-center text-[#6e6e73] space-y-1">
+                  <p className="font-medium text-[#1c1c1e]">No notifications</p>
+                  <p className="text-[11.5px]">
+                    Mentions, comments, and team invites appear here.
                   </p>
                 </div>
               ) : (
@@ -207,29 +203,29 @@ export default function NotificationBell({
                     key={n.id}
                     type="button"
                     onClick={() => void handleClickNotification(n)}
-                    className={`w-full px-4 py-3 text-left flex items-start gap-2.5 hover:bg-[#f7f8fc] transition cursor-pointer ${
-                      !n.is_read ? "bg-[#eef2ff]/45" : "bg-white"
+                    className={`w-full px-3.5 py-2.5 text-left flex items-start gap-2.5 hover:bg-[#f7f7f5] transition cursor-pointer ${
+                      !n.is_read ? "bg-[#eef2ff]/35" : "bg-white"
                     }`}
                   >
-                    <span className="mt-0.5 w-7 h-7 rounded-full bg-[#f3f4f8] flex items-center justify-center shrink-0">
+                    <span className="mt-0.5 w-6 h-6 rounded-[6px] bg-[#f3f3f1] flex items-center justify-center shrink-0">
                       <NotifKindIcon kind={n.kind} />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <p className="font-bold text-[#050038] truncate">
+                        <p className="font-medium text-[#1c1c1e] truncate">
                           {n.title}
                         </p>
                         {!n.is_read && (
-                          <span className="w-2 h-2 rounded-full bg-[#4262ff] shrink-0" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#4262ff] shrink-0" />
                         )}
                       </div>
                       {n.body && (
-                        <p className="text-[11.5px] text-[#4a4d57] line-clamp-2 mt-0.5 leading-snug">
+                        <p className="text-[11.5px] text-[#656871] line-clamp-2 mt-0.5 leading-snug">
                           {n.body}
                         </p>
                       )}
-                      <p className="text-[10px] text-[#8b909e] mt-1">
-                        {new Date(n.created_at).toLocaleString("id-ID", {
+                      <p className="text-[10.5px] text-[#8e8e93] mt-1">
+                        {new Date(n.created_at).toLocaleString("en-US", {
                           day: "numeric",
                           month: "short",
                           hour: "2-digit",

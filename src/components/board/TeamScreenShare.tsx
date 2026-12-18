@@ -47,8 +47,6 @@ interface TeamScreenShareProps {
     name: string;
     color: string;
   };
-  lockedOnPlan?: boolean;
-  onRequireUpgrade?: () => void;
   externalStartTick?: number;
   onNotify?: (msg: string) => void;
 }
@@ -62,8 +60,6 @@ const RTC_ICE_SERVERS: RTCIceServer[] = [
 export default function TeamScreenShare({
   boardId,
   persona,
-  lockedOnPlan = false,
-  onRequireUpgrade,
   externalStartTick = 0,
   onNotify,
 }: TeamScreenShareProps) {
@@ -245,10 +241,6 @@ export default function TeamScreenShare({
 
   const handleStartSharing = useCallback(async () => {
     if (startingShare || isSharingLocalRef.current) return;
-    if (lockedOnPlan) {
-      onRequireUpgrade?.();
-      return;
-    }
 
     if (
       typeof navigator === "undefined" ||
@@ -313,9 +305,7 @@ export default function TeamScreenShare({
   }, [
     closeViewerPeer,
     handleStopSharing,
-    lockedOnPlan,
     onNotify,
-    onRequireUpgrade,
     persona.clientId,
     startingShare,
     syncOwnPresence,
@@ -1006,11 +996,7 @@ export default function TeamScreenShare({
           type="button"
           disabled={startingShare}
           onClick={() => void handleStartSharing()}
-          title={
-            lockedOnPlan
-              ? "Share Screen ke Tim (PRO — Paket Starter & Business)"
-              : "Share Screen ke seluruh tim di board (Layar, Aplikasi, atau Tab)"
-          }
+          title="Share Screen ke seluruh tim di board (Layar, Aplikasi, atau Tab)"
           className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
         >
           {startingShare ? (

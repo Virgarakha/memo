@@ -28,25 +28,25 @@ import {
 import AppConnectorsModal, {
   ConnectorBrandIcon,
 } from "@/components/board/AppConnectorsModal";
+import AiProviderSettingsModal from "@/components/board/AiProviderSettingsModal";
 import {
-  canUsePlanFeature,
-  formatCategoryToPlanFeature,
-  FREE_AI_DAILY_PROMPT_LIMIT,
-  getAiDailyPromptLimit,
-  getPlanUpgradeReason,
-  isAiCanvasDropAllowedForPlan,
-  type PlanFeatureKey,
-} from "@/lib/plans-and-templates";
-import type { CanvasWidget, PlanTier } from "@/types/memo";
+  getProviderCatalogEntry,
+  invokeOllamaBrowserSidekick,
+  loadAiProviderSettings,
+  saveAiProviderSettings,
+  type AiProviderSettings,
+} from "@/lib/ai-provider-settings";
+import type { CanvasWidget } from "@/types/memo";
 import {
   ArrowRight,
   ArrowUp,
   Check,
   ChevronDown,
   Compass,
-  Crown,
+  Cpu,
   FileSpreadsheet,
   FileText,
+  ImagePlus,
   Layers,
   Loader2,
   Mic,
@@ -78,6 +78,79 @@ interface AttachedAppSelection {
   label: string;
 }
 
+interface AttachedVisionImage {
+  name: string;
+  mimeType: string;
+  base64Data: string;
+  previewDataUrl: string;
+}
+
+async function compressImageForAiVision(
+  file: File
+): Promise<AttachedVisionImage> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const maxDim = 1280;
+      const scale = Math.min(
+        1,
+        maxDim / Math.max(1, img.width, img.height)
+      );
+      const targetW = Math.max(1, Math.round(img.width * scale));
+      const targetH = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        reject(new Error("Canvas 2D tidak tersedia."));
+        return;
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const fullDataUrl = canvas.toDataURL("image/jpeg", 0.84);
+      const base64Data = fullDataUrl.replace(
+        /^data:image\/[a-z0-9.+-]+;base64,/i,
+        ""
+      );
+
+      // Tiny preview thumbnail so localStorage chat history stays lightweight
+      const thumbMax = 240;
+      const thumbScale = Math.min(
+        1,
+        thumbMax / Math.max(1, img.width, img.height)
+      );
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = Math.max(1, Math.round(img.width * thumbScale));
+      thumbCanvas.height = Math.max(1, Math.round(img.height * thumbScale));
+      const tCtx = thumbCanvas.getContext("2d");
+      if (tCtx) {
+        tCtx.fillStyle = "#ffffff";
+        tCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+        tCtx.drawImage(img, 0, 0, thumbCanvas.width, thumbCanvas.height);
+      }
+      const previewDataUrl = tCtx
+        ? thumbCanvas.toDataURL("image/jpeg", 0.72)
+        : fullDataUrl;
+
+      resolve({
+        name: file.name || "screenshot.jpg",
+        mimeType: "image/jpeg",
+        base64Data,
+        previewDataUrl,
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Gagal membaca file gambar."));
+    };
+    img.src = url;
+  });
+}
+
 interface AiSidekickPanelProps {
   boardId: string;
   boardTitle: string;
@@ -85,9 +158,10 @@ interface AiSidekickPanelProps {
   allWidgets: CanvasWidget[];
   selectedIds: string[];
   canEdit: boolean;
-  teamPlan?: PlanTier;
-  onRequireUpgrade?: (feature: PlanFeatureKey) => void;
+  inDiagramFocusMode?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   forceExpandTick?: number;
+  forceCollapseTick?: number;
   externalPromptRequest?: {
     id: string;
     prompt: string;
@@ -288,15 +362,16 @@ export default function AiSidekickPanel({
   allWidgets,
   selectedIds,
   canEdit,
+  inDiagramFocusMode = false,
+  onExpandedChange,
   forceExpandTick = 0,
+  forceCollapseTick = 0,
   externalPromptRequest,
   onConsumeExternalRequest,
   onAiGenerationStart,
   onAiGenerationEnd,
   onDropArtifactToCanvas,
   onFocusWidgets,
-  teamPlan = "free",
-  onRequireUpgrade,
 }: AiSidekickPanelProps) {
   const threadsStorageKey = `memo:sidekick-threads-v2:${boardId}`;
   const legacyStorageKey = `memo:sidekick-chat-v1:${boardId}`;
@@ -325,6 +400,17 @@ export default function AiSidekickPanel({
   const [showThreadMenu, setShowThreadMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [headerMenuPlacement, setHeaderMenuPlacement] = useState<{
+    direction: "up" | "down";
+    maxHeight: number;
+  }>({
+    direction: "up",
+    maxHeight: 380,
+  });
+  const [showProviderModal, setShowProviderModal] = useState(false);
+  const [aiProvider, setAiProvider] = useState<AiProviderSettings>(() =>
+    loadAiProviderSettings()
+  );
 
   const [threads, setThreads] = useState<ChatThread[]>(() => {
     if (typeof window === "undefined") return [makeFreshThread()];
@@ -363,43 +449,13 @@ export default function AiSidekickPanel({
   const [loading, setLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [aiQuota, setAiQuota] = useState<{
-    usedToday: number;
-    dailyLimit: number | null;
-    remainingToday: number | null;
-  } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchQuota() {
-      try {
-        const res = await fetch(
-          `/api/ai/sidekick?boardId=${encodeURIComponent(boardId)}`
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          quota?: {
-            usedToday: number;
-            dailyLimit: number | null;
-            remainingToday: number | null;
-          };
-        };
-        if (!cancelled && data.quota) {
-          setAiQuota(data.quota);
-        }
-      } catch {
-        // Ignore transient network errors
-      }
-    }
-    void fetchQuota();
-    return () => {
-      cancelled = true;
-    };
-  }, [boardId, teamPlan]);
+  const [attachedVisionImage, setAttachedVisionImage] =
+    useState<AttachedVisionImage | null>(null);
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const visionFileInputRef = useRef<HTMLInputElement | null>(null);
   const handledExternalIdRef = useRef<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -411,11 +467,23 @@ export default function AiSidekickPanel({
     }
   }
 
+  const [seenCollapseTick, setSeenCollapseTick] = useState(forceCollapseTick);
+  if (forceCollapseTick !== seenCollapseTick) {
+    setSeenCollapseTick(forceCollapseTick);
+    if (forceCollapseTick > 0) {
+      setIsPinnedOpen(false);
+    }
+  }
+
   const isExpanded = isPinnedOpen;
 
   useEffect(() => {
+    onExpandedChange?.(isExpanded);
+  }, [isExpanded, onExpandedChange]);
+
+  useEffect(() => {
     if (forceExpandTick > 0) {
-      inputRef.current?.focus();
+      window.requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [forceExpandTick]);
 
@@ -471,13 +539,6 @@ export default function AiSidekickPanel({
   }
 
   function openConnectorsModal(targetId: ConnectorId = "gdrive") {
-    if (!canUsePlanFeature(teamPlan, "app_connectors")) {
-      setShowPlusMenu(false);
-      setShowMoreMenu(false);
-      setShowThreadMenu(false);
-      onRequireUpgrade?.("app_connectors");
-      return;
-    }
     setModalConnectorId(targetId);
     setShowPlusMenu(false);
     setShowMoreMenu(false);
@@ -489,10 +550,6 @@ export default function AiSidekickPanel({
     connectorId: ConnectorId,
     fileId: string | null = null
   ) {
-    if (!canUsePlanFeature(teamPlan, "app_connectors")) {
-      onRequireUpgrade?.("app_connectors");
-      return;
-    }
     const state = connectorsState[connectorId];
     const catalog =
       CONNECTOR_CATALOG.find((c) => c.id === connectorId) ??
@@ -544,7 +601,7 @@ export default function AiSidekickPanel({
   // Auto-collapse chat card & close inner dropdowns when clicking anywhere outside on the board / UI
   useEffect(() => {
     function onOutsidePointerDown(ev: PointerEvent) {
-      if (showConnectorsModal) return;
+      if (showConnectorsModal || showProviderModal) return;
       const targetNode = ev.target as HTMLElement | null;
       const el = dockRef.current;
       if (el && targetNode && el.contains(targetNode)) return;
@@ -552,12 +609,14 @@ export default function AiSidekickPanel({
       setShowThreadMenu(false);
       setShowMoreMenu(false);
       setShowPlusMenu(false);
-      setIsPinnedOpen(false);
-      inputRef.current?.blur();
+      if (!inDiagramFocusMode) {
+        setIsPinnedOpen(false);
+        inputRef.current?.blur();
+      }
     }
 
     function onKeyDown(ev: KeyboardEvent) {
-      if (ev.key === "Escape" && !showConnectorsModal) {
+      if (ev.key === "Escape" && !showConnectorsModal && !showProviderModal) {
         setShowThreadMenu(false);
         setShowMoreMenu(false);
         setShowPlusMenu(false);
@@ -571,58 +630,40 @@ export default function AiSidekickPanel({
       window.removeEventListener("pointerdown", onOutsidePointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [showConnectorsModal]);
+  }, [inDiagramFocusMode, showConnectorsModal, showProviderModal]);
 
   const effectiveScope: "selected" | "board" =
     contextMode === "auto" && selectedIds.length > 0 ? "selected" : "board";
 
   const quickPrompts = useMemo(() => {
-    if (!canUsePlanFeature(teamPlan, "ai_structured_generation")) {
-      if (effectiveScope === "selected" && selectedIds.length > 0) {
-        return [
-          "Perbaiki & rapikan teks di dalam objek ini",
-          "Terjemahkan isi objek ini ke Bahasa Inggris",
-          "Rangkum objek yang dipilih secara singkat",
-        ];
-      }
+    if (connectorsState.gdrive.installed) {
       return [
-        "Rangkum isi board ini secara singkat",
-        "Brainstorm 4 sticky notes ide fitur utama",
-        "Buat 1 shape catatan kesimpulan diskusi",
-      ];
-    }
-    if (
-      canUsePlanFeature(teamPlan, "app_connectors") &&
-      connectorsState.gdrive.installed
-    ) {
-      return [
-        "/drive Pull the Q3 planning files into a one-page brief di board",
-        "/drive Buat tabel backlog dari Spreadsheet Product Backlog",
-        "/drive Buat flowchart dari hasil User Research di Drive",
-        "Buat 3 slide presentasi pitch deck",
-        "Rangkum isi board ini",
+        "/drive Pull the Q3 planning files into a one-page brief",
+        "/drive Create a backlog table from the Product Backlog sheet",
+        "/drive Generate a flowchart from User Research notes",
+        "Create a 3-slide presentation deck",
+        "Summarize this board",
       ];
     }
     if (effectiveScope === "selected" && selectedIds.length > 0) {
       return [
-        "Perbaiki & kembangkan teks di dalam objek ini",
-        "Terjemahkan isi objek ini ke Bahasa Inggris",
-        "Rangkum objek yang dipilih",
-        "Buat Flowchart baru dari ide terpilih",
+        "Refine and expand the text in this selection",
+        "Summarize the selected objects",
+        "Turn the selected ideas into a flowchart",
+        "Create action items from this selection",
       ];
     }
     return [
-      "Buat flowchart aplikasi di board",
-      "Brainstorm 6 sticky notes ide fitur",
-      "Buat 3 slide presentasi pitch deck",
-      "Buat kanban sprint & tabel backlog",
-      "Rangkum isi board ini",
+      "Generate an application architecture flowchart",
+      "Brainstorm 6 product feature sticky notes",
+      "Create a 3-slide presentation deck",
+      "Create a sprint Kanban and backlog table",
+      "Summarize this board",
     ];
   }, [
     connectorsState.gdrive.installed,
     effectiveScope,
     selectedIds.length,
-    teamPlan,
   ]);
 
   function updateThreadMessages(
@@ -686,37 +727,34 @@ export default function AiSidekickPanel({
     return `Sumber Plugin Aktif: ${catalog.name} (${catalog.slashCommand})${connState.accountEmail ? ` — Akun: ${connState.accountEmail}` : ""}\nTotal Dokumen Diakses: ${filesToInclude.length}\n\n${blocks.join("\n\n").slice(0, 28_000)}`;
   }
 
+  async function handleAttachVisionFile(file: File | null | undefined) {
+    if (!file || !file.type.startsWith("image/")) return;
+    try {
+      setErrorText(null);
+      const compressed = await compressImageForAiVision(file);
+      setAttachedVisionImage(compressed);
+      setIsPinnedOpen(true);
+      setShowPlusMenu(false);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    } catch (err) {
+      setErrorText(
+        err instanceof Error
+          ? err.message
+          : "Gagal memproses gambar untuk AI Vision."
+      );
+    }
+  }
+
   async function sendPrompt(
     rawPrompt: string,
     forcedFormat?: SidekickCanvasDrop["kind"] | null
   ) {
     const trimmed = rawPrompt.trim();
-    if ((!trimmed && !attachedApp) || loading || !activeThread) return;
-
-    // 0. Gate forced formats, daily quota, & structured AI generation on Free Plan
-    if (forcedFormat && !isAiCanvasDropAllowedForPlan(teamPlan, forcedFormat)) {
-      const forcedGated =
-        formatCategoryToPlanFeature(forcedFormat) ?? "ai_structured_generation";
-      onRequireUpgrade?.(forcedGated);
-      return;
-    }
-
-    const effectiveDailyLimit =
-      aiQuota?.dailyLimit !== undefined
-        ? aiQuota.dailyLimit
-        : getAiDailyPromptLimit(teamPlan);
-    const effectiveRemaining =
-      aiQuota?.remainingToday !== undefined
-        ? aiQuota.remainingToday
-        : effectiveDailyLimit;
-
     if (
-      effectiveDailyLimit !== null &&
-      effectiveRemaining !== null &&
-      effectiveRemaining <= 0
+      (!trimmed && !attachedApp && !attachedVisionImage) ||
+      loading ||
+      !activeThread
     ) {
-      setIsPinnedOpen(true);
-      onRequireUpgrade?.("ai_daily_quota");
       return;
     }
 
@@ -744,10 +782,6 @@ export default function AiSidekickPanel({
 
     // 2. If user invoked /drive (or another connector) BEFORE installing it -> prompt Install Modal!
     if (effectiveSelection) {
-      if (!canUsePlanFeature(teamPlan, "app_connectors")) {
-        onRequireUpgrade?.("app_connectors");
-        return;
-      }
       const connState = connectorsState[effectiveSelection.connectorId];
       const cat =
         CONNECTOR_CATALOG.find(
@@ -773,17 +807,21 @@ export default function AiSidekickPanel({
       }
     }
 
+    const visionToSend = attachedVisionImage;
     const cleanedPromptText =
       trimmed
         .replace(/(?:^|\s)\/(drive|gdrive|notion|slack|gmail)\b/gi, " ")
         .replace(/\s{2,}/g, " ")
         .trim() ||
-      `Rangkum dokumen dari ${effectiveSelection?.label || "Google Drive"} dan buatkan brief visual di board.`;
+      (visionToSend
+        ? "Analisis foto/screenshot ini dan konversikan isinya menjadi komponen editable yang rapi di kanvas board."
+        : `Rangkum dokumen dari ${effectiveSelection?.label || "Google Drive"} dan buatkan brief visual di board.`);
 
     const targetThreadId = activeThread.id;
     setErrorText(null);
     setInput("");
     setAttachedApp(null);
+    setAttachedVisionImage(null);
     setDismissedSlashInput(null);
     setShowPlusMenu(false);
     setShowThreadMenu(false);
@@ -800,6 +838,12 @@ export default function AiSidekickPanel({
         ? {
             connectorId: effectiveSelection.connectorId,
             label: effectiveSelection.label,
+          }
+        : null,
+      attachedImage: visionToSend
+        ? {
+            name: visionToSend.name,
+            previewDataUrl: visionToSend.previewDataUrl,
           }
         : null,
     };
@@ -874,7 +918,6 @@ export default function AiSidekickPanel({
         );
       const fallbackSelection: AttachedAppSelection | null =
         !effectiveSelection &&
-        canUsePlanFeature(teamPlan, "app_connectors") &&
         (previousThreadApp ||
           (mentionsExternalFile &&
             connectorsState.gdrive.installed &&
@@ -924,84 +967,79 @@ export default function AiSidekickPanel({
           ? buildSelectedTargetsForAi(allWidgets, selectedIds)
           : [];
 
-      const res = await fetch("/api/ai/sidekick", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          boardId,
-          prompt: effectiveSelection
-            ? `[Menggunakan plugin /${effectiveSelection.connectorId === "gdrive" ? "drive" : effectiveSelection.connectorId}: ${effectiveSelection.label}] ${cleanedPromptText}`
-            : cleanedPromptText,
-          persona: canUsePlanFeature(teamPlan, "ai_personas")
-            ? persona
-            : "copilot",
-          boardContext,
-          externalAppContext,
-          selectedTargets,
-          history: historyForApi,
-          forcedFormat: forcedFormat ?? null,
-        }),
-      });
-
-      const data = (await res.json()) as {
+      let data: {
         reply?: string;
         followUpSuggestions?: string[];
         canvasDrop?: SidekickCanvasDrop | null;
         error?: string;
-        code?: string;
-        feature?: PlanFeatureKey;
-        quota?: {
-          usedToday: number;
-          dailyLimit: number | null;
-          remainingToday: number | null;
-        };
       };
 
-      if (data.quota) {
-        setAiQuota(data.quota);
-      }
+      const singleSelectedIsDiagram =
+        selectedIds.length === 1 &&
+        allWidgets.some((w) => w.id === selectedIds[0] && w.type === "diagram");
+      const effectiveForcedFormat: SidekickCanvasDrop["kind"] | null =
+        forcedFormat ??
+        (inDiagramFocusMode || singleSelectedIsDiagram ? "flowchart" : null);
 
-      if (
-        (res.status === 403 && data.code === "AI_FEATURE_LOCKED") ||
-        (res.status === 429 && data.code === "AI_QUOTA_EXCEEDED")
-      ) {
-        onAiGenerationEnd(false);
-        const gatedKey: PlanFeatureKey =
-          data.feature ??
-          (res.status === 429 ? "ai_daily_quota" : "ai_structured_generation");
-        const lockReply: SidekickChatMessage = {
-          id: generateUuid(),
-          role: "assistant",
-          content: data.error || getPlanUpgradeReason(gatedKey),
-          createdAt: new Date().toISOString(),
-          persona: "copilot",
+      const effectivePromptForAi = effectiveSelection
+        ? `[Menggunakan plugin /${effectiveSelection.connectorId === "gdrive" ? "drive" : effectiveSelection.connectorId}: ${effectiveSelection.label}] ${cleanedPromptText}`
+        : cleanedPromptText;
+
+      if (aiProvider.provider === "ollama") {
+        data = await invokeOllamaBrowserSidekick<SidekickCanvasDrop>({
+          baseUrl: aiProvider.baseUrl || "http://localhost:11434/v1",
+          model: aiProvider.model || "llama3.2",
+          apiKey: aiProvider.apiKey,
+          prompt: effectivePromptForAi,
+          boardContext,
+          externalAppContext,
+          forcedFormat: effectiveForcedFormat,
+          history: historyForApi,
+        });
+      } else {
+        const res = await fetch("/api/ai/sidekick", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            boardId,
+            prompt: effectivePromptForAi,
+            persona,
+            boardContext,
+            externalAppContext,
+            selectedTargets,
+            history: historyForApi,
+            forcedFormat: effectiveForcedFormat,
+            providerConfig: {
+              provider: aiProvider.provider,
+              apiKey: aiProvider.apiKey,
+              model: aiProvider.model,
+            },
+            imageAttachment: visionToSend
+              ? {
+                  mimeType: visionToSend.mimeType,
+                  base64Data: visionToSend.base64Data,
+                  name: visionToSend.name,
+                }
+              : null,
+          }),
+        });
+
+        data = (await res.json()) as {
+          reply?: string;
+          followUpSuggestions?: string[];
+          canvasDrop?: SidekickCanvasDrop | null;
+          error?: string;
         };
-        updateThreadMessages(targetThreadId, (prevMsgs) => ({
-          messages: [...prevMsgs, lockReply],
-        }));
-        onRequireUpgrade?.(gatedKey);
-        return;
-      }
 
-      if (!res.ok || data.error) {
-        throw new Error(
-          data.error || `Gagal memproses permintaan (${res.status})`
-        );
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error || `Gagal memproses permintaan (${res.status})`
+          );
+        }
       }
 
       let droppedIds: string[] | undefined;
-      const isDropBlockedByPlan =
-        data.canvasDrop !== null &&
-        data.canvasDrop !== undefined &&
-        !isAiCanvasDropAllowedForPlan(teamPlan, data.canvasDrop.kind);
-      const dropGatedFeature: PlanFeatureKey | null = isDropBlockedByPlan
-        ? formatCategoryToPlanFeature(data.canvasDrop!.kind) ??
-          "ai_structured_generation"
-        : null;
-
-      if (isDropBlockedByPlan && dropGatedFeature) {
-        onRequireUpgrade?.(dropGatedFeature);
-      } else if (canEdit && data.canvasDrop && data.canvasDrop.autoInsert) {
+      if (canEdit && data.canvasDrop && data.canvasDrop.autoInsert) {
         const createdIds = onDropArtifactToCanvas(data.canvasDrop);
         if (createdIds.length > 0) {
           droppedIds = createdIds;
@@ -1014,13 +1052,11 @@ export default function AiSidekickPanel({
         id: generateUuid(),
         role: "assistant",
         content:
-          isDropBlockedByPlan && dropGatedFeature
-            ? getPlanUpgradeReason(dropGatedFeature)
-            : data.reply || "Selesai! Hasil sudah saya tambahkan ke board.",
+          data.reply || "Selesai! Hasil sudah saya tambahkan ke board.",
         createdAt: new Date().toISOString(),
         persona,
         followUpSuggestions: data.followUpSuggestions ?? [],
-        canvasDrop: isDropBlockedByPlan ? null : (data.canvasDrop ?? null),
+        canvasDrop: data.canvasDrop ?? null,
         droppedWidgetIds: droppedIds,
       };
 
@@ -1058,10 +1094,6 @@ export default function AiSidekickPanel({
   }, [externalPromptRequest]);
 
   function handleToggleVoiceInput() {
-    if (!canUsePlanFeature(teamPlan, "ai_voice_input")) {
-      onRequireUpgrade?.("ai_voice_input");
-      return;
-    }
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
@@ -1101,16 +1133,26 @@ export default function AiSidekickPanel({
     rec.start();
   }
 
-  function handleStartNewChat() {
-    if (
-      !canUsePlanFeature(teamPlan, "ai_multi_thread") &&
-      (threads.length > 1 || (activeThread?.messages.length ?? 0) > 0)
-    ) {
-      setShowThreadMenu(false);
-      setShowMoreMenu(false);
-      onRequireUpgrade?.("ai_multi_thread");
-      return;
+  function computeHeaderMenuPlacement(anchorEl: HTMLElement | null): {
+    direction: "up" | "down";
+    maxHeight: number;
+  } {
+    if (typeof window === "undefined" || !anchorEl) {
+      return { direction: "up", maxHeight: 380 };
     }
+    const rect = anchorEl.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 16;
+    const spaceAbove = rect.top - 64;
+    const direction: "up" | "down" =
+      spaceBelow >= 340 ? "down" : spaceAbove > spaceBelow ? "up" : "down";
+    const available = direction === "up" ? spaceAbove : spaceBelow;
+    return {
+      direction,
+      maxHeight: Math.max(180, Math.min(420, Math.floor(available))),
+    };
+  }
+
+  function handleStartNewChat() {
     const fresh = makeFreshThread();
     setThreads((prev) => [fresh, ...prev]);
     setActiveThreadId(fresh.id);
@@ -1153,13 +1195,19 @@ export default function AiSidekickPanel({
     <>
       <motion.div
         ref={dockRef}
-        initial={{ opacity: 0, y: 18 }}
+        initial={{ opacity: 0, y: inDiagramFocusMode ? 0 : 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 420, damping: 32 }}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.stopPropagation()}
-        className="absolute bottom-15 lg:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(536px,calc(100vw-24px))] flex flex-col select-text"
+        className={
+          inDiagramFocusMode
+            ? isExpanded
+              ? "fixed top-12 right-0 bottom-0 z-40 w-[min(384px,100vw)] bg-white border-l border-[#ececef] shadow-[-10px_0_30px_rgba(15,23,42,0.08)] flex flex-col select-text"
+              : "hidden"
+            : "absolute bottom-15 lg:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(536px,calc(100vw-24px))] flex flex-col select-text"
+        }
       >
         {/* =====================================================================
             1. UPPER MINIMALIST CHAT CARD (Slides up above the persistent prompt bar!)
@@ -1173,36 +1221,42 @@ export default function AiSidekickPanel({
               inputRef.current?.focus();
             }
           }}
-          className={`relative z-10 mx-auto bg-white border border-[#e6e6e2] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col ${
-            isExpanded
-              ? "w-full max-h-[min(420px,calc(100vh-200px))] mb-2.5 rounded-[22px] shadow-[0_10px_32px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden"
-              : "w-[calc(100%-32px)] h-[54px] -mb-[30px] rounded-t-[18px] px-4 pt-2.5 overflow-hidden shadow-[0_-2px_10px_rgba(0,0,0,0.03)] cursor-pointer hover:bg-[#fafaf8]"
+          className={`relative ${
+            isExpanded && (showThreadMenu || showMoreMenu) ? "z-30" : "z-10"
+          } mx-auto bg-white transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] flex flex-col ${
+            inDiagramFocusMode
+              ? "w-full flex-1 min-h-0 overflow-visible"
+              : isExpanded
+                ? "w-full max-h-[min(420px,calc(100vh-200px))] mb-2.5 rounded-[22px] border border-[#e6e6e2] shadow-[0_10px_32px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)] overflow-visible"
+                : "w-[calc(100%-32px)] h-[54px] -mb-[30px] rounded-t-[18px] border border-[#e6e6e2] px-4 pt-2.5 overflow-hidden shadow-[0_-2px_10px_rgba(0,0,0,0.03)] cursor-pointer hover:bg-[#fafaf8]"
           }`}
         >
-          {/* Top-Center Handle Pill Button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!isExpanded) {
-                setIsPinnedOpen(true);
-                inputRef.current?.focus();
-              } else {
-                setShowThreadMenu(false);
-                setShowMoreMenu(false);
-                setShowPlusMenu(false);
-                setIsPinnedOpen(false);
+          {/* Top-Center Handle Pill Button (hidden when docked as right sidebar in Diagram Focus Mode) */}
+          {!inDiagramFocusMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isExpanded) {
+                  setIsPinnedOpen(true);
+                  inputRef.current?.focus();
+                } else {
+                  setShowThreadMenu(false);
+                  setShowMoreMenu(false);
+                  setShowPlusMenu(false);
+                  setIsPinnedOpen(false);
+                }
+              }}
+              title={
+                isExpanded
+                  ? "Klik untuk menutup kartu chat"
+                  : "Klik untuk membuka Sidekick AI"
               }
-            }}
-            title={
-              isExpanded
-                ? "Klik untuk menutup kartu chat"
-                : "Klik untuk membuka Sidekick AI"
-            }
-            className={`block w-11 h-1.5 rounded-full bg-[#e8e8e4] hover:bg-[#cfcfc9] mx-auto transition cursor-pointer shrink-0 ${
-              isExpanded ? "mt-2.5" : "mb-1"
-            }`}
-          />
+              className={`block w-11 h-1.5 rounded-full bg-[#e8e8e4] hover:bg-[#cfcfc9] mx-auto transition cursor-pointer shrink-0 ${
+                isExpanded ? "mt-2.5" : "mb-1"
+              }`}
+            />
+          )}
 
           {!isExpanded ? (
             /* Peek Horizon Strip (Top of Avatar Circle + ▲ Caret) */
@@ -1216,15 +1270,27 @@ export default function AiSidekickPanel({
             </div>
           ) : (
             <>
-              {/* Minimalist Header: [Thread Title ⌄] ... [SquarePen | ⋮] [PanelRight] */}
-              <div className="px-4 pt-2 pb-2 flex items-center justify-between gap-2 shrink-0 relative">
+              {/* Minimalist Header: [Thread Title ⌄] ... [SquarePen | ⋮] [PanelRight / X] */}
+              <div
+                className={`px-4 ${
+                  inDiagramFocusMode
+                    ? "h-12 border-b border-[#ececef]"
+                    : "pt-2 pb-2"
+                } flex items-center justify-between gap-2 shrink-0 relative z-30`}
+              >
                 <div className="relative">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(e) => {
+                      const nextOpen = !showThreadMenu;
+                      if (nextOpen) {
+                        setHeaderMenuPlacement(
+                          computeHeaderMenuPlacement(e.currentTarget)
+                        );
+                      }
                       setShowMoreMenu(false);
                       setShowPlusMenu(false);
-                      setShowThreadMenu((o) => !o);
+                      setShowThreadMenu(nextOpen);
                     }}
                     className="h-8 px-3 rounded-[10px] border border-[#e5e5e1] bg-white hover:bg-[#f7f7f5] text-[13px] font-semibold text-[#1c1c1e] inline-flex items-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition cursor-pointer max-w-[200px]"
                   >
@@ -1237,11 +1303,24 @@ export default function AiSidekickPanel({
                   <AnimatePresence>
                     {showThreadMenu && (
                       <motion.div
-                        initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                        initial={{
+                          opacity: 0,
+                          y: headerMenuPlacement.direction === "up" ? 6 : -6,
+                          scale: 0.96,
+                        }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                        exit={{
+                          opacity: 0,
+                          y: headerMenuPlacement.direction === "up" ? 4 : -4,
+                          scale: 0.97,
+                        }}
                         transition={{ type: "spring", stiffness: 480, damping: 30 }}
-                        className="absolute left-0 top-10 z-40 w-60 rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs"
+                        style={{ maxHeight: headerMenuPlacement.maxHeight }}
+                        className={`absolute left-0 ${
+                          headerMenuPlacement.direction === "up"
+                            ? "bottom-full mb-2"
+                            : "top-full mt-2"
+                        } z-40 w-60 overflow-y-auto rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs`}
                       >
                         <button
                           type="button"
@@ -1250,13 +1329,8 @@ export default function AiSidekickPanel({
                         >
                           <span className="flex items-center gap-2">
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Chat baru</span>
+                            <span>New chat</span>
                           </span>
-                          {!canUsePlanFeature(teamPlan, "ai_multi_thread") && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
-                              PRO
-                            </span>
-                          )}
                         </button>
                         <div className="border-t border-[#ecece8] my-1" />
                         <div className="max-h-44 overflow-y-auto space-y-0.5">
@@ -1287,32 +1361,28 @@ export default function AiSidekickPanel({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {teamPlan === "free" && (
+                  {isHydrated && aiProvider.provider !== "server_default" && (
                     <button
                       type="button"
-                      onClick={() => onRequireUpgrade?.("ai_daily_quota")}
-                      title="Kuota AI Harian Paket Free (Klik untuk lihat detail paket)"
-                      className={`h-8 px-2.5 rounded-[10px] border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
-                        (aiQuota?.remainingToday ?? FREE_AI_DAILY_PROMPT_LIMIT) <=
-                        0
-                          ? "bg-rose-50 border-rose-200 text-rose-700"
-                          : "bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100"
-                      }`}
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowThreadMenu(false);
+                        setShowProviderModal(true);
+                      }}
+                      title={`AI Provider aktif: ${getProviderCatalogEntry(aiProvider.provider).name} (${aiProvider.model})`}
+                      className="h-8 px-2.5 rounded-[10px] border border-[#dce2ff] bg-[#eef2ff] hover:bg-[#e1e8ff] text-[#4262ff] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
                     >
-                      <Crown className="w-3 h-3 text-amber-600 shrink-0" />
-                      <span>
-                        {aiQuota
-                          ? `${aiQuota.remainingToday ?? 0}/${aiQuota.dailyLimit ?? FREE_AI_DAILY_PROMPT_LIMIT} AI`
-                          : `${FREE_AI_DAILY_PROMPT_LIMIT}/${FREE_AI_DAILY_PROMPT_LIMIT} AI`}
+                      <Cpu className="w-3 h-3 shrink-0" />
+                      <span className="max-w-[92px] truncate">
+                        {getProviderCatalogEntry(aiProvider.provider).shortBadge}
                       </span>
                     </button>
                   )}
-
                   <div className="relative h-8 rounded-[10px] border border-[#e5e5e1] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] px-1 flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={handleStartNewChat}
-                      title="Mulai chat baru"
+                      title="New chat"
                       className="w-6.5 h-6.5 rounded-[7px] flex items-center justify-center text-[#222428] hover:bg-[#f3f3f1] transition cursor-pointer"
                     >
                       <SquarePen
@@ -1322,12 +1392,18 @@ export default function AiSidekickPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        const nextOpen = !showMoreMenu;
+                        if (nextOpen) {
+                          setHeaderMenuPlacement(
+                            computeHeaderMenuPlacement(e.currentTarget)
+                          );
+                        }
                         setShowThreadMenu(false);
                         setShowPlusMenu(false);
-                        setShowMoreMenu((o) => !o);
+                        setShowMoreMenu(nextOpen);
                       }}
-                      title="Opsi lainnya"
+                      title="More options"
                       className="w-6.5 h-6.5 rounded-[7px] flex items-center justify-center text-[#222428] hover:bg-[#f3f3f1] transition cursor-pointer"
                     >
                       <MoreVertical
@@ -1339,73 +1415,76 @@ export default function AiSidekickPanel({
                     <AnimatePresence>
                       {showMoreMenu && (
                         <motion.div
-                          initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                          initial={{
+                            opacity: 0,
+                            y: headerMenuPlacement.direction === "up" ? 6 : -6,
+                            scale: 0.96,
+                          }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                          exit={{
+                            opacity: 0,
+                            y: headerMenuPlacement.direction === "up" ? 4 : -4,
+                            scale: 0.97,
+                          }}
                           transition={{ type: "spring", stiffness: 480, damping: 30 }}
-                          className="absolute right-0 top-10 z-40 w-56 rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs"
+                          style={{ maxHeight: headerMenuPlacement.maxHeight }}
+                          className={`absolute right-0 ${
+                            headerMenuPlacement.direction === "up"
+                              ? "bottom-full mb-2"
+                              : "top-full mt-2"
+                          } z-40 w-64 overflow-y-auto rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs`}
                         >
                           <button
                             type="button"
-                            onClick={() => openConnectorsModal("gdrive")}
-                            className="w-full px-2.5 py-2 rounded-[9px] hover:bg-[#eef2ff] text-[#3859ff] font-semibold flex items-center justify-between cursor-pointer"
+                            onClick={() => {
+                              setShowMoreMenu(false);
+                              setShowProviderModal(true);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] text-[#1c1c1e] font-medium flex items-center justify-between gap-2 text-left cursor-pointer"
                           >
-                            <span className="flex items-center gap-2">
-                              <ConnectorBrandIcon id="gdrive" size={14} />
-                              <span>App Connectors (/drive)</span>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Cpu className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                              <span className="truncate">AI settings</span>
                             </span>
-                            {!canUsePlanFeature(teamPlan, "app_connectors") ? (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
-                                PRO
-                              </span>
-                            ) : (
-                              connectorsState.gdrive.installed && (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              )
+                            <span className="px-1.5 py-0.5 rounded-[4px] bg-[#f3f3f1] text-[#555861] text-[10px] font-medium shrink-0 whitespace-nowrap">
+                              {getProviderCatalogEntry(aiProvider.provider).shortBadge}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openConnectorsModal("gdrive")}
+                            className="w-full px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] text-[#1c1c1e] font-medium flex items-center justify-between gap-2 text-left cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <ConnectorBrandIcon id="gdrive" size={14} />
+                              <span className="truncate">Connectors (/drive)</span>
+                            </span>
+                            {connectorsState.gdrive.installed && (
+                              <Check className="w-3.5 h-3.5 text-[#4262ff] shrink-0" />
                             )}
                           </button>
                           <div className="border-t border-[#ecece8] my-1" />
-                          <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
-                            Mode Sidekick
+                          <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">
+                            Persona
                           </p>
                           {PERSONAS.map((p) => {
                             const Icon = p.icon;
-                            const personaLocked =
-                              p.id !== "copilot" &&
-                              !canUsePlanFeature(teamPlan, "ai_personas");
-                            const effectivePersona = canUsePlanFeature(
-                              teamPlan,
-                              "ai_personas"
-                            )
-                              ? persona
-                              : "copilot";
                             return (
                               <button
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
-                                  if (personaLocked) {
-                                    setShowMoreMenu(false);
-                                    onRequireUpgrade?.("ai_personas");
-                                    return;
-                                  }
                                   setPersona(p.id);
                                   setShowMoreMenu(false);
                                 }}
-                                className="w-full px-2.5 py-2 rounded-[9px] hover:bg-[#f3f3f0] flex items-center justify-between text-[#1c1c1e] font-medium cursor-pointer"
+                                className="w-full px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] flex items-center justify-between text-[#1c1c1e] font-medium cursor-pointer"
                               >
                                 <span className="flex items-center gap-2">
-                                  <Icon className="w-3.5 h-3.5 text-[#4a4d57]" />
+                                  <Icon className="w-3.5 h-3.5 text-[#555861]" />
                                   <span>{p.label}</span>
                                 </span>
-                                {personaLocked ? (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9.5px] font-bold">
-                                    PRO
-                                  </span>
-                                ) : (
-                                  effectivePersona === p.id && (
-                                    <Check className="w-3.5 h-3.5 text-[#4262ff]" />
-                                  )
+                                {persona === p.id && (
+                                  <Check className="w-3.5 h-3.5 text-[#4262ff]" />
                                 )}
                               </button>
                             );
@@ -1414,10 +1493,10 @@ export default function AiSidekickPanel({
                           <button
                             type="button"
                             onClick={handleDeleteActiveThread}
-                            className="w-full px-2.5 py-2 rounded-[9px] hover:bg-rose-50 text-rose-600 font-medium flex items-center gap-2 cursor-pointer"
+                            className="w-full px-2.5 py-1.5 rounded-[7px] hover:bg-rose-50 text-rose-600 font-medium flex items-center gap-2 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus chat ini</span>
+                            <span>Delete chat</span>
                           </button>
                         </motion.div>
                       )}
@@ -1432,22 +1511,61 @@ export default function AiSidekickPanel({
                       setShowPlusMenu(false);
                       setIsPinnedOpen(false);
                     }}
-                    title="Tutup kartu chat"
+                    title="Close"
                     className="w-8 h-8 rounded-[10px] border border-[#e5e5e1] bg-white hover:bg-[#f7f7f5] shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex items-center justify-center text-[#222428] transition cursor-pointer"
                   >
-                    <PanelRight
-                      className="w-[15px] h-[15px]"
-                      strokeWidth={1.8}
-                    />
+                    {inDiagramFocusMode ? (
+                      <X className="w-[15px] h-[15px]" strokeWidth={1.9} />
+                    ) : (
+                      <PanelRight
+                        className="w-[15px] h-[15px]"
+                        strokeWidth={1.8}
+                      />
+                    )}
                   </button>
                 </div>
               </div>
 
               {/* Clean White Conversation Stream */}
-              <div className="flex-1 overflow-y-auto px-5 pt-2 pb-4 space-y-4">
+              <div
+                className={`flex-1 min-h-0 overflow-y-auto ${
+                  inDiagramFocusMode ? "px-4 pt-3 pb-4" : "rounded-b-[22px] px-5 pt-2 pb-4"
+                } space-y-4`}
+              >
+                {inDiagramFocusMode && (
+                  <p className="text-[11.5px] text-[#787b86]">
+                    Responses are AI-generated and update this Diagram live.
+                  </p>
+                )}
                 <p className="text-[14px] text-[#3a3d45] leading-relaxed">
-                  Hi {firstName}, how can I help with your board today?
+                  {inDiagramFocusMode
+                    ? `Hi ${firstName}, describe the system or process to draw in this diagram:`
+                    : `Hi ${firstName}, how can I help with your board today?`}
                 </p>
+
+                {inDiagramFocusMode && messages.length === 0 && !loading && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] text-[#8e8e93]">
+                      Suggestions
+                    </p>
+                    {[
+                      "Authentication and OTP verification flow",
+                      "E-commerce checkout and payment pipeline",
+                      "Store revenue forecasting workflow",
+                      "Web application and database architecture",
+                    ].map((samplePrompt) => (
+                      <button
+                        key={samplePrompt}
+                        type="button"
+                        onClick={() => void sendPrompt(samplePrompt, "flowchart")}
+                        className="w-full text-left px-3 py-2 rounded-[8px] border border-[#e4e4e0] bg-[#fafaf9] hover:bg-[#f3f3f1] text-[12.5px] font-medium text-[#1c1c1e] transition cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{samplePrompt}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-[#8e8e93] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {messages.map((msg) => {
                   if (msg.role === "user") {
@@ -1460,6 +1578,19 @@ export default function AiSidekickPanel({
                         className="flex justify-end"
                       >
                         <div className="max-w-[85%] rounded-[16px] bg-[#f2f2ee] text-[#1c1c1e] px-4 py-2.5 text-[14px] leading-relaxed space-y-1.5">
+                          {msg.attachedImage && (
+                            <div className="space-y-1">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={msg.attachedImage.previewDataUrl}
+                                alt={msg.attachedImage.name}
+                                className="max-h-36 rounded-[10px] border border-black/10 object-contain bg-white"
+                              />
+                              <p className="text-[11px] text-[#656b81] truncate">
+                                {msg.attachedImage.name}
+                              </p>
+                            </div>
+                          )}
                           {msg.attachedApp && (
                             <div>
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[7px] bg-[#dbeafe] text-[#1d4ed8] text-[12px] font-medium">
@@ -1536,7 +1667,7 @@ export default function AiSidekickPanel({
                       onClick={() => openConnectorsModal("gdrive")}
                       className="px-2.5 py-1 rounded-full bg-[#3859ff] text-white font-semibold shrink-0 cursor-pointer"
                     >
-                      Buka Plugin
+                      Open connectors
                     </button>
                   </div>
                 )}
@@ -1554,9 +1685,11 @@ export default function AiSidekickPanel({
            ===================================================================== */}
         <div
           className={`relative z-20 ${
-            showAppsBanner
-              ? "rounded-[22px] bg-[#f3f3f0] border border-[#e4e4e0] shadow-[0_8px_26px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)]"
-              : ""
+            inDiagramFocusMode
+              ? "p-3 border-t border-[#ececef] bg-[#fafaf8]"
+              : showAppsBanner
+                ? "rounded-[22px] bg-[#f3f3f0] border border-[#e4e4e0] shadow-[0_8px_26px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)]"
+                : ""
           }`}
         >
           {/* SLASH COMMAND (/drive) AUTOCOMPLETE & GOOGLE DRIVE PICKER POPOVER */}
@@ -1569,9 +1702,9 @@ export default function AiSidekickPanel({
                 transition={{ type: "spring", stiffness: 480, damping: 32 }}
                 className="absolute left-0 right-0 bottom-full mb-2.5 z-40 rounded-[18px] bg-white border border-[#e5e5e1] shadow-[0_14px_36px_rgba(0,0,0,0.14)] p-2 space-y-1 text-xs max-h-72 overflow-y-auto"
               >
-              <div className="px-2.5 py-1 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
-                <span>App Connectors & Perintah Slash</span>
-                <span>Klik atau tekan Tab</span>
+              <div className="px-2.5 py-1 flex items-center justify-between text-[11px] text-[#8e8e93]">
+                <span>Connectors</span>
+                <span>Click or press Tab</span>
               </div>
 
               {matchingSlashConnectors.map((item) => {
@@ -1592,7 +1725,7 @@ export default function AiSidekickPanel({
                             <span>— {item.name}</span>
                           </span>
                           <span className="block text-[11px] text-[#787b86] truncate">
-                            Belum terpasang • Klik untuk Install & Connect
+                            Not connected · Click to install
                           </span>
                         </span>
                       </span>
@@ -1617,12 +1750,12 @@ export default function AiSidekickPanel({
                       <span className="flex items-center gap-2 min-w-0">
                         <ConnectorBrandIcon id={item.id} size={16} />
                         <span className="font-semibold text-[#1c1c1e] truncate">
-                          {item.slashCommand} — Semua File {item.shortLabel} (
-                          {st.files.length} dokumen)
+                          {item.slashCommand} — All {item.shortLabel} files (
+                          {st.files.length})
                         </span>
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-[#dbeafe] text-[#1d4ed8] text-[10.5px] font-semibold shrink-0">
-                        Pilih Semua ↵
+                      <span className="px-2 py-0.5 rounded bg-[#f3f3f1] text-[#1c1c1e] text-[10.5px] font-medium shrink-0">
+                        Select all ↵
                       </span>
                     </button>
 
@@ -1652,7 +1785,7 @@ export default function AiSidekickPanel({
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>
-                        Tambah link Google Docs/Sheets atau kelola{" "}
+                        Add Google Docs/Sheets link or manage{" "}
                         {item.shortLabel}...
                       </span>
                     </button>
@@ -1673,8 +1806,8 @@ export default function AiSidekickPanel({
                 transition={{ type: "spring", stiffness: 480, damping: 32 }}
                 className="absolute left-0 bottom-full mb-2.5 z-40 w-76 rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs"
               >
-              <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
-                Plugins & Connectors
+              <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">
+                Connectors
               </p>
               <button
                 type="button"
@@ -1686,7 +1819,7 @@ export default function AiSidekickPanel({
                     openConnectorsModal("gdrive");
                   }
                 }}
-                className="w-full text-left px-2.5 py-2 rounded-[9px] hover:bg-[#eef2ff] flex items-center justify-between gap-2 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <ConnectorBrandIcon id="gdrive" size={15} />
@@ -1695,11 +1828,11 @@ export default function AiSidekickPanel({
                   </span>
                 </span>
                 {connectorsState.gdrive.installed ? (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10.5px] font-semibold shrink-0">
-                    Pakai
+                  <span className="px-2 py-0.5 rounded-[5px] bg-[#f3f3f1] text-[#555861] text-[10.5px] font-medium shrink-0">
+                    Use
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-[#3859ff] text-white text-[10.5px] font-semibold shrink-0">
+                  <span className="px-2 py-0.5 rounded-[5px] bg-[#4262ff] text-white text-[10.5px] font-medium shrink-0">
                     Install
                   </span>
                 )}
@@ -1707,22 +1840,35 @@ export default function AiSidekickPanel({
               <button
                 type="button"
                 onClick={() => openConnectorsModal("gdrive")}
-                className="w-full text-left px-2.5 py-1.5 rounded-[9px] hover:bg-[#f3f3f0] text-[12px] text-[#3859ff] font-medium flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] text-[12px] text-[#4262ff] font-medium flex items-center gap-2 cursor-pointer"
               >
                 <Plug className="w-3.5 h-3.5" />
-                <span>Kelola semua plugin aplikasi...</span>
+                <span>Manage connectors...</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  visionFileInputRef.current?.click();
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] text-[12.5px] text-[#1c1c1e] font-medium flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <ImagePlus className="w-3.5 h-3.5 text-[#555861]" />
+                  <span>Image or screenshot to board</span>
+                </span>
               </button>
 
               <div className="border-t border-[#ecece8] my-1" />
-              <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
-                Quick Prompts
+              <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">
+                Suggestions
               </p>
               {quickPrompts.map((qp) => (
                 <button
                   key={qp}
                   type="button"
                   onClick={() => void sendPrompt(qp)}
-                  className="w-full text-left px-2.5 py-2 rounded-[9px] hover:bg-[#f3f3f0] text-[12.5px] text-[#1c1c1e] truncate cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-[7px] hover:bg-[#f3f3f0] text-[12.5px] text-[#1c1c1e] truncate cursor-pointer"
                 >
                   {qp}
                 </button>
@@ -1736,10 +1882,10 @@ export default function AiSidekickPanel({
                     }
                     className="text-[11px] font-medium text-[#4262ff] hover:underline cursor-pointer"
                   >
-                    Konteks:{" "}
+                    Context:{" "}
                     {effectiveScope === "selected"
-                      ? `${selectedIds.length} objek dipilih`
-                      : "Seluruh board"}
+                      ? `${selectedIds.length} selected`
+                      : "Entire board"}
                   </button>
                 </div>
               )}
@@ -1810,14 +1956,81 @@ export default function AiSidekickPanel({
               )}
             </AnimatePresence>
 
+            {/* Inline Vision Image Attachment Pill */}
+            <AnimatePresence initial={false}>
+              {attachedVisionImage && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.85 }}
+                  transition={{ type: "spring", stiffness: 500, damping: 28 }}
+                  className="inline-flex items-center gap-1.5 pl-1.5 pr-1.5 py-0.5 rounded-[8px] bg-[#ede9fe] text-[#5b21b6] text-[12px] font-medium shrink-0 max-w-[180px]"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={attachedVisionImage.previewDataUrl}
+                    alt={attachedVisionImage.name}
+                    className="w-5 h-5 rounded object-cover border border-violet-300 shrink-0"
+                  />
+                  <span className="truncate">{attachedVisionImage.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedVisionImage(null)}
+                    title="Lepas gambar Vision"
+                    className="w-4 h-4 rounded hover:bg-violet-200/70 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </motion.span>
+              )}
+            </AnimatePresence>
+
+            <input
+              ref={visionFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                void handleAttachVisionFile(file);
+              }}
+            />
+
             <input
               ref={inputRef}
               type="text"
               value={input}
-              onFocus={() => setIsPinnedOpen(true)}
-              onClick={() => setIsPinnedOpen(true)}
+              onFocus={() => {
+                setIsPinnedOpen(true);
+                setShowThreadMenu(false);
+                setShowMoreMenu(false);
+              }}
+              onClick={() => {
+                setIsPinnedOpen(true);
+                setShowThreadMenu(false);
+                setShowMoreMenu(false);
+              }}
+              onPaste={(e) => {
+                const items = e.clipboardData?.items;
+                if (!items) return;
+                for (let i = 0; i < items.length; i++) {
+                  const it = items[i];
+                  if (it.type.startsWith("image/")) {
+                    const file = it.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleAttachVisionFile(file);
+                      return;
+                    }
+                  }
+                }
+              }}
               onChange={(e) => {
                 setInput(e.target.value);
+                setShowThreadMenu(false);
+                setShowMoreMenu(false);
                 if (dismissedSlashInput !== null) {
                   setDismissedSlashInput(null);
                 }
@@ -1827,10 +2040,14 @@ export default function AiSidekickPanel({
                 if (
                   e.key === "Backspace" &&
                   input === "" &&
-                  attachedApp !== null
+                  (attachedVisionImage !== null || attachedApp !== null)
                 ) {
                   e.preventDefault();
-                  setAttachedApp(null);
+                  if (attachedVisionImage !== null) {
+                    setAttachedVisionImage(null);
+                  } else {
+                    setAttachedApp(null);
+                  }
                   return;
                 }
                 if (e.key === "Tab" && showSlashPopover) {
@@ -1854,24 +2071,39 @@ export default function AiSidekickPanel({
                 }
               }}
               placeholder={
-                attachedApp
-                  ? `Tanya atau buat visual dari ${attachedApp.label}...`
-                  : isHydrated && connectorsState.gdrive.installed
-                    ? "What shall we do next? (ketik /drive)"
-                    : "What shall we do next?"
+                attachedVisionImage
+                  ? "Describe how to convert this image..."
+                  : attachedApp
+                    ? `Ask or generate from ${attachedApp.label}...`
+                    : inDiagramFocusMode
+                      ? "Describe the flowchart to generate..."
+                      : isHydrated && connectorsState.gdrive.installed
+                        ? "What shall we do next? (type /drive)"
+                        : "What shall we do next?"
               }
               className="flex-1 min-w-0 bg-transparent text-[14.5px] text-[#1c1c1e] placeholder:text-[#767985] focus:outline-none py-1.5"
             />
 
             <button
               type="button"
+              onClick={() => visionFileInputRef.current?.click()}
+              title="Upload Foto Papan Tulis / Screenshot → Objek Editable (AI Vision)"
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+                attachedVisionImage
+                  ? "bg-violet-100 text-violet-700"
+                  : "text-[#222428] hover:bg-[#f3f3f1]"
+              }`}
+            >
+              <ImagePlus className="w-[17px] h-[17px]" strokeWidth={1.75} />
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleVoiceInput}
               title={
-                !canUsePlanFeature(teamPlan, "ai_voice_input")
-                  ? "Voice input (PRO — Tersedia mulai Paket Starter)"
-                  : isListening
-                    ? "Mendengarkan... (Klik untuk berhenti)"
-                    : "Voice input"
+                isListening
+                  ? "Mendengarkan... (Klik untuk berhenti)"
+                  : "Voice input"
               }
               className={`relative w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
                 isListening
@@ -1884,19 +2116,17 @@ export default function AiSidekickPanel({
               ) : (
                 <Mic className="w-[17px] h-[17px]" strokeWidth={1.75} />
               )}
-              {!canUsePlanFeature(teamPlan, "ai_voice_input") && (
-                <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#ffd02f] border border-white flex items-center justify-center pointer-events-none">
-                  <Crown className="w-2 h-2 text-[#050038]" />
-                </span>
-              )}
             </button>
 
             <button
               type="submit"
-              disabled={loading || (!input.trim() && !attachedApp)}
+              disabled={
+                loading ||
+                (!input.trim() && !attachedApp && !attachedVisionImage)
+              }
               title="Send (Enter)"
               className={`w-9 h-9 rounded-[11px] flex items-center justify-center transition shrink-0 ${
-                (input.trim() || attachedApp) && !loading
+                (input.trim() || attachedApp || attachedVisionImage) && !loading
                   ? "bg-[#4262ff] hover:bg-[#3353ef] text-white cursor-pointer shadow-2xs"
                   : "bg-[#ededeb] text-[#a2a5b0] cursor-default"
               }`}
@@ -1920,7 +2150,7 @@ export default function AiSidekickPanel({
                   <>
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                     <span className="truncate">
-                      Terhubung:{" "}
+                      Connected:{" "}
                       <strong className="font-medium text-[#1c1c1e]">
                         {installedConnectorItems
                           .map((c) => `${c.shortLabel} (${c.slashCommand})`)
@@ -1967,6 +2197,20 @@ export default function AiSidekickPanel({
               selectSlashConnector(connectorId, fileId ?? null);
             }}
             onClose={() => setShowConnectorsModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* OPEN-SOURCE BYOK & MULTI-PROVIDER AI SETTINGS MODAL */}
+      <AnimatePresence>
+        {showProviderModal && (
+          <AiProviderSettingsModal
+            settings={aiProvider}
+            onSave={(next) => {
+              setAiProvider(next);
+              saveAiProviderSettings(next);
+            }}
+            onClose={() => setShowProviderModal(false)}
           />
         )}
       </AnimatePresence>

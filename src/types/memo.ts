@@ -45,7 +45,10 @@ export type WidgetType =
   | "journey"
   | "engage"
   | "talktrack"
-  | "flow";
+  | "flow"
+  | "diagram"
+  | "code"
+  | "sticker";
 
 export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
 export type ConnectorRouting = "straight" | "curved" | "elbow";
@@ -171,6 +174,100 @@ export interface FlowWidgetData {
   lastSummary?: string;
 }
 
+export type DiagramShapeKind =
+  | "rect"
+  | "rounded"
+  | "pill"
+  | "circle"
+  | "triangle"
+  | "triangle_down"
+  | "diamond"
+  | "parallelogram"
+  | "hexagon"
+  | "trapezoid"
+  | "cylinder"
+  | "document"
+  | "subroutine"
+  | "callout"
+  | "star"
+  | "arrow_right"
+  | "arrow_left"
+  | "arrow_double"
+  | "pentagon"
+  | "octagon"
+  | "cloud"
+  | "plus"
+  | "delay"
+  | "display"
+  | "manual_input"
+  | "brace_left"
+  | "brace_right"
+  | "tag_right"
+  | "summing_junction"
+  | "or_junction";
+
+export interface DiagramNodeItem {
+  id: string;
+  shape: DiagramShapeKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  fill: string;
+  stroke: string;
+  textColor: string;
+  fontSize?: number;
+  bold?: boolean;
+  locked?: boolean;
+  classTag?: string;
+}
+
+export interface DiagramEdgeItem {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  routing?: "curved" | "elbow" | "straight";
+  dashed?: boolean;
+  stroke?: string;
+  startArrow?: boolean;
+  endArrow?: boolean;
+  fromSide?: "top" | "right" | "bottom" | "left";
+  toSide?: "top" | "right" | "bottom" | "left";
+}
+
+export interface DiagramWidgetData {
+  direction: "TD" | "LR";
+  mermaidCode: string;
+  nodes: DiagramNodeItem[];
+  edges: DiagramEdgeItem[];
+}
+
+export type CodeLanguageId =
+  | "typescript"
+  | "javascript"
+  | "python"
+  | "sql"
+  | "json"
+  | "bash"
+  | "go"
+  | "rust"
+  | "html";
+
+export interface CodeWidgetData {
+  language: CodeLanguageId;
+  theme: "dark" | "light";
+  showLineNumbers: boolean;
+  code: string;
+}
+
+export interface StickerWidgetData {
+  emoji: string;
+  label?: string;
+  badgeColor?: string;
+}
+
 export interface EmbedWidgetData {
   rawUrl: string;
   embedUrl: string;
@@ -191,6 +288,8 @@ export interface MindMapNodeMeta {
   branchColor: string;
   direction?: "right" | "left";
 }
+
+export type FlowTransitionType = "slide" | "dissolve" | "zoom" | "instant";
 
 export interface WidgetStyle {
   fill?: string;
@@ -213,6 +312,12 @@ export interface WidgetStyle {
   nextFrameId?: string | null;
   isFlowStart?: boolean;
   flowFromSide?: "top" | "right" | "bottom" | "left";
+  flowTransition?: FlowTransitionType;
+  speakerNotes?: string;
+  // Interactive Clickable Hotspot link from any widget inside a Frame -> Target Frame
+  prototypeTargetFrameId?: string | null;
+  prototypeFromSide?: "top" | "right" | "bottom" | "left";
+  prototypeTransition?: FlowTransitionType;
   // Multi-select Group ID (Ctrl+G / Ctrl+Shift+G)
   groupId?: string | null;
   // Native Mind Map tree metadata
@@ -247,6 +352,9 @@ export interface WidgetStyle {
   engageData?: EngageWidgetData;
   talktrackData?: TalktrackWidgetData;
   flowData?: FlowWidgetData;
+  diagramData?: DiagramWidgetData;
+  codeData?: CodeWidgetData;
+  stickerData?: StickerWidgetData;
 }
 
 export interface CanvasWidget {
@@ -291,6 +399,7 @@ export interface LivePresenceUser {
     zoom: number;
   };
   isFollowingId?: string | null;
+  cursorChat?: string | null;
 }
 
 export type CanvasTool =
@@ -302,7 +411,8 @@ export type CanvasTool =
   | "connector"
   | "frame"
   | "pen"
-  | "comment";
+  | "comment"
+  | "stamp";
 
 export interface HistoryCommand {
   label: string;

@@ -7,27 +7,56 @@ import {
   buildConnectorSvgPath,
   resolveConnectorEndpoints,
 } from "@/lib/canvas-geometry";
-import type { CanvasWidget, WidgetStyle } from "@/types/memo";
+import { copyTextSafe, generateUuid } from "@/lib/id";
+import type {
+  CanvasWidget,
+  FlowTransitionType,
+  WidgetStyle,
+} from "@/types/memo";
 import {
+  ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   EyeOff,
+  FileText,
   LayoutGrid,
+  Link2,
   Maximize2,
   Minimize2,
   MonitorUp,
+  MousePointerClick,
   Radio,
   Sparkles,
   ThumbsUp,
   X,
 } from "lucide-react";
 
+export interface LiveSlideReaction {
+  id: string;
+  emoji: string;
+  senderName: string;
+  offsetPct: number;
+}
+
+const QUICK_REACTION_EMOJIS = ["👏", "🔥", "❤️", "🎉", "❓"] as const;
+
+const TRANSITION_LABELS: Record<FlowTransitionType, string> = {
+  slide: "Slide",
+  dissolve: "Fade",
+  zoom: "Zoom",
+  instant: "Instant",
+};
+
 interface SlidePresentationOverlayProps {
+  boardId?: string;
   boardTitle: string;
   frames: CanvasWidget[];
   allWidgets: CanvasWidget[];
   initialIndex: number;
+  flowIndex?: number | null;
+  standalonePlayer?: boolean;
   privateModeActive: boolean;
   currentPersonaName: string;
   currentUserId: string | null;
@@ -42,6 +71,9 @@ interface SlidePresentationOverlayProps {
   remoteLaserPoint?: { x: number; y: number } | null;
   onStopFollowingPresenter?: () => void;
   onRequestStartScreenShare?: () => void;
+  // Live Audience Emoji Reactions
+  liveReactions?: LiveSlideReaction[];
+  onSendReaction?: (emoji: string) => void;
   onUpdateWidget: (
     widgetId: string,
     patch: {
@@ -75,10 +107,13 @@ function resolveFontCss(family?: WidgetStyle["fontFamily"]): string {
 }
 
 export default function SlidePresentationOverlay({
+  boardId,
   boardTitle,
   frames,
   allWidgets,
   initialIndex,
+  flowIndex = null,
+  standalonePlayer = false,
   privateModeActive,
   currentPersonaName,
   currentUserId,
@@ -92,6 +127,8 @@ export default function SlidePresentationOverlay({
   remoteLaserPoint = null,
   onStopFollowingPresenter,
   onRequestStartScreenShare,
+  liveReactions,
+  onSendReaction,
   onUpdateWidget,
   onVoteSticky,
   onClose,
@@ -99,10 +136,25 @@ export default function SlidePresentationOverlay({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageAreaRef = useRef<HTMLDivElement | null>(null);
   const lastLaserSentRef = useRef<number>(0);
+  const hotspotFlashTimerRef = useRef<number | null>(null);
+  const reactionCounterRef = useRef<number>(0);
 
   const [localIndex, setLocalIndex] = useState(() =>
     Math.min(Math.max(0, initialIndex), Math.max(0, frames.length - 1))
   );
+  const [branchFrameId, setBranchFrameId] = useState<string | null>(null);
+  const [hotspotBackStack, setHotspotBackStack] = useState<
+    Array<{ index: number; branchId: string | null }>
+  >([]);
+  const [navDirection, setNavDirection] = useState<1 | -1>(1);
+  const [activeTransition, setActiveTransition] =
+    useState<FlowTransitionType>("slide");
+  const [flashHotspots, setFlashHotspots] = useState(false);
+  const [showSpeakerNotes, setShowSpeakerNotes] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [fallbackReactions, setFallbackReactions] = useState<
+    LiveSlideReaction[]
+  >([]);
   const [stageSize, setStageSize] = useState({ width: 1280, height: 760 });
   const [showFilmstrip, setShowFilmstrip] = useState(false);
   const [laserEnabled, setLaserEnabled] = useState(false);
@@ -115,26 +167,50 @@ export default function SlidePresentationOverlay({
       ? Math.min(Math.max(0, syncedSlideIndex), Math.max(0, frames.length - 1))
       : localIndex;
 
-  const activeFrame = frames[currentIndex] ?? frames[0];
+  const widgetMap = useMemo(
+    () => new Map(allWidgets.map((w) => [w.id, w])),
+    [allWidgets]
+  );
+
+  const branchFrame = useMemo(() => {
+    if (followingPresenterName || !branchFrameId) return null;
+    const candidate = widgetMap.get(branchFrameId);
+    return candidate && candidate.type === "frame" && !candidate.style.hidden
+      ? candidate
+      : null;
+  }, [branchFrameId, followingPresenterName, widgetMap]);
+
+  const activeFrame = branchFrame ?? frames[currentIndex] ?? frames[0];
 
   // If the final slide has a Prototype Flow Arrow looping back to an earlier slide, allow Next -> to follow the loop
   const loopBackTargetIndex = useMemo(() => {
-    if (currentIndex < frames.length - 1 || !activeFrame?.style.nextFrameId) {
+    if (
+      branchFrame ||
+      currentIndex < frames.length - 1 ||
+      !activeFrame?.style.nextFrameId
+    ) {
       return -1;
     }
     const idx = frames.findIndex(
       (f) => f.id === activeFrame.style.nextFrameId
     );
     return idx >= 0 && idx !== currentIndex ? idx : -1;
-  }, [activeFrame, currentIndex, frames]);
+  }, [activeFrame, branchFrame, currentIndex, frames]);
+
+  const branchNextFrameId = useMemo(() => {
+    if (!branchFrame?.style.nextFrameId) return null;
+    const nextF = widgetMap.get(branchFrame.style.nextFrameId);
+    return nextF && nextF.type === "frame" && !nextF.style.hidden
+      ? nextF.id
+      : null;
+  }, [branchFrame, widgetMap]);
 
   const canGoNext =
-    currentIndex < frames.length - 1 || loopBackTargetIndex >= 0;
+    Boolean(branchNextFrameId) ||
+    (!branchFrame &&
+      (currentIndex < frames.length - 1 || loopBackTargetIndex >= 0));
 
-  const widgetMap = useMemo(
-    () => new Map(allWidgets.map((w) => [w.id, w])),
-    [allWidgets]
-  );
+  const displayedReactions = liveReactions ?? fallbackReactions;
 
   // Measure available stage area so the Slide Page scales to fit cleanly at any window/mobile size
   useEffect(() => {
@@ -191,7 +267,10 @@ export default function SlidePresentationOverlay({
   }, [onClose]);
 
   const navigateToSlide = useCallback(
-    (nextIdx: number) => {
+    (
+      nextIdx: number,
+      opts?: { direction?: 1 | -1; transition?: FlowTransitionType }
+    ) => {
       const clamped = Math.min(
         Math.max(0, nextIdx),
         Math.max(0, frames.length - 1)
@@ -199,10 +278,19 @@ export default function SlidePresentationOverlay({
       if (followingPresenterName) {
         onStopFollowingPresenter?.();
       }
+      setNavDirection(
+        opts?.direction ?? (clamped >= currentIndex ? 1 : -1)
+      );
+      setActiveTransition(
+        opts?.transition ?? activeFrame?.style.flowTransition ?? "slide"
+      );
+      setBranchFrameId(null);
       setLocalIndex(clamped);
       onSlideIndexChanged?.(clamped);
     },
     [
+      activeFrame?.style.flowTransition,
+      currentIndex,
       followingPresenterName,
       frames.length,
       onSlideIndexChanged,
@@ -210,27 +298,186 @@ export default function SlidePresentationOverlay({
     ]
   );
 
+  const handleHotspotJump = useCallback(
+    (targetFrameId: string, transition?: FlowTransitionType) => {
+      const targetFrame = widgetMap.get(targetFrameId);
+      if (!targetFrame || targetFrame.type !== "frame" || targetFrame.style.hidden) {
+        return;
+      }
+      if (followingPresenterName) {
+        onStopFollowingPresenter?.();
+      }
+      setHotspotBackStack((prev) => [
+        ...prev.slice(-15),
+        { index: currentIndex, branchId: branchFrameId },
+      ]);
+      const idxInDeck = frames.findIndex((f) => f.id === targetFrameId);
+      if (idxInDeck >= 0) {
+        navigateToSlide(idxInDeck, {
+          direction: idxInDeck >= currentIndex ? 1 : -1,
+          transition: transition ?? "dissolve",
+        });
+      } else {
+        setNavDirection(1);
+        setActiveTransition(transition ?? "dissolve");
+        setBranchFrameId(targetFrameId);
+      }
+    },
+    [
+      branchFrameId,
+      currentIndex,
+      followingPresenterName,
+      frames,
+      navigateToSlide,
+      onStopFollowingPresenter,
+      widgetMap,
+    ]
+  );
+
+  const handleHotspotBack = useCallback(() => {
+    setHotspotBackStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setNavDirection(-1);
+      setActiveTransition("dissolve");
+      setBranchFrameId(last.branchId);
+      setLocalIndex(last.index);
+      onSlideIndexChanged?.(last.index);
+      return prev.slice(0, -1);
+    });
+  }, [onSlideIndexChanged]);
+
   const goPrev = useCallback(() => {
-    navigateToSlide(currentIndex - 1);
-  }, [currentIndex, navigateToSlide]);
+    if (branchFrame) {
+      if (hotspotBackStack.length > 0) {
+        handleHotspotBack();
+      } else {
+        setBranchFrameId(null);
+      }
+      return;
+    }
+    const prevFrame = frames[currentIndex - 1];
+    navigateToSlide(currentIndex - 1, {
+      direction: -1,
+      transition: prevFrame?.style.flowTransition ?? "slide",
+    });
+  }, [
+    branchFrame,
+    currentIndex,
+    frames,
+    handleHotspotBack,
+    hotspotBackStack.length,
+    navigateToSlide,
+  ]);
 
   const goNext = useCallback(() => {
-    if (currentIndex < frames.length - 1) {
-      navigateToSlide(currentIndex + 1);
-    } else if (loopBackTargetIndex >= 0) {
-      navigateToSlide(loopBackTargetIndex);
+    const outTransition = activeFrame?.style.flowTransition ?? "slide";
+    if (branchFrame) {
+      if (branchNextFrameId) {
+        handleHotspotJump(branchNextFrameId, outTransition);
+      }
+      return;
     }
-  }, [currentIndex, frames.length, loopBackTargetIndex, navigateToSlide]);
+    if (currentIndex < frames.length - 1) {
+      navigateToSlide(currentIndex + 1, {
+        direction: 1,
+        transition: outTransition,
+      });
+    } else if (loopBackTargetIndex >= 0) {
+      navigateToSlide(loopBackTargetIndex, {
+        direction: 1,
+        transition: outTransition,
+      });
+    }
+  }, [
+    activeFrame?.style.flowTransition,
+    branchFrame,
+    branchNextFrameId,
+    currentIndex,
+    frames.length,
+    handleHotspotJump,
+    loopBackTargetIndex,
+    navigateToSlide,
+  ]);
+
+  const handleTriggerReaction = useCallback(
+    (emoji: string) => {
+      if (onSendReaction) {
+        onSendReaction(emoji);
+        return;
+      }
+      reactionCounterRef.current += 1;
+      const id = generateUuid();
+      const offsetPct = 14 + ((reactionCounterRef.current * 23) % 68);
+      setFallbackReactions((prev) => [
+        ...prev.slice(-14),
+        {
+          id,
+          emoji,
+          senderName: currentPersonaName,
+          offsetPct,
+        },
+      ]);
+      window.setTimeout(() => {
+        setFallbackReactions((prev) => prev.filter((r) => r.id !== id));
+      }, 2400);
+    },
+    [currentPersonaName, onSendReaction]
+  );
+
+  const handleCopyPresentationLink = useCallback(async () => {
+    if (typeof window === "undefined" || !boardId) return;
+    const query =
+      flowIndex && flowIndex > 0
+        ? `?flow=${flowIndex}`
+        : activeFrame
+          ? `?frame=${activeFrame.id}`
+          : "";
+    const url = `${window.location.origin}/present/${boardId}${query}`;
+    await copyTextSafe(url);
+    setLinkCopied(true);
+    window.setTimeout(() => setLinkCopied(false), 2200);
+  }, [activeFrame, boardId, flowIndex]);
+
+  const handleCycleSlideTransition = useCallback(() => {
+    if (!canInteract || !activeFrame || activeFrame.is_locked) return;
+    const order: FlowTransitionType[] = [
+      "slide",
+      "dissolve",
+      "zoom",
+      "instant",
+    ];
+    const curr = activeFrame.style.flowTransition ?? "slide";
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    onUpdateWidget(activeFrame.id, {
+      style: { ...activeFrame.style, flowTransition: next },
+    });
+  }, [activeFrame, canInteract, onUpdateWidget]);
 
   // Keyboard navigation inside Presentation Mode
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      e.stopPropagation();
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        Boolean(target) &&
+        (target!.tagName === "INPUT" ||
+          target!.tagName === "TEXTAREA" ||
+          target!.isContentEditable);
+
       if (e.key === "Escape") {
+        if (isTyping) {
+          target?.blur();
+          return;
+        }
+        e.stopPropagation();
         e.preventDefault();
         handleClose();
         return;
       }
+
+      if (isTyping) return;
+      e.stopPropagation();
+
       if (
         e.key === "ArrowRight" ||
         e.key === "PageDown" ||
@@ -245,14 +492,19 @@ export default function SlidePresentationOverlay({
         goPrev();
         return;
       }
+      if (e.key === "Backspace" && hotspotBackStack.length > 0) {
+        e.preventDefault();
+        handleHotspotBack();
+        return;
+      }
       if (e.key === "Home") {
         e.preventDefault();
-        navigateToSlide(0);
+        navigateToSlide(0, { direction: -1 });
         return;
       }
       if (e.key === "End") {
         e.preventDefault();
-        navigateToSlide(Math.max(0, frames.length - 1));
+        navigateToSlide(Math.max(0, frames.length - 1), { direction: 1 });
         return;
       }
       if (e.key.toLowerCase() === "l") {
@@ -265,6 +517,11 @@ export default function SlidePresentationOverlay({
         setShowFilmstrip((v) => !v);
         return;
       }
+      if (e.key.toLowerCase() === "n" && !followingPresenterName) {
+        e.preventDefault();
+        setShowSpeakerNotes((v) => !v);
+        return;
+      }
       if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         void toggleFullscreen();
@@ -273,10 +530,13 @@ export default function SlidePresentationOverlay({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
+    followingPresenterName,
     frames.length,
     goNext,
     goPrev,
     handleClose,
+    handleHotspotBack,
+    hotspotBackStack.length,
     navigateToSlide,
     toggleFullscreen,
   ]);
@@ -357,18 +617,89 @@ export default function SlidePresentationOverlay({
 
   const slideW = Math.max(240, activeFrame.width);
   const slideH = Math.max(180, activeFrame.height);
-  const padX = isFullscreen ? 0 : 88;
+  const speakerNotesExtraW =
+    !isFullscreen && showSpeakerNotes && !followingPresenterName ? 320 : 0;
+  const padX = isFullscreen ? 0 : 88 + speakerNotesExtraW;
   const padY = isFullscreen ? 0 : showFilmstrip ? 200 : 104;
   const slideScale = Math.max(
     0.15,
     Math.min(
-      (stageSize.width - padX) / slideW,
+      Math.max(200, stageSize.width - padX) / slideW,
       (stageSize.height - padY) / slideH,
       isFullscreen ? 6 : 2.4
     )
   );
   const progressPercent =
     ((currentIndex + 1) / Math.max(1, frames.length)) * 100;
+
+  const slideHotspots = slideWidgets.filter((w) => {
+    const tid = w.style.prototypeTargetFrameId;
+    if (!tid || tid === activeFrame.id) return false;
+    const tf = widgetMap.get(tid);
+    return Boolean(tf && tf.type === "frame" && !tf.style.hidden);
+  });
+
+  function triggerHotspotHintFlash() {
+    if (laserEnabled || slideHotspots.length === 0) return;
+    if (hotspotFlashTimerRef.current !== null) {
+      window.clearTimeout(hotspotFlashTimerRef.current);
+    }
+    setFlashHotspots(true);
+    hotspotFlashTimerRef.current = window.setTimeout(() => {
+      hotspotFlashTimerRef.current = null;
+      setFlashHotspots(false);
+    }, 620);
+  }
+
+  const transitionMotionProps = (() => {
+    if (activeTransition === "instant") {
+      return {
+        initial: { opacity: 1, x: 0, scale: 1 },
+        animate: { opacity: 1, x: 0, scale: 1 },
+        exit: { opacity: 1, x: 0, scale: 1 },
+        transition: { duration: 0.01 },
+      };
+    }
+    if (activeTransition === "dissolve") {
+      return {
+        initial: { opacity: 0, x: 0, scale: 1 },
+        animate: { opacity: 1, x: 0, scale: 1 },
+        exit: { opacity: 0, x: 0, scale: 1 },
+        transition: { duration: 0.28, ease: "easeInOut" as const },
+      };
+    }
+    if (activeTransition === "zoom") {
+      return {
+        initial: {
+          opacity: 0,
+          x: 0,
+          scale: navDirection > 0 ? 0.88 : 1.1,
+        },
+        animate: { opacity: 1, x: 0, scale: 1 },
+        exit: {
+          opacity: 0,
+          x: 0,
+          scale: navDirection > 0 ? 1.08 : 0.9,
+        },
+        transition: { type: "spring" as const, stiffness: 360, damping: 32 },
+      };
+    }
+    // Default: "slide"
+    return {
+      initial: {
+        opacity: 0,
+        x: navDirection * 72,
+        scale: isFullscreen ? 1 : 0.985,
+      },
+      animate: { opacity: 1, x: 0, scale: 1 },
+      exit: {
+        opacity: 0,
+        x: -navDirection * 72,
+        scale: isFullscreen ? 1 : 0.985,
+      },
+      transition: { type: "spring" as const, stiffness: 390, damping: 34 },
+    };
+  })();
 
   function handleSlidePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!laserEnabled) return;
@@ -414,9 +745,68 @@ export default function SlidePresentationOverlay({
             <span className="text-xs font-bold text-white truncate">
               {activeFrame.content || `Slide ${currentIndex + 1}`}
             </span>
+            {branchFrame && (
+              <span className="px-2 py-0.5 rounded-full bg-[#0d99ff]/20 border border-[#0d99ff]/50 text-[#38bdf8] text-[10px] font-bold shrink-0">
+                Hotspot Screen
+              </span>
+            )}
+            {hotspotBackStack.length > 0 && (
+              <button
+                type="button"
+                onClick={handleHotspotBack}
+                title="Kembali ke layar sebelum klik Hotspot (Backspace)"
+                className="px-2 py-1 rounded-lg bg-[#0d99ff] hover:bg-[#0284c7] text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                Back
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {/* Share Dedicated Prototype / Presentation Player Link */}
+            {boardId && (
+              <button
+                type="button"
+                onClick={() => void handleCopyPresentationLink()}
+                title="Salin link khusus Mode Presentasi / Prototype Player (/present/...)"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  linkCopied
+                    ? "bg-emerald-600 text-white"
+                    : "bg-white/[0.06] hover:bg-white/12 text-neutral-300 hover:text-white"
+                }`}
+              >
+                {linkCopied ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Link2 className="w-3.5 h-3.5 text-[#38bdf8]" />
+                )}
+                <span className="hidden xl:inline">
+                  {linkCopied ? "Link Disalin" : "Link Player"}
+                </span>
+              </button>
+            )}
+
+            {/* Private Speaker Notes Toggle (Hidden from followers!) */}
+            {!followingPresenterName && (
+              <button
+                type="button"
+                onClick={() => setShowSpeakerNotes((v) => !v)}
+                title="Speaker Notes Pribadi Presenter (N) — Tidak terlihat oleh peserta lain"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  showSpeakerNotes
+                    ? "bg-[#ffd02f] text-black font-bold"
+                    : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Notes</span>
+                {Boolean(activeFrame.style.speakerNotes?.trim()) &&
+                  !showSpeakerNotes && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ffd02f]" />
+                  )}
+              </button>
+            )}
             {/* Follower Indicator OR Live Broadcast to Team Toggle */}
             {followingPresenterName ? (
               <button
@@ -528,7 +918,7 @@ export default function SlidePresentationOverlay({
               className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
-              Exit
+              {standalonePlayer ? "Buka Board" : "Exit"}
             </button>
           </div>
         </header>
@@ -543,7 +933,7 @@ export default function SlidePresentationOverlay({
         {!isFullscreen && (
           <button
             type="button"
-            disabled={currentIndex === 0}
+            disabled={currentIndex === 0 && !branchFrame}
             onClick={goPrev}
             title="Previous Slide (←)"
             className="absolute left-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
@@ -552,22 +942,24 @@ export default function SlidePresentationOverlay({
           </button>
         )}
 
-        {/* Scaled Standalone Slide Page Box */}
+        {/* Scaled Standalone Slide Page Box with Configurable Transition */}
         <AnimatePresence mode="wait">
           <motion.div
             key={activeFrame.id}
-            initial={{ opacity: 0, scale: isFullscreen ? 0.99 : 0.96, y: isFullscreen ? 0 : 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: isFullscreen ? 0.99 : 0.97, y: isFullscreen ? 0 : -6 }}
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+            initial={transitionMotionProps.initial}
+            animate={transitionMotionProps.animate}
+            exit={transitionMotionProps.exit}
+            transition={transitionMotionProps.transition}
             style={{
               width: slideW * slideScale,
               height: slideH * slideScale,
+              marginRight: speakerNotesExtraW,
             }}
             className="relative flex items-center justify-center"
           >
             <div
               onPointerMove={handleSlidePointerMove}
+              onClick={triggerHotspotHintFlash}
               style={{
                 width: slideW,
                 height: slideH,
@@ -778,6 +1170,37 @@ export default function SlidePresentationOverlay({
                   );
                 }
 
+                if (w.type === "sticker") {
+                  const st = w.style.stickerData;
+                  const emoji = st?.emoji || w.content || "👍";
+                  const bg = st?.badgeColor || "#ffffff";
+                  return (
+                    <div
+                      key={w.id}
+                      style={{
+                        left: w.x,
+                        top: w.y,
+                        width: w.width,
+                        height: w.height,
+                        backgroundColor: bg,
+                      }}
+                      className="absolute rounded-full shadow-md border-2 border-white flex items-center justify-center select-none"
+                    >
+                      <span
+                        style={{
+                          fontSize: Math.max(
+                            18,
+                            Math.round(Math.min(w.width, w.height) * 0.54)
+                          ),
+                        }}
+                        className="leading-none"
+                      >
+                        {emoji}
+                      </span>
+                    </div>
+                  );
+                }
+
                 return (
                   <FormatWidgetRenderer
                     key={w.id}
@@ -887,6 +1310,57 @@ export default function SlidePresentationOverlay({
                   return null;
                 })}
               </svg>
+
+              {/* Interactive Clickable Prototype Hotspots Inside the Slide */}
+              {!laserEnabled &&
+                slideHotspots.map((hw) => {
+                  const targetId = hw.style.prototypeTargetFrameId!;
+                  const targetF = widgetMap.get(targetId);
+                  const targetTitle =
+                    targetF?.content || targetF?.style.layerName || "Slide Tujuan";
+                  return (
+                    <button
+                      key={`hotspot-${hw.id}`}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleHotspotJump(
+                          targetId,
+                          hw.style.prototypeTransition ?? "dissolve"
+                        );
+                      }}
+                      title={`Hotspot Interaktif → ${targetTitle}`}
+                      style={{
+                        left: hw.x,
+                        top: hw.y,
+                        width: Math.max(24, hw.width),
+                        height: Math.max(24, hw.height),
+                        borderRadius:
+                          hw.type === "shape" && hw.style.variant === "pill"
+                            ? 999
+                            : hw.type === "shape" &&
+                                hw.style.variant === "circle"
+                              ? "50%"
+                              : (hw.style.borderRadius ?? 12),
+                      }}
+                      className={`group/hs absolute z-20 cursor-pointer transition-all ${
+                        flashHotspots
+                          ? "ring-4 ring-[#0d99ff] bg-[#0d99ff]/22"
+                          : "hover:ring-3 hover:ring-[#0d99ff]/85 hover:bg-[#0d99ff]/8"
+                      }`}
+                    >
+                      <span
+                        className={`absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-[#0d99ff] text-white shadow-md flex items-center justify-center transition-opacity ${
+                          flashHotspots
+                            ? "opacity-100"
+                            : "opacity-0 group-hover/hs:opacity-100"
+                        }`}
+                      >
+                        <MousePointerClick className="w-3.5 h-3.5" />
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
 
             {/* Glowing Laser Pointer Overlay (Local Presenter OR Synced Remote Presenter) */}
@@ -951,11 +1425,94 @@ export default function SlidePresentationOverlay({
                 ? `Loop ke Slide ${loopBackTargetIndex + 1} (→ / Space)`
                 : "Next Slide (→ / Space)"
             }
-            className="absolute right-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
+            style={{
+              right: speakerNotesExtraW > 0 ? speakerNotesExtraW + 16 : 12,
+            }}
+            className="absolute z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
         )}
+
+        {/* Private Presenter Speaker Notes Side Panel (Strictly local to Presenter — never shown to Followers) */}
+        <AnimatePresence>
+          {!isFullscreen && showSpeakerNotes && !followingPresenterName && (
+            <motion.aside
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              className="absolute right-3 top-3 bottom-3 w-[304px] z-30 rounded-2xl bg-[#111113]/95 backdrop-blur-md border border-white/15 shadow-2xl flex flex-col overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                <div>
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#ffd02f]">
+                    Private Speaker Notes
+                  </p>
+                  <p className="text-[11px] text-neutral-400 truncate max-w-[215px]">
+                    {activeFrame.content || `Slide ${currentIndex + 1}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSpeakerNotes(false)}
+                  className="p-1 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="px-4 py-2 bg-amber-500/10 border-b border-white/10 text-[10.5px] text-amber-200/90">
+                Hanya terlihat di layar Anda — tersembunyi dari audiens saat Live ke Tim.
+              </div>
+              <div className="flex-1 p-3 flex flex-col">
+                {canInteract && !activeFrame.is_locked ? (
+                  <textarea
+                    value={activeFrame.style.speakerNotes ?? ""}
+                    onChange={(e) =>
+                      onUpdateWidget(activeFrame.id, {
+                        style: {
+                          ...activeFrame.style,
+                          speakerNotes: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Tulis poin bicara, pengingat angka, atau narasi untuk slide ini..."
+                    className="w-full flex-1 resize-none bg-white/[0.04] border border-white/10 rounded-xl p-3 text-[13px] leading-relaxed text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-[#ffd02f]/70 select-text"
+                  />
+                ) : (
+                  <div className="w-full flex-1 overflow-y-auto rounded-xl bg-white/[0.03] border border-white/10 p-3 text-[13px] leading-relaxed text-neutral-200 whitespace-pre-wrap select-text">
+                    {activeFrame.style.speakerNotes?.trim() ||
+                      "Belum ada catatan pembicara untuk slide ini."}
+                  </div>
+                )}
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+
+        {/* Live Floating Audience Emoji Reactions */}
+        <div className="absolute inset-x-0 bottom-4 top-16 pointer-events-none overflow-hidden z-30">
+          <AnimatePresence>
+            {displayedReactions.map((rx) => (
+              <motion.div
+                key={rx.id}
+                initial={{ opacity: 0, y: 20, scale: 0.6 }}
+                animate={{ opacity: [0, 1, 1, 0], y: -260, scale: [0.7, 1.18, 1] }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 2.3, ease: "easeOut" }}
+                style={{ left: `${rx.offsetPct}%` }}
+                className="absolute bottom-2 -translate-x-1/2 flex flex-col items-center gap-0.5"
+              >
+                <span className="text-3xl drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)]">
+                  {rx.emoji}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-[10px] font-bold text-white whitespace-nowrap">
+                  {rx.senderName}
+                </span>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
 
         {/* Fullscreen Minimal Bottom Controls + Slide Progress ONLY */}
         {isFullscreen && (
@@ -1037,22 +1594,53 @@ export default function SlidePresentationOverlay({
             className="absolute left-0 top-0 h-0.5 bg-white transition-all duration-200"
           />
 
-          <span className="text-neutral-400 text-[11px] hidden sm:inline">
-            <strong>← / →</strong> Navigasi • <strong>F</strong> Fullscreen •{" "}
-            <strong>L</strong> Laser • <strong>Esc</strong> Keluar
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-neutral-400 text-[11px] hidden lg:inline">
+              <strong>← / →</strong> Navigasi • <strong>N</strong> Notes •{" "}
+              <strong>F</strong> Fullscreen • <strong>L</strong> Laser
+            </span>
 
-          <div className="flex items-center gap-2 mx-auto sm:mx-0">
+            {/* Transition Mode Pill */}
             <button
               type="button"
-              disabled={currentIndex === 0}
+              disabled={!canInteract || Boolean(activeFrame.is_locked)}
+              onClick={handleCycleSlideTransition}
+              title="Klik untuk mengganti animasi transisi keluar dari slide ini (Slide / Fade / Zoom / Instant)"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 disabled:opacity-60 border border-white/10 text-[11px] font-semibold text-neutral-200 cursor-pointer"
+            >
+              <span className="text-neutral-400">Transisi:</span>
+              <span className="text-[#38bdf8]">
+                {TRANSITION_LABELS[activeFrame.style.flowTransition ?? "slide"]}
+              </span>
+            </button>
+          </div>
+
+          {/* Live Emoji Reactions Bar */}
+          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-white/[0.06] border border-white/10">
+            {QUICK_REACTION_EMOJIS.map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => handleTriggerReaction(em)}
+                title={`Kirim reaksi ${em}`}
+                className="w-7 h-7 rounded-full hover:bg-white/15 hover:scale-120 flex items-center justify-center text-sm transition cursor-pointer"
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={currentIndex === 0 && !branchFrame}
               onClick={goPrev}
               className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
             >
               ← Prev
             </button>
             <span className="px-3 py-1 rounded-lg bg-white/[0.06] font-mono font-bold text-[#ffd02f]">
-              {currentIndex + 1} / {frames.length}
+              {branchFrame ? "Hotspot" : `${currentIndex + 1} / ${frames.length}`}
             </span>
             <button
               type="button"

@@ -10,17 +10,7 @@ import type {
   BoardAccessRequest,
   BoardMember,
 } from "@/types/memo";
-import {
-  Check,
-  Code2,
-  Copy,
-  Globe,
-  MailPlus,
-  Trash2,
-  UserCheck,
-  Users,
-  X,
-} from "lucide-react";
+import { Check, Code2, Copy, Globe, Trash2, Users, X } from "lucide-react";
 
 interface ShareModalProps {
   board: Board;
@@ -54,6 +44,9 @@ export default function ShareModal({
   >("editor");
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
+  const [copiedReadmeMd, setCopiedReadmeMd] = useState(false);
+  const [copiedSvgUrl, setCopiedSvgUrl] = useState(false);
+  const [svgDarkTheme, setSvgDarkTheme] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const boardUrl =
@@ -61,7 +54,14 @@ export default function ShareModal({
       ? `${window.location.origin}/board/${board.id}`
       : `/board/${board.id}`;
 
-  const embedIframe = `<iframe src="${boardUrl}?embedMode=view_only_without_ui" width="960" height="540" style="border:1px solid #e2e8f0;border-radius:12px;" allowfullscreen></iframe>`;
+  const liveSvgUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/api/boards/${board.id}/svg${svgDarkTheme ? "?theme=dark" : ""}`
+      : `/api/boards/${board.id}/svg${svgDarkTheme ? "?theme=dark" : ""}`;
+
+  const githubReadmeMarkdown = `[![${board.title || "Memo Board"}](${liveSvgUrl})](${boardUrl})`;
+
+  const embedIframe = `<iframe src="${boardUrl}?embedMode=view_only_without_ui" width="960" height="540" style="border:1px solid #e4e4e0;border-radius:10px;" allowfullscreen></iframe>`;
 
   const pendingRequests = accessRequests.filter((r) => r.status === "pending");
 
@@ -127,8 +127,8 @@ export default function ShareModal({
             board_id: board.id,
             team_id: board.team_id,
             kind: "team_invite",
-            title: `${actorName} membagikan board "${board.title}"`,
-            body: `Anda diundang sebagai ${inviteRole} di board ini.`,
+            title: `${actorName} shared "${board.title}"`,
+            body: `Invited as ${inviteRole}.`,
             link_url: `/board/${board.id}`,
           });
         }
@@ -185,8 +185,8 @@ export default function ShareModal({
             board_id: board.id,
             team_id: board.team_id,
             kind: "access_request",
-            title: `Akses ke "${board.title}" disetujui`,
-            body: `${actorName} menyetujui permintaan akses ${req.requested_role} Anda.`,
+            title: `Access approved for "${board.title}"`,
+            body: `${actorName} granted ${req.requested_role} access.`,
             link_url: `/board/${board.id}`,
           });
         }
@@ -199,72 +199,66 @@ export default function ShareModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+      transition={{ duration: 0.14 }}
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4 select-text"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        transition={{ type: "spring", stiffness: 460, damping: 30 }}
+        exit={{ opacity: 0, scale: 0.98, y: 6 }}
+        transition={{ duration: 0.15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-[16px] miro-popover overflow-hidden"
+        className="w-full max-w-[480px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] overflow-hidden"
       >
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-base text-slate-900">
-              Share &ldquo;{board.title}&rdquo;
-            </h3>
-            <p className="text-xs text-slate-500">
-              Atur akses Visitor (link publik), Guest (email), dan anggota Team.
-            </p>
-          </div>
+        <div className="px-5 py-3.5 border-b border-[#ecece9] flex items-center justify-between gap-3">
+          <h3 className="font-semibold text-[15px] text-[#1c1c1e] truncate">
+            Share &ldquo;{board.title}&rdquo;
+          </h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 cursor-pointer"
+            className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#656871] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-          {/* Pending Access Requests Inbox */}
+        <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+          {/* Pending Access Requests */}
           {isOwnerOrAdmin && pendingRequests.length > 0 && (
-            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-                <UserCheck className="w-4 h-4 text-amber-600" />
-                Permintaan Akses Menunggu ({pendingRequests.length})
-              </div>
+            <div className="p-3 rounded-[8px] bg-[#fafaf9] border border-[#e4e4e0] space-y-2">
+              <p className="text-xs font-medium text-[#1c1c1e]">
+                Access requests ({pendingRequests.length})
+              </p>
               {pendingRequests.map((req) => (
                 <div
                   key={req.id}
-                  className="p-2.5 rounded-xl bg-white border border-amber-200/80 flex items-center justify-between gap-2 text-xs"
+                  className="pt-2 border-t border-[#ecece9] flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 truncate">
+                    <p className="font-medium text-[#1c1c1e] truncate">
                       {req.requester_email}
                     </p>
-                    <p className="text-[11px] text-slate-500">
-                      Meminta akses <strong>{req.requested_role}</strong>
-                      {req.message ? ` — "${req.message}"` : ""}
+                    <p className="text-[11px] text-[#6e6e73]">
+                      Requested {req.requested_role}
+                      {req.message ? ` · "${req.message}"` : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleResolveRequest(req, "approved")}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+                      className="h-7 px-2.5 rounded-[6px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium cursor-pointer"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
                       onClick={() => handleResolveRequest(req, "declined")}
-                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold cursor-pointer"
+                      className="h-7 px-2.5 rounded-[6px] border border-[#e4e4e0] hover:bg-[#f3f3f1] text-[#555861] font-medium cursor-pointer"
                     >
-                      Tolak
+                      Decline
                     </button>
                   </div>
                 </div>
@@ -272,157 +266,233 @@ export default function ShareModal({
             </div>
           )}
 
-          {/* Tier 3: Invite Guest by Email */}
+          {/* Invite by Email */}
           {isOwnerOrAdmin && (
-            <form onSubmit={handleInviteGuest} className="space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Undang Guest / Kolaborator via Email
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="klien@perusahaan.com"
-                  className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
-                />
-                <select
-                  value={inviteRole}
-                  onChange={(e) =>
-                    setInviteRole(
-                      e.target.value as "editor" | "commenter" | "viewer"
-                    )
-                  }
-                  className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-semibold"
-                >
-                  <option value="editor">Can edit</option>
-                  <option value="commenter">Can comment</option>
-                  <option value="viewer">Can view</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="px-3.5 py-2 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MailPlus className="w-3.5 h-3.5" />
-                  Invite
-                </button>
-              </div>
+            <form onSubmit={handleInviteGuest} className="flex items-center gap-2">
+              <input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="Invite people by email..."
+                className="flex-1 h-8.5 px-3 text-[12.5px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
+              />
+              <select
+                value={inviteRole}
+                onChange={(e) =>
+                  setInviteRole(
+                    e.target.value as "editor" | "commenter" | "viewer"
+                  )
+                }
+                className="h-8.5 px-2.5 text-[12.5px] rounded-[7px] border border-[#dcdcd8] bg-white font-medium text-[#1c1c1e]"
+              >
+                <option value="editor">Can edit</option>
+                <option value="commenter">Can comment</option>
+                <option value="viewer">Can view</option>
+              </select>
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-8.5 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12.5px] font-medium cursor-pointer shrink-0"
+              >
+                Invite
+              </button>
             </form>
           )}
 
-          {/* Explicit Guest / Board Members List */}
+          {/* Invited Collaborators */}
           {members.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Invited Collaborators ({members.length})
-              </p>
-              <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 px-3">
-                {members.map((m) => (
-                  <div
-                    key={m.id}
-                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="font-medium text-slate-800 truncate">
-                      {m.invited_email}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {isOwnerOrAdmin ? (
-                        <>
-                          <select
-                            value={m.role}
-                            onChange={(e) =>
-                              handleChangeMemberRole(m.id, e.target.value)
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 text-xs font-medium"
-                          >
-                            <option value="editor">Editor</option>
-                            <option value="commenter">Commenter</option>
-                            <option value="viewer">Viewer</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveMember(m.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      ) : (
-                        <span className="text-slate-500 capitalize">
-                          {m.role}
-                        </span>
-                      )}
-                    </div>
+            <div className="divide-y divide-[#f1f1ee] border-y border-[#ecece9]">
+              {members.map((m) => (
+                <div
+                  key={m.id}
+                  className="py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-medium text-[#1c1c1e] truncate">
+                    {m.invited_email}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {isOwnerOrAdmin ? (
+                      <>
+                        <select
+                          value={m.role}
+                          onChange={(e) =>
+                            handleChangeMemberRole(m.id, e.target.value)
+                          }
+                          className="h-7 px-2 rounded-[6px] border border-[#dcdcd8] bg-white text-xs text-[#1c1c1e]"
+                        >
+                          <option value="editor">Can edit</option>
+                          <option value="commenter">Can comment</option>
+                          <option value="viewer">Can view</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(m.id)}
+                          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-[#6e6e73] capitalize">
+                        {m.role}
+                      </span>
+                    )}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
           )}
 
-          {/* Tier 2: Team Access */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                <Users className="w-4 h-4" />
+          {/* General Access Rows */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Users className="w-4 h-4 text-[#656871] shrink-0" strokeWidth={1.7} />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[#1c1c1e]">
+                    Team members
+                  </p>
+                  <p className="text-[11.5px] text-[#6e6e73] truncate">
+                    Everyone in this workspace team
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">
-                  Anggota di Team Ini
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Hak akses default untuk seluruh anggota internal Team.
-                </p>
-              </div>
+              <select
+                disabled={!isOwnerOrAdmin}
+                value={board.team_access}
+                onChange={(e) =>
+                  handleUpdateTeamAccess(e.target.value as AccessLevel)
+                }
+                className="h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e]"
+              >
+                <option value="edit">Can edit</option>
+                <option value="comment">Can comment</option>
+                <option value="view">Can view</option>
+                <option value="none">No access</option>
+              </select>
             </div>
-            <select
-              disabled={!isOwnerOrAdmin}
-              value={board.team_access}
-              onChange={(e) =>
-                handleUpdateTeamAccess(e.target.value as AccessLevel)
-              }
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
-            >
-              <option value="edit">Can edit</option>
-              <option value="comment">Can comment</option>
-              <option value="view">Can view</option>
-              <option value="none">No access</option>
-            </select>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Globe className="w-4 h-4 text-[#656871] shrink-0" strokeWidth={1.7} />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[#1c1c1e]">
+                    Anyone with the link
+                  </p>
+                  <p className="text-[11.5px] text-[#6e6e73] truncate">
+                    Public visitors without an account
+                  </p>
+                </div>
+              </div>
+              <select
+                disabled={!isOwnerOrAdmin}
+                value={board.public_access}
+                onChange={(e) =>
+                  handleUpdatePublicAccess(e.target.value as AccessLevel)
+                }
+                className="h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e]"
+              >
+                <option value="none">No access</option>
+                <option value="view">Can view</option>
+                <option value="comment">Can comment</option>
+                <option value="edit">Can edit</option>
+              </select>
+            </div>
           </div>
 
-          {/* Tier 1: Visitors / Public Link */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <Globe className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">
-                  Visitors (Anyone with the link)
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Akses langsung via link tanpa harus login akun Memo.
-                </p>
+          {/* GitHub README Live SVG */}
+          <div className="pt-3.5 border-t border-[#ecece9] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12.5px] font-medium text-[#1c1c1e]">
+                GitHub README live SVG
+              </span>
+              <div className="inline-flex rounded-[6px] bg-[#f3f3f1] p-0.5 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setSvgDarkTheme(false)}
+                  className={`h-5.5 px-2 rounded-[4px] cursor-pointer ${
+                    !svgDarkTheme
+                      ? "bg-white text-[#1c1c1e] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                      : "text-[#656871]"
+                  }`}
+                >
+                  Light
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSvgDarkTheme(true)}
+                  className={`h-5.5 px-2 rounded-[4px] cursor-pointer ${
+                    svgDarkTheme
+                      ? "bg-white text-[#1c1c1e] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                      : "text-[#656871]"
+                  }`}
+                >
+                  Dark
+                </button>
               </div>
             </div>
-            <select
-              disabled={!isOwnerOrAdmin}
-              value={board.public_access}
-              onChange={(e) =>
-                handleUpdatePublicAccess(e.target.value as AccessLevel)
-              }
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
-            >
-              <option value="none">No access</option>
-              <option value="view">Can view</option>
-              <option value="comment">Can comment</option>
-              <option value="edit">Can edit</option>
-            </select>
+
+            {board.public_access === "none" && (
+              <div className="px-2.5 py-2 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] flex items-center justify-between gap-2 text-[11.5px] text-[#555861]">
+                <span>Set link access to &ldquo;Can view&rdquo; for external SVG embeds.</span>
+                {isOwnerOrAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdatePublicAccess("view")}
+                    className="h-6.5 px-2.5 rounded-[5px] bg-[#1c1c1e] text-white font-medium shrink-0 cursor-pointer"
+                  >
+                    Enable
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                readOnly
+                value={githubReadmeMarkdown}
+                className="flex-1 h-8 px-2.5 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] text-[11px] font-mono text-[#555861] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  void copyTextSafe(githubReadmeMarkdown);
+                  setCopiedReadmeMd(true);
+                  setTimeout(() => setCopiedReadmeMd(false), 2000);
+                }}
+                className="h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                {copiedReadmeMd ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <span>Markdown</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void copyTextSafe(liveSvgUrl);
+                  setCopiedSvgUrl(true);
+                  setTimeout(() => setCopiedSvgUrl(false), 2000);
+                }}
+                className="h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                {copiedSvgUrl ? (
+                  <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                ) : (
+                  <span>.SVG</span>
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Copy Link & Live Embed Buttons */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          {/* Primary Footer Actions */}
+          <div className="pt-3 border-t border-[#ecece9] flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -430,17 +500,17 @@ export default function ShareModal({
                 setCopiedLink(true);
                 setTimeout(() => setCopiedLink(false), 2000);
               }}
-              className="flex-1 py-2.5 px-4 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 h-9 px-4 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {copiedLink ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  Link Board Tersalin!
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Link copied</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  Copy Board Link
+                  <span>Copy board link</span>
                 </>
               )}
             </button>
@@ -452,17 +522,17 @@ export default function ShareModal({
                 setCopiedEmbed(true);
                 setTimeout(() => setCopiedEmbed(false), 2000);
               }}
-              className="py-2.5 px-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 rounded-[8px] border border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#1c1c1e] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               {copiedEmbed ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  Iframe Tersalin
+                  <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Code2 className="w-3.5 h-3.5" />
-                  Copy Live Embed
+                  <Code2 className="w-3.5 h-3.5 text-[#656871]" />
+                  <span>Embed</span>
                 </>
               )}
             </button>

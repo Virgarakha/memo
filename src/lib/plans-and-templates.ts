@@ -30,18 +30,18 @@ export const FREE_ALLOWED_AI_DROP_KINDS = [
   "stickies",
 ] as const;
 
-export function getAiDailyPromptLimit(plan: PlanTier): number | null {
-  if (plan === "business") return null;
-  if (plan === "starter") return STARTER_AI_DAILY_PROMPT_LIMIT;
-  return FREE_AI_DAILY_PROMPT_LIMIT;
+export function getAiDailyPromptLimit(plan?: PlanTier): number | null {
+  void plan;
+  return null;
 }
 
 export function isAiCanvasDropAllowedForPlan(
-  plan: PlanTier,
-  dropKind: string
+  plan?: PlanTier,
+  dropKind?: string
 ): boolean {
-  if (plan === "starter" || plan === "business") return true;
-  return (FREE_ALLOWED_AI_DROP_KINDS as readonly string[]).includes(dropKind);
+  void plan;
+  void dropKind;
+  return true;
 }
 
 export type PlanFeatureKey =
@@ -90,80 +90,25 @@ const FEATURE_MIN_PLAN: Record<PlanFeatureKey, "starter" | "business"> = {
 };
 
 export function canUsePlanFeature(
-  plan: PlanTier,
-  feature: PlanFeatureKey
+  plan?: PlanTier,
+  feature?: PlanFeatureKey
 ): boolean {
-  const minPlan = FEATURE_MIN_PLAN[feature];
-  if (minPlan === "business") {
-    return plan === "business";
-  }
-  return plan === "starter" || plan === "business";
+  void plan;
+  void feature;
+  void FEATURE_MIN_PLAN;
+  return true;
 }
 
 export function formatCategoryToPlanFeature(
-  category: string
+  category?: string
 ): PlanFeatureKey | null {
-  switch (category) {
-    case "prototype":
-      return "prototype";
-    case "flows":
-      return "flows";
-    case "matrix":
-      return "matrix";
-    case "journey":
-      return "journey";
-    case "engage":
-      return "engage";
-    case "talktrack":
-      return "talktrack";
-    default:
-      return null;
-  }
+  void category;
+  return null;
 }
 
-export function getPlanUpgradeReason(feature: PlanFeatureKey): string {
-  switch (feature) {
-    case "prototype":
-      return "Fitur Interactive UI Prototype (Mobile & Web Wireframe) terkunci di Paket Free. Aktifkan Paket Starter atau Business untuk membuat & mengedit Prototype.";
-    case "flows":
-      return "Fitur AI Multi-Step Synthesis Flows terkunci di Paket Free. Aktifkan Paket Starter atau Business untuk menjalankan otomatisasi AI Flows.";
-    case "matrix":
-      return "Format 2x2 Matrix, SWOT & Eisenhower tersedia mulai Paket Starter.";
-    case "journey":
-      return "Format Customer Journey Map tersedia mulai Paket Starter.";
-    case "engage":
-      return "Fitur Live Voting Poll & Dot Voting Sticky tersedia mulai Paket Starter.";
-    case "talktrack":
-      return "Fitur rekaman video/audio walkthrough Talktrack tersedia mulai Paket Starter.";
-    case "private_mode":
-      return "Private Brainstorming Mode (sembunyikan sticky note kolaborator) tersedia mulai Paket Starter.";
-    case "timer":
-      return "Fitur Live Facilitation Timer tersedia mulai Paket Starter.";
-    case "voice_huddle":
-      return "Fitur Live Voice Huddle (panggilan suara WebRTC di board) tersedia mulai Paket Starter.";
-    case "team_screen_share":
-      return "Fitur Live Team Presentation & Share Screen ke rekan tim tersedia mulai Paket Starter.";
-    case "version_restore":
-      return "Pemulihan snapshot Version History tersedia mulai Paket Starter.";
-    case "export_pro":
-      return "Paket Free hanya mendukung Export gambar PNG. Aktifkan Paket Starter atau Business untuk Export dokumen PDF, Vector SVG, & Backup JSON.";
-    case "sell_paid_template":
-      return "Penjualan Template Berbayar di Marketplace tersedia mulai Paket Starter (komisi kreator 100%). Di Paket Free Anda tetap dapat mempublikasikan Template Gratis.";
-    case "unlimited_spaces":
-      return "Paket Free dibatasi maksimal 1 Project Space & 3 Editable Boards. Aktifkan Paket Starter atau Business untuk Unlimited Spaces & Boards.";
-    case "app_connectors":
-      return "Integrasi plugin AI Sidekick (/drive, /notion, /slack, /gmail) tersedia mulai Paket Starter.";
-    case "ai_structured_generation":
-      return "AI Sidekick di Paket Free hanya mendukung tanya-jawab, edit teks dasar, & maks. 4 sticky notes. Pembuatan otomatis Flowchart, Slide Deck, PRD/Doc, Table, Kanban, Timeline, Matrix & Prototype tersedia mulai Paket Starter.";
-    case "ai_personas":
-      return "Mode Persona Spesialis AI (Product Leader, UX Researcher, System Architect) tersedia mulai Paket Starter. Paket Free menggunakan General Sidekick.";
-    case "ai_voice_input":
-      return "Fitur dikte suara (Voice-to-Prompt) pada AI Sidekick tersedia mulai Paket Starter.";
-    case "ai_multi_thread":
-      return "Paket Free dibatasi 1 thread percakapan AI aktif. Multi-thread riwayat chat AI tersedia mulai Paket Starter.";
-    case "ai_daily_quota":
-      return `Kuota AI Sidekick Paket Free (${FREE_AI_DAILY_PROMPT_LIMIT} prompt/hari) telah habis untuk hari ini. Paket Starter menyediakan ${STARTER_AI_DAILY_PROMPT_LIMIT} prompt/hari & Business Unlimited.`;
-  }
+export function getPlanUpgradeReason(feature?: PlanFeatureKey): string {
+  void feature;
+  return "Memo adalah proyek Open Source — seluruh fitur terbuka penuh tanpa batasan paket.";
 }
 
 export const PLAN_CATALOG: PlanDefinition[] = [
@@ -384,6 +329,10 @@ export function cloneTemplateWidgetsForBoard(
     }
     if (nextStyle.nextFrameId) {
       nextStyle.nextFrameId = idMap.get(nextStyle.nextFrameId) ?? null;
+    }
+    if (nextStyle.prototypeTargetFrameId) {
+      nextStyle.prototypeTargetFrameId =
+        idMap.get(nextStyle.prototypeTargetFrameId) ?? null;
     }
     if (w.type === "connector") {
       if (typeof nextStyle.endX === "number") {
@@ -619,8 +568,8 @@ export function parsePortableTemplateJson(
       typeof parsed.category === "string" && parsed.category.trim()
         ? parsed.category
         : "Workflow",
-    isPaid: Boolean(parsed.isPaid),
-    priceIdr: typeof parsed.priceIdr === "number" ? parsed.priceIdr : 0,
+    isPaid: false,
+    priceIdr: 0,
     creatorName:
       typeof parsed.creatorName === "string" && parsed.creatorName.trim()
         ? parsed.creatorName

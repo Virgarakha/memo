@@ -8,33 +8,13 @@ import {
   uploadPdfForBoardEmbed,
   type ParsedRichEmbed,
 } from "@/lib/embed-utils";
-import {
-  Code2,
-  FileText,
-  Globe,
-  Layers,
-  Loader2,
-  Upload,
-  Video,
-  X,
-} from "lucide-react";
+import { Loader2, Upload, X } from "lucide-react";
 
 interface EmbedInsertModalProps {
   boardId: string;
   onInsertEmbed: (embed: ParsedRichEmbed) => void;
   onClose: () => void;
 }
-
-const SAMPLE_EMBEDS = [
-  {
-    label: "YouTube Demo",
-    url: "https://www.youtube.com/watch?v=M7lc1UVf-VE",
-  },
-  {
-    label: "Google Maps Jakarta",
-    url: "https://www.google.com/maps?q=Monas+Jakarta",
-  },
-];
 
 export default function EmbedInsertModal({
   boardId,
@@ -53,7 +33,7 @@ export default function EmbedInsertModal({
     const parsed = parseRichEmbedUrl(urlInput);
     if (!parsed) {
       setErrorMsg(
-        "Masukkan URL yang valid (contoh: https://youtube.com/watch?v=..., link Figma, Loom, Google Maps, atau PDF)."
+        "Enter a valid URL (YouTube, Figma, Loom, Google Docs/Maps, or PDF)."
       );
       return;
     }
@@ -65,8 +45,11 @@ export default function EmbedInsertModal({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      setErrorMsg("Pilih file berformat .pdf.");
+    if (
+      file.type !== "application/pdf" &&
+      !file.name.toLowerCase().endsWith(".pdf")
+    ) {
+      setErrorMsg("Select a .pdf file.");
       return;
     }
 
@@ -78,7 +61,7 @@ export default function EmbedInsertModal({
       onClose();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mengunggah dokumen PDF."
+        err instanceof Error ? err.message : "Failed to upload PDF document."
       );
     } finally {
       setUploadingPdf(false);
@@ -90,69 +73,44 @@ export default function EmbedInsertModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+      transition={{ duration: 0.14 }}
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-[#050038]/40 backdrop-blur-[2px] flex items-center justify-center p-4 select-text"
+      className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4 select-text"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        transition={{ type: "spring", stiffness: 460, damping: 30 }}
+        exit={{ opacity: 0, scale: 0.98, y: 6 }}
+        transition={{ duration: 0.15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-[22px] bg-white border border-[#e6e6e2] shadow-[0_24px_64px_rgba(5,0,56,0.24)] p-6 space-y-4"
+        className="w-full max-w-[440px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] overflow-hidden"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#eef2ff] text-[#4262ff] text-[11px] font-bold mb-1">
-              <Code2 className="w-3.5 h-3.5" />
-              Rich Media & Document Embed
-            </span>
-            <h3 className="text-lg font-bold text-[#050038]">
-              Sematkan YouTube, Figma, Maps, atau PDF
-            </h3>
-            <p className="text-xs text-[#656b81] mt-0.5">
-              Putar video, interaksi dengan prototipe Figma, atau baca halaman PDF langsung di atas kanvas board.
-            </p>
-          </div>
+        <div className="px-5 py-3.5 border-b border-[#ecece9] flex items-center justify-between gap-3">
+          <h3 className="text-[15px] font-semibold text-[#1c1c1e]">
+            Embed media or PDF
+          </h3>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-[#f2f2f0] flex items-center justify-center text-[#4a4d57] cursor-pointer"
+            className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#656871] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Supported badges */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#4a4d57]">
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#f6f6f4] font-medium">
-            <Video className="w-3.5 h-3.5 text-rose-600" /> YouTube & Loom
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#f6f6f4] font-medium">
-            <Layers className="w-3.5 h-3.5 text-violet-600" /> Figma Design
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#f6f6f4] font-medium">
-            <FileText className="w-3.5 h-3.5 text-amber-600" /> PDF Multi-Halaman
-          </span>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#f6f6f4] font-medium">
-            <Globe className="w-3.5 h-3.5 text-sky-600" /> Google Docs & Maps
-          </span>
-        </div>
+        <form onSubmit={handleSubmitUrl} className="p-5 space-y-3.5">
+          {errorMsg && (
+            <div className="p-2.5 rounded-[7px] bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {errorMsg}
+            </div>
+          )}
 
-        {errorMsg && (
-          <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-            {errorMsg}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmitUrl} className="space-y-3">
           <div>
-            <label className="block text-xs font-bold text-[#050038] mb-1">
-              URL Media / Dokumen
+            <label className="block text-[12px] font-medium text-[#3a3a3c] mb-1">
+              URL
             </label>
             <input
               type="url"
@@ -160,23 +118,12 @@ export default function EmbedInsertModal({
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               onKeyDown={(e) => e.stopPropagation()}
-              placeholder="https://www.youtube.com/watch?v=... atau https://www.figma.com/file/..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#dce0ea] text-xs text-[#1c1c1e] focus:outline-none focus:border-[#4262ff]"
+              placeholder="https://figma.com/file/... or https://youtube.com/..."
+              className="w-full h-8.5 px-3 rounded-[7px] border border-[#dcdcd8] text-xs text-[#1c1c1e] focus:outline-none focus:border-[#4262ff]"
             />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-[#787b86]">Coba contoh cepat:</span>
-            {SAMPLE_EMBEDS.map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                onClick={() => setUrlInput(s.url)}
-                className="px-2 py-0.5 rounded-md bg-[#eef2ff] hover:bg-[#dfe7ff] text-[#4262ff] font-semibold cursor-pointer"
-              >
-                {s.label}
-              </button>
-            ))}
+            <p className="text-[11px] text-[#6e6e73] mt-1">
+              Supports Figma, YouTube, Loom, Google Docs, Google Maps, and PDF links.
+            </p>
           </div>
 
           <input
@@ -187,35 +134,35 @@ export default function EmbedInsertModal({
             onChange={(e) => void handlePdfFileChange(e)}
           />
 
-          <div className="pt-2 border-t border-[#ecece8] flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-2 border-t border-[#ecece9] flex items-center justify-between gap-2">
             <button
               type="button"
               disabled={uploadingPdf}
               onClick={() => pdfInputRef.current?.click()}
-              className="py-2 px-3.5 rounded-xl border border-[#dce0ea] bg-white hover:bg-[#f5f6fa] text-xs font-semibold text-[#1c1c1e] inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-[7px] border border-[#dcdcd8] bg-white hover:bg-[#f5f5f3] text-xs font-medium text-[#1c1c1e] inline-flex items-center gap-1.5 cursor-pointer"
             >
               {uploadingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4262ff]" />
               ) : (
-                <Upload className="w-3.5 h-3.5 text-[#4262ff]" />
+                <Upload className="w-3.5 h-3.5 text-[#656871]" />
               )}
-              <span>Upload File PDF (.pdf)</span>
+              <span>Upload PDF</span>
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="py-2 px-3.5 rounded-xl text-xs font-semibold text-[#656b81] hover:bg-[#f2f2f0] cursor-pointer"
+                className="h-8 px-3 rounded-[7px] text-xs font-medium text-[#555861] hover:bg-[#f3f3f1] cursor-pointer"
               >
-                Batal
+                Cancel
               </button>
               <button
                 type="submit"
                 disabled={!urlInput.trim() || uploadingPdf}
-                className="py-2 px-4 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                className="h-8 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
               >
-                Sematkan ke Kanvas →
+                Insert
               </button>
             </div>
           </div>

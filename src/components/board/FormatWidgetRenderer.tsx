@@ -1,18 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import type { CanvasWidget, PlanTier, WidgetStyle } from "@/types/memo";
-import {
-  canUsePlanFeature,
-  type PlanFeatureKey,
-} from "@/lib/plans-and-templates";
+import MiroDiagramCardWidget, {
+  type DiagramFocusLaunchMode,
+} from "@/components/board/MiroDiagramCardWidget";
+import MiroTableViewWidget from "@/components/board/MiroTableViewWidget";
+import CodeBlockWidget from "@/components/board/CodeBlockWidget";
+import type { CanvasWidget, WidgetStyle } from "@/types/memo";
 import { generateUuid } from "@/lib/id";
 import {
   ArrowLeft,
   ArrowRight,
   CheckSquare,
   Columns3,
-  Crown,
   ExternalLink,
   FileText,
   GitCompareArrows,
@@ -28,7 +28,6 @@ import {
   Smartphone,
   Sparkles,
   Square,
-  Table2,
   Trash2,
   Video,
   Vote,
@@ -38,8 +37,6 @@ import {
 interface FormatWidgetRendererProps {
   widget: CanvasWidget;
   canEdit: boolean;
-  teamPlan?: PlanTier;
-  onRequireUpgrade?: (feature: PlanFeatureKey) => void;
   isSelected: boolean;
   peerSelectionColor?: string;
   isPlayingTalktrack?: boolean;
@@ -50,35 +47,13 @@ interface FormatWidgetRendererProps {
   ) => void;
   onRunFlowNode: (flowWidget: CanvasWidget) => void;
   onTogglePlayTalktrack: (talktrackWidget: CanvasWidget) => void;
+  onOpenDiagramFocus?: (
+    widgetId: string,
+    launchMode: DiagramFocusLaunchMode
+  ) => void;
+  onGenerateErdFromCode?: (widget: CanvasWidget, code: string) => void;
   renderResizeHandle: () => React.ReactNode;
   renderAnchors: () => React.ReactNode;
-}
-
-const STATUS_CYCLE = ["Todo", "In Progress", "Blocked", "Done"];
-const PRIORITY_CYCLE = ["Low", "Medium", "High"];
-
-function statusBadgeClass(val: string): string {
-  switch (val) {
-    case "Done":
-      return "bg-emerald-100 text-emerald-800 border-emerald-200";
-    case "In Progress":
-      return "bg-blue-100 text-blue-800 border-blue-200";
-    case "Blocked":
-      return "bg-rose-100 text-rose-800 border-rose-200";
-    default:
-      return "bg-slate-100 text-slate-700 border-slate-200";
-  }
-}
-
-function priorityBadgeClass(val: string): string {
-  switch (val) {
-    case "High":
-      return "bg-rose-100 text-rose-800 border-rose-200";
-    case "Medium":
-      return "bg-amber-100 text-amber-900 border-amber-200";
-    default:
-      return "bg-slate-100 text-slate-600 border-slate-200";
-  }
 }
 
 function stopCanvasEvents(e: React.SyntheticEvent) {
@@ -88,8 +63,6 @@ function stopCanvasEvents(e: React.SyntheticEvent) {
 export default function FormatWidgetRenderer({
   widget,
   canEdit,
-  teamPlan = "free",
-  onRequireUpgrade,
   isSelected,
   peerSelectionColor,
   isPlayingTalktrack,
@@ -97,6 +70,8 @@ export default function FormatWidgetRenderer({
   onUpdateWidget,
   onRunFlowNode,
   onTogglePlayTalktrack,
+  onOpenDiagramFocus,
+  onGenerateErdFromCode,
   renderResizeHandle,
   renderAnchors,
 }: FormatWidgetRendererProps) {
@@ -161,250 +136,39 @@ export default function FormatWidgetRenderer({
   }
 
   // ==========================================================================
-  // 1. TABLE FORMAT
+  // 0. DIAGRAM FORMAT (Authentic Miro "Diagram" Card & Focus Mode Launcher)
+  // ==========================================================================
+  if (widget.type === "diagram") {
+    return (
+      <MiroDiagramCardWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        onOpenDiagramFocus={onOpenDiagramFocus}
+        renderResizeHandle={renderResizeHandle}
+        renderAnchors={renderAnchors}
+      />
+    );
+  }
+
+  // ==========================================================================
+  // 1. TABLE FORMAT (Authentic Miro "Table view" Experience)
   // ==========================================================================
   if (widget.type === "table") {
-    const data = widget.style.tableData ?? {
-      columns: [
-        { id: "c1", name: "Item", kind: "text" as const },
-        { id: "c2", name: "Status", kind: "status" as const },
-      ],
-      rows: [{ id: "r1", c1: "Tugas 1", c2: "Todo" }],
-    };
-
-    const addRow = () => {
-      const emptyRow: Record<string, string> = { id: generateUuid() };
-      data.columns.forEach((c) => {
-        emptyRow[c.id] =
-          c.kind === "status"
-            ? "Todo"
-            : c.kind === "priority"
-              ? "Medium"
-              : "";
-      });
-      onUpdateWidget(widget.id, {
-        height: Math.max(widget.height, 130 + (data.rows.length + 1) * 44),
-        style: {
-          ...widget.style,
-          tableData: { ...data, rows: [...data.rows, emptyRow] },
-        },
-      });
-    };
-
-    const addColumn = () => {
-      const colId = `c${Date.now().toString(36)}`;
-      onUpdateWidget(widget.id, {
-        width: widget.width + 130,
-        style: {
-          ...widget.style,
-          tableData: {
-            columns: [
-              ...data.columns,
-              { id: colId, name: "New Column", kind: "text" },
-            ],
-            rows: data.rows.map((r) => ({ ...r, [colId]: "" })),
-          },
-        },
-      });
-    };
-
     return (
-      <div
-        onPointerDown={(e) => onPointerDownHeader(e, widget)}
-        style={{
-          left: widget.x,
-          top: widget.y,
-          width: widget.width,
-          minHeight: widget.height,
-          outline: outlineStyle,
-        }}
-        className="absolute rounded-2xl bg-white shadow-lg flex flex-col"
-      >
-        {renderCardHeader(
-          Table2,
-          "bg-emerald-100",
-          "text-emerald-700",
-          "Table",
-          editable && (
-            <div
-              onPointerDown={stopCanvasEvents}
-              className="flex items-center gap-1"
-            >
-              <button
-                type="button"
-                onClick={addRow}
-                className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold cursor-pointer"
-              >
-                + Row
-              </button>
-              <button
-                type="button"
-                onClick={addColumn}
-                className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer"
-              >
-                + Col
-              </button>
-            </div>
-          )
-        )}
-
-        <div
-          onPointerDown={stopCanvasEvents}
-          className="p-2.5 overflow-x-auto flex-1"
-        >
-          <table className="w-full border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-[11px] text-slate-500">
-                {data.columns.map((col) => (
-                  <th key={col.id} className="py-1.5 px-2 font-semibold">
-                    {editable ? (
-                      <input
-                        type="text"
-                        value={col.name}
-                        onKeyDown={stopCanvasEvents}
-                        onChange={(e) => {
-                          const nextCols = data.columns.map((c) =>
-                            c.id === col.id ? { ...c, name: e.target.value } : c
-                          );
-                          onUpdateWidget(widget.id, {
-                            style: {
-                              ...widget.style,
-                              tableData: { ...data, columns: nextCols },
-                            },
-                          });
-                        }}
-                        className="w-full bg-transparent font-bold text-slate-700 focus:outline-none focus:bg-slate-50 rounded px-1 select-text"
-                      />
-                    ) : (
-                      col.name
-                    )}
-                  </th>
-                ))}
-                {editable && <th className="w-6" />}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.rows.map((row, rIdx) => (
-                <tr key={row.id || rIdx} className="group hover:bg-slate-50/70">
-                  {data.columns.map((col) => {
-                    const cellVal = row[col.id] ?? "";
-                    if (col.kind === "status") {
-                      return (
-                        <td key={col.id} className="py-2 px-2">
-                          <button
-                            type="button"
-                            disabled={!editable}
-                            onClick={() => {
-                              const nextVal =
-                                STATUS_CYCLE[
-                                  (STATUS_CYCLE.indexOf(cellVal) + 1) %
-                                    STATUS_CYCLE.length
-                                ];
-                              const nextRows = data.rows.map((r, i) =>
-                                i === rIdx ? { ...r, [col.id]: nextVal } : r
-                              );
-                              onUpdateWidget(widget.id, {
-                                style: {
-                                  ...widget.style,
-                                  tableData: { ...data, rows: nextRows },
-                                },
-                              });
-                            }}
-                            className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${statusBadgeClass(cellVal)}`}
-                          >
-                            {cellVal || "Todo"}
-                          </button>
-                        </td>
-                      );
-                    }
-                    if (col.kind === "priority") {
-                      return (
-                        <td key={col.id} className="py-2 px-2">
-                          <button
-                            type="button"
-                            disabled={!editable}
-                            onClick={() => {
-                              const nextVal =
-                                PRIORITY_CYCLE[
-                                  (PRIORITY_CYCLE.indexOf(cellVal) + 1) %
-                                    PRIORITY_CYCLE.length
-                                ];
-                              const nextRows = data.rows.map((r, i) =>
-                                i === rIdx ? { ...r, [col.id]: nextVal } : r
-                              );
-                              onUpdateWidget(widget.id, {
-                                style: {
-                                  ...widget.style,
-                                  tableData: { ...data, rows: nextRows },
-                                },
-                              });
-                            }}
-                            className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${priorityBadgeClass(cellVal)}`}
-                          >
-                            {cellVal || "Medium"}
-                          </button>
-                        </td>
-                      );
-                    }
-                    return (
-                      <td key={col.id} className="py-1.5 px-2">
-                        {editable ? (
-                          <input
-                            type="text"
-                            value={cellVal}
-                            placeholder="Ketik..."
-                            onKeyDown={stopCanvasEvents}
-                            onChange={(e) => {
-                              const nextRows = data.rows.map((r, i) =>
-                                i === rIdx
-                                  ? { ...r, [col.id]: e.target.value }
-                                  : r
-                              );
-                              onUpdateWidget(widget.id, {
-                                style: {
-                                  ...widget.style,
-                                  tableData: { ...data, rows: nextRows },
-                                },
-                              });
-                            }}
-                            className="w-full bg-transparent text-slate-800 py-0.5 px-1 rounded focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 select-text"
-                          />
-                        ) : (
-                          <span className="text-slate-800">{cellVal}</span>
-                        )}
-                      </td>
-                    );
-                  })}
-                  {editable && (
-                    <td className="py-1.5 pr-1 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextRows = data.rows.filter(
-                            (_, i) => i !== rIdx
-                          );
-                          onUpdateWidget(widget.id, {
-                            style: {
-                              ...widget.style,
-                              tableData: { ...data, rows: nextRows },
-                            },
-                          });
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {renderAnchors()}
-        {renderResizeHandle()}
-      </div>
+      <MiroTableViewWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        renderResizeHandle={renderResizeHandle}
+        renderAnchors={renderAnchors}
+      />
     );
   }
 
@@ -863,8 +627,7 @@ export default function FormatWidgetRenderer({
     };
     const screenIdx = Math.min(data.screens.length - 1, data.activeScreen || 0);
     const screen = data.screens[screenIdx] ?? data.screens[0];
-    const prototypeLockedOnPlan = !canUsePlanFeature(teamPlan, "prototype");
-    const canEditPrototype = editable && !prototypeLockedOnPlan;
+    const canEditPrototype = editable;
 
     return (
       <div
@@ -883,23 +646,6 @@ export default function FormatWidgetRenderer({
           "bg-violet-100",
           "text-violet-700",
           "Prototype"
-        )}
-
-        {editable && prototypeLockedOnPlan && (
-          <button
-            type="button"
-            onPointerDown={stopCanvasEvents}
-            onClick={() => onRequireUpgrade?.("prototype")}
-            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border-b border-amber-200 flex items-center justify-between gap-2 text-[10.5px] font-bold text-amber-900 transition cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-1 truncate">
-              <Crown className="w-3 h-3 text-amber-600 shrink-0" />
-              <span>Edit Prototype terkunci di Paket Free</span>
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-[#050038] text-[#ffd02f] text-[9.5px] shrink-0">
-              Upgrade
-            </span>
-          </button>
         )}
 
         {/* Screen Tabs */}
@@ -932,10 +678,6 @@ export default function FormatWidgetRenderer({
             <button
               type="button"
               onClick={() => {
-                if (prototypeLockedOnPlan) {
-                  onRequireUpgrade?.("prototype");
-                  return;
-                }
                 const nextScreens = [
                   ...data.screens,
                   {
@@ -1672,13 +1414,6 @@ export default function FormatWidgetRenderer({
                   | "table"
                   | "doc"
                   | "prototype";
-                if (
-                  nextFmt === "prototype" &&
-                  !canUsePlanFeature(teamPlan, "prototype")
-                ) {
-                  onRequireUpgrade?.("prototype");
-                  return;
-                }
                 onUpdateWidget(widget.id, {
                   style: {
                     ...widget.style,
@@ -1693,11 +1428,7 @@ export default function FormatWidgetRenderer({
             >
               <option value="table">Table</option>
               <option value="doc">Doc (PRD)</option>
-              <option value="prototype">
-                {canUsePlanFeature(teamPlan, "prototype")
-                  ? "UI Prototype"
-                  : "UI Prototype (PRO)"}
-              </option>
+              <option value="prototype">UI Prototype</option>
             </select>
           </div>
 
@@ -1862,6 +1593,22 @@ export default function FormatWidgetRenderer({
         {renderAnchors()}
         {renderResizeHandle()}
       </div>
+    );
+  }
+
+  // 11. DEVELOPER CODE BLOCK & SQL -> ERD
+  if (widget.type === "code") {
+    return (
+      <CodeBlockWidget
+        widget={widget}
+        editable={editable}
+        outlineStyle={outlineStyle}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        onGenerateErdFromCode={onGenerateErdFromCode}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
     );
   }
 

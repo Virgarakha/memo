@@ -1,9 +1,16 @@
 import type { CanvasWidget, WidgetStyle } from "@/types/memo";
+import {
+  createEmptyDiagramData,
+  DEFAULT_STARTER_MERMAID,
+  parseMermaidToDiagram,
+} from "@/lib/diagram-engine";
+import { DEFAULT_CODE_SNIPPET } from "@/components/board/CodeBlockWidget";
 import { generateUuid } from "@/lib/id";
 
 export type FormatCategoryKey =
   | "prototype"
   | "diagram"
+  | "code"
   | "table"
   | "timeline"
   | "kanban"
@@ -209,40 +216,32 @@ export function buildFormatPreset(
       ];
     }
 
-    // Default: Simple table
+    // Default: Miro "Table view" (Title | Text | Text with 5 clean rows)
     return [
       makeWidget(ctx, {
         parent_frame_id: null,
         type: "table",
         x,
         y,
-        width: 620,
-        height: 280,
+        width: 780,
+        height: 416,
         z_index: z + 1,
-        content: "Simple Table",
+        content: "Table view",
         style: {
           fill: "#ffffff",
           stroke: "#16a34a",
           tableData: {
             columns: [
-              { id: "c1", name: "Item", kind: "text" },
-              { id: "c2", name: "Notes", kind: "text" },
-              { id: "c3", name: "Status", kind: "status" },
+              { id: "c1", name: "Title", kind: "text" },
+              { id: "c2", name: "Text", kind: "text" },
+              { id: "c3", name: "Text", kind: "text" },
             ],
-            rows: [
-              {
-                id: generateUuid(),
-                c1: "Baris Pertama",
-                c2: "Klik sel untuk mengetik",
-                c3: "In Progress",
-              },
-              {
-                id: generateUuid(),
-                c1: "Baris Kedua",
-                c2: "Klik badge status untuk mengubah",
-                c3: "Todo",
-              },
-            ],
+            rows: Array.from({ length: 5 }, () => ({
+              id: generateUuid(),
+              c1: "",
+              c2: "",
+              c3: "",
+            })),
           },
         },
       }),
@@ -623,141 +622,35 @@ export function buildFormatPreset(
     ];
   }
 
-  // 8. DIAGRAM
+  // 8. DIAGRAM (Miro Diagram Container with Quick-Start Options & Focus Editor)
   if (category === "diagram") {
-    const n1 = generateUuid();
-    const n2 = generateUuid();
-    const n3 = generateUuid();
-    const n4 = generateUuid();
+    const prefilled = presetKey === "flowchart_sample";
+    const diagramData = prefilled
+      ? (() => {
+          const parsed = parseMermaidToDiagram(DEFAULT_STARTER_MERMAID);
+          return {
+            direction: parsed.direction,
+            mermaidCode: DEFAULT_STARTER_MERMAID,
+            nodes: parsed.nodes,
+            edges: parsed.edges,
+          };
+        })()
+      : createEmptyDiagramData();
+
     return [
       makeWidget(ctx, {
-        id: n1,
         parent_frame_id: null,
-        type: "shape",
+        type: "diagram",
         x,
-        y: y + 90,
-        width: 170,
-        height: 76,
-        z_index: z + 1,
-        content: "User Trigger",
-        style: {
-          variant: "pill",
-          fill: "#ffedd5",
-          stroke: "#ea580c",
-          strokeWidth: 2,
-          textColor: "#7c2d12",
-          fontSize: 14,
-        },
-      }),
-      makeWidget(ctx, {
-        id: n2,
-        parent_frame_id: null,
-        type: "shape",
-        x: x + 250,
-        y: y + 68,
-        width: 175,
-        height: 120,
-        z_index: z + 2,
-        content: "Validasi & Routing",
-        style: {
-          variant: "diamond",
-          fill: "#fef3c7",
-          stroke: "#d97706",
-          strokeWidth: 2,
-          textColor: "#78350f",
-          fontSize: 13,
-        },
-      }),
-      makeWidget(ctx, {
-        id: n3,
-        parent_frame_id: null,
-        type: "shape",
-        x: x + 510,
         y,
-        width: 190,
-        height: 84,
-        z_index: z + 3,
-        content: "Proses Sukses ✓",
+        width: 840,
+        height: 470,
+        z_index: z + 1,
+        content: "Diagram",
         style: {
-          variant: "rounded",
-          fill: "#dcfce7",
-          stroke: "#16a34a",
-          strokeWidth: 2,
-          textColor: "#14532d",
-          fontSize: 14,
-        },
-      }),
-      makeWidget(ctx, {
-        id: n4,
-        parent_frame_id: null,
-        type: "shape",
-        x: x + 510,
-        y: y + 165,
-        width: 190,
-        height: 84,
-        z_index: z + 4,
-        content: "Fallback & Retry",
-        style: {
-          variant: "rounded",
-          fill: "#fee2e2",
-          stroke: "#dc2626",
-          strokeWidth: 2,
-          textColor: "#7f1d1d",
-          fontSize: 14,
-        },
-      }),
-      makeWidget(ctx, {
-        parent_frame_id: null,
-        type: "connector",
-        x: x + 170,
-        y: y + 128,
-        width: 80,
-        height: 10,
-        z_index: z + 5,
-        content: "",
-        style: {
-          fromId: n1,
-          toId: n2,
-          stroke: "#ea580c",
-          strokeWidth: 2.5,
-          routing: "elbow",
-          endArrow: true,
-        },
-      }),
-      makeWidget(ctx, {
-        parent_frame_id: null,
-        type: "connector",
-        x: x + 425,
-        y: y + 90,
-        width: 85,
-        height: 10,
-        z_index: z + 6,
-        content: "Valid",
-        style: {
-          fromId: n2,
-          toId: n3,
-          stroke: "#16a34a",
-          strokeWidth: 2.5,
-          routing: "elbow",
-          endArrow: true,
-        },
-      }),
-      makeWidget(ctx, {
-        parent_frame_id: null,
-        type: "connector",
-        x: x + 425,
-        y: y + 170,
-        width: 85,
-        height: 10,
-        z_index: z + 7,
-        content: "Error",
-        style: {
-          fromId: n2,
-          toId: n4,
-          stroke: "#dc2626",
-          strokeWidth: 2.5,
-          routing: "elbow",
-          endArrow: true,
+          fill: "#ffffff",
+          stroke: "#d97706",
+          diagramData,
         },
       }),
     ];
@@ -1000,6 +893,36 @@ export function buildFormatPreset(
           strokeWidth: 2.5,
           routing: "curved",
           endArrow: true,
+        },
+      }),
+    ];
+  }
+
+  // 12. DEVELOPER CODE BLOCK & SQL -> ERD SCHEMA
+  if (category === "code") {
+    const isTs = presetKey === "typescript";
+    const isPy = presetKey === "python";
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "code",
+        x,
+        y,
+        width: 520,
+        height: 340,
+        z_index: z + 1,
+        content: isTs ? "api-handler.ts" : isPy ? "pipeline.py" : "schema.sql",
+        style: {
+          codeData: {
+            language: isTs ? "typescript" : isPy ? "python" : "sql",
+            theme: "dark",
+            showLineNumbers: true,
+            code: isTs
+              ? `export async function syncBoardWidgets(boardId: string) {\n  const res = await fetch(\`/api/boards/\${boardId}/svg\`);\n  if (!res.ok) throw new Error("Sync failed");\n  return await res.text();\n}`
+              : isPy
+                ? `def cluster_sticky_notes(notes: list[str]) -> dict[str, list[str]]:\n    clusters: dict[str, list[str]] = {}\n    for note in notes:\n        key = note.split()[0].lower() if note else "general"\n        clusters.setdefault(key, []).append(note)\n    return clusters`
+                : DEFAULT_CODE_SNIPPET,
+          },
         },
       }),
     ];

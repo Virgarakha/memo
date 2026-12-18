@@ -1,3 +1,4 @@
+import { buildDiagramDataFromAiFlowchart } from "@/lib/diagram-engine";
 import { generateUuid } from "@/lib/id";
 import type { CanvasWidget } from "@/types/memo";
 
@@ -131,6 +132,10 @@ export interface SidekickChatMessage {
   attachedApp?: {
     connectorId: "gdrive" | "notion" | "slack" | "gmail";
     label: string;
+  } | null;
+  attachedImage?: {
+    name: string;
+    previewDataUrl: string;
   } | null;
   followUpSuggestions?: string[];
   canvasDrop?: SidekickCanvasDrop | null;
@@ -762,157 +767,30 @@ export function buildWidgetsFromSidekickDrop(
     return [frame, ...stickies];
   }
 
-  // 2. FLOWCHART / ARCHITECTURE DIAGRAM (VERTICAL MIRO FLOWCHART + BRANCHING)
+  // 2. FLOWCHART / ARCHITECTURE DIAGRAM (AUTHENTIC MIRO DIAGRAM CONTAINER + LIVE MERMAID CODE)
   if (
     drop.kind === "flowchart" &&
     drop.flowchart &&
     drop.flowchart.nodes.length > 0
   ) {
-    const nodes = drop.flowchart.nodes.slice(0, 14);
-    const edges =
-      drop.flowchart.edges && drop.flowchart.edges.length > 0
-        ? drop.flowchart.edges
-        : nodes.slice(0, -1).map((n, i) => ({
-            from: n.id,
-            to: nodes[i + 1].id,
-            label: "",
-          }));
-
-    // Assign vertical depth (BFS from first node) + horizontal column for decision branches
-    const adj = new Map<string, string[]>();
-    nodes.forEach((n) => adj.set(n.id, []));
-    edges.forEach((e) => {
-      if (adj.has(e.from) && adj.has(e.to)) {
-        adj.get(e.from)!.push(e.to);
-      }
-    });
-
-    const depthById = new Map<string, number>();
-    const colById = new Map<string, number>();
-    const occupied = new Set<string>();
-
-    const queue: string[] = [nodes[0].id];
-    depthById.set(nodes[0].id, 0);
-    colById.set(nodes[0].id, 0);
-    occupied.add("0:0");
-
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      const currDepth = depthById.get(curr) ?? 0;
-      const children = adj.get(curr) ?? [];
-      children.forEach((childId, cIdx) => {
-        if (depthById.has(childId)) return;
-        const targetDepth = currDepth + 1;
-        let targetCol = cIdx === 0 ? 0 : cIdx;
-        while (occupied.has(`${targetDepth}:${targetCol}`)) {
-          targetCol++;
-        }
-        depthById.set(childId, targetDepth);
-        colById.set(childId, targetCol);
-        occupied.add(`${targetDepth}:${targetCol}`);
-        queue.push(childId);
-      });
-    }
-
-    // Place any disconnected nodes sequentially at bottom of spine
-    let maxDepth = 0;
-    depthById.forEach((d) => {
-      if (d > maxDepth) maxDepth = d;
-    });
-    for (const n of nodes) {
-      if (!depthById.has(n.id)) {
-        maxDepth += 1;
-        depthById.set(n.id, maxDepth);
-        colById.set(n.id, 0);
-      }
-    }
-
-    const nodeW = 220;
-    const nodeH = 88;
-    const stepX = 310;
-    const stepY = 154;
-
-    const nodeIdMap = new Map<string, CanvasWidget>();
-    const shapeWidgets: CanvasWidget[] = nodes.map((nd, idx) => {
-      const row = depthById.get(nd.id) ?? idx;
-      const col = colById.get(nd.id) ?? 0;
-      const isTerminal = idx === 0 || idx === nodes.length - 1;
-      const variant =
-        nd.variant || (isTerminal ? "pill" : "rounded");
-
-      const fill =
-        nd.color && /^#[0-9a-fA-F]{6}$/.test(nd.color)
-          ? nd.color
-          : variant === "diamond"
-            ? "#bae6fd"
-            : variant === "pill" || variant === "circle"
-              ? "#d5f692"
-              : "#fff3a1";
-      const stroke =
-        variant === "diamond"
-          ? "#0284c7"
-          : variant === "pill" || variant === "circle"
-            ? "#16a34a"
-            : "#eab308";
-
-      const w = variant === "diamond" ? 230 : nodeW;
-      const h = variant === "diamond" ? 118 : nodeH;
-      const centerX = originX + 140 + col * stepX;
-      const centerY = originY + 70 + row * stepY;
-
-      const shape = mk({
+    const diagramData = buildDiagramDataFromAiFlowchart(drop.flowchart);
+    return [
+      mk({
         parent_frame_id: null,
-        type: "shape",
-        x: centerX - w / 2,
-        y: centerY - h / 2,
-        width: w,
-        height: h,
+        type: "diagram",
+        x: originX,
+        y: originY,
+        width: 820,
+        height: 540,
         z_index: z++,
-        content: nd.label,
+        content: drop.flowchart.title || drop.summaryTitle || "Diagram",
         style: {
-          variant,
-          fill,
-          stroke,
-          strokeWidth: 2,
-          textColor: "#1c1c1e",
-          fontSize: 13,
+          fill: "#ffffff",
+          stroke: "#d97706",
+          diagramData,
         },
-      });
-      nodeIdMap.set(nd.id, shape);
-      return shape;
-    });
-
-    const connectorWidgets: CanvasWidget[] = [];
-    for (const edge of edges) {
-      const src = nodeIdMap.get(edge.from);
-      const dst = nodeIdMap.get(edge.to);
-      if (!src || !dst || src.id === dst.id) continue;
-      const isLoopOrSide = src.x !== dst.x || dst.y < src.y;
-      connectorWidgets.push(
-        mk({
-          parent_frame_id: null,
-          type: "connector",
-          x: src.x + src.width / 2,
-          y: src.y + src.height / 2,
-          width: 20,
-          height: 20,
-          z_index: z++,
-          content: edge.label || "",
-          style: {
-            fromId: src.id,
-            toId: dst.id,
-            endX: dst.x + dst.width / 2,
-            endY: dst.y + dst.height / 2,
-            stroke: "#475569",
-            strokeWidth: 2,
-            routing: isLoopOrSide ? "elbow" : "straight",
-            endArrow: true,
-          },
-        })
-      );
-    }
-
-    return [...shapeWidgets, ...connectorWidgets];
+      }),
+    ];
   }
 
   // 3. STRUCTURED TABLE
