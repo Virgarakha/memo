@@ -46,8 +46,10 @@ import {
   Trash2,
   Type as TypeIcon,
   Ungroup,
+  Unlink,
   Unlock,
   Vote,
+  Workflow,
   ZoomIn,
 } from "lucide-react";
 
@@ -256,6 +258,15 @@ export interface BoardContextMenuProps {
   ) => void;
   onUnframeSelected?: () => void;
   onOpenLayersPanel?: () => void;
+  // Prototype Presentation Flow Arrow actions
+  hasFlowArrows?: boolean;
+  showFlowArrows?: boolean;
+  isFrameFlowStart?: boolean;
+  onToggleFrameFlowStart?: (frameId: string) => void;
+  onDisconnectFrameFlow?: (frameId: string) => void;
+  onAutoConnectFramesFlow?: () => void;
+  onClearAllFrameFlows?: () => void;
+  onToggleShowFlowArrows?: () => void;
 }
 
 export default function BoardContextMenu({
@@ -316,6 +327,14 @@ export default function BoardContextMenu({
   onUpdateFrameStyle,
   onUnframeSelected,
   onOpenLayersPanel,
+  hasFlowArrows = false,
+  showFlowArrows = true,
+  isFrameFlowStart = false,
+  onToggleFrameFlowStart,
+  onDisconnectFrameFlow,
+  onAutoConnectFramesFlow,
+  onClearAllFrameFlows,
+  onToggleShowFlowArrows,
 }: BoardContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{
@@ -468,6 +487,44 @@ export default function BoardContextMenu({
                   runAndClose(() => onPresentFrame(targetWidget.id))
                 }
               />
+
+              {canEdit && !isLocked && onToggleFrameFlowStart && (
+                <MenuRow
+                  icon={
+                    <Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />
+                  }
+                  label={
+                    isFrameFlowStart
+                      ? "Flow Start Aktif ✓"
+                      : "Jadikan Flow Start (Slide #1)"
+                  }
+                  accent={isFrameFlowStart}
+                  onClick={() =>
+                    runAndClose(() => onToggleFrameFlowStart(targetWidget.id))
+                  }
+                />
+              )}
+
+              {canEdit &&
+                !isLocked &&
+                Boolean(targetWidget.style.nextFrameId) &&
+                onDisconnectFrameFlow && (
+                  <MenuRow
+                    icon={<Unlink className="w-3.5 h-3.5 text-rose-500" />}
+                    label="Putuskan Arrow Presentasi"
+                    onClick={() =>
+                      runAndClose(() => onDisconnectFrameFlow(targetWidget.id))
+                    }
+                  />
+                )}
+
+              {canEdit && framesCount >= 2 && onAutoConnectFramesFlow && (
+                <MenuRow
+                  icon={<Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />}
+                  label="Auto-Connect Slide (1→2→3)"
+                  onClick={() => runAndClose(onAutoConnectFramesFlow)}
+                />
+              )}
 
               {onExportSingleFrame && (
                 <>
@@ -1384,6 +1441,34 @@ export default function BoardContextMenu({
                 icon={<Presentation className="w-3.5 h-3.5 text-indigo-600" />}
                 label={`Present (${framesCount})`}
                 onClick={() => runAndClose(() => onPresentFrame())}
+              />
+            )}
+
+            {canEdit && framesCount >= 2 && onAutoConnectFramesFlow && (
+              <MenuRow
+                icon={<Workflow className="w-3.5 h-3.5 text-[#0d99ff]" />}
+                label="Auto-Connect Slide (1→2→3)"
+                onClick={() => runAndClose(onAutoConnectFramesFlow)}
+              />
+            )}
+
+            {hasFlowArrows && onToggleShowFlowArrows && (
+              <MenuRow
+                icon={<Workflow className="w-3.5 h-3.5 text-slate-500" />}
+                label={
+                  showFlowArrows
+                    ? "Sembunyikan Arrow Presentasi"
+                    : "Tampilkan Arrow Presentasi"
+                }
+                onClick={() => runAndClose(onToggleShowFlowArrows)}
+              />
+            )}
+
+            {canEdit && hasFlowArrows && onClearAllFrameFlows && (
+              <MenuRow
+                icon={<Unlink className="w-3.5 h-3.5 text-rose-500" />}
+                label="Reset Semua Arrow Presentasi"
+                onClick={() => runAndClose(onClearAllFrameFlows)}
               />
             )}
 

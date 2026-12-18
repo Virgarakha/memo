@@ -37,6 +37,7 @@ import BuyTemplateModal from "@/components/templates/BuyTemplateModal";
 import EmbedInsertModal from "@/components/board/EmbedInsertModal";
 import VersionHistoryModal from "@/components/board/VersionHistoryModal";
 import VoiceHuddleBar from "@/components/board/VoiceHuddleBar";
+import TeamScreenShare from "@/components/board/TeamScreenShare";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import FormatsMenu from "@/components/board/FormatsMenu";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
@@ -80,13 +81,19 @@ import {
 } from "@/lib/miro-formats";
 import {
   buildConnectorSvgPath,
+  buildFrameFlowPreviewPath,
+  buildFrameFlowSvgPath,
   findContainingFrameId,
+  getPresentationDeckForFrame,
+  getRectAnchorOnSide,
   getWidgetAnchors,
   getWidgetBounds,
   rectsIntersect,
   resolveConnectorEndpoints,
+  resolvePresentationFrameFlow,
   screenToWorld,
   serializeBoardToSvg,
+  type AnchorSide,
   type Camera,
   type Rect,
 } from "@/lib/canvas-geometry";
@@ -116,6 +123,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
+  ArrowRight,
   ArrowUpRight,
   Check,
   Circle,
@@ -172,9 +180,11 @@ import {
   Type as TypeIcon,
   Undo2,
   Ungroup,
+  Unlink,
   Unlock,
   Upload,
   Video,
+  Workflow,
   X,
 } from "lucide-react";
 
@@ -315,6 +325,16 @@ type DragInteraction =
       originY: number;
       points: Array<[number, number]>;
       snapshotBefore: CanvasWidget[];
+    }
+  | {
+      kind: "draw_frame_flow";
+      fromFrameId: string;
+      fromSide: AnchorSide;
+      startX: number;
+      startY: number;
+      currentX: number;
+      currentY: number;
+      hoveredTargetFrameId: string | null;
     };
 
 export default function CanvasWorkspace({
@@ -482,6 +502,14 @@ export default function CanvasWorkspace({
   >(null);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
+  const [showFlowArrows, setShowFlowArrows] = useState(true);
+  const [activeFrameFlowDrag, setActiveFrameFlowDrag] = useState<{
+    fromFrameId: string;
+    fromSide: AnchorSide;
+    currentX: number;
+    currentY: number;
+    hoveredTargetFrameId: string | null;
+  } | null>(null);
   const [smartGuides, setSmartGuides] = useState<SmartAlignmentGuide[]>([]);
   const [notifRefreshTick, setNotifRefreshTick] = useState(0);
   const [knownCollaborators, setKnownCollaborators] = useState<
@@ -525,8 +553,32 @@ export default function CanvasWorkspace({
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
 
-  // Presentation Mode (Frames Slide Walkthrough)
+  // Presentation Mode (Frames Slide Walkthrough + Live Team Sync & Screen Share)
   const [presentingIndex, setPresentingIndex] = useState<number | null>(null);
+  const [presentingFrameIds, setPresentingFrameIds] = useState<string[] | null>(
+    null
+  );
+  const [isLiveSlideBroadcasting, setIsLiveSlideBroadcasting] = useState(false);
+  const [screenShareStartTick, setScreenShareStartTick] = useState(0);
+  const [remoteLiveSlide, setRemoteLiveSlide] = useState<{
+    presenterClientId: string;
+    presenterName: string;
+    slideIndex: number;
+    sessionId: string;
+    frameIds?: string[];
+  } | null>(null);
+  const [followingSlidePresenterId, setFollowingSlidePresenterId] = useState<
+    string | null
+  >(null);
+  const [dismissedSlideSessionId, setDismissedSlideSessionId] = useState<
+    string | null
+  >(null);
+  const [remoteLaserPoint, setRemoteLaserPoint] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const remoteLaserClearTimerRef = useRef<number | null>(null);
+  const liveSlideSessionIdRef = useRef<string | null>(null);
 
   // Workshop Timer Countdown
   const [timerRemainingSec, setTimerRemainingSec] = useState<number | null>(
@@ -640,13 +692,45 @@ export default function CanvasWorkspace({
     [widgets]
   );
 
-  const frames = useMemo(
-    () =>
-      widgets
-        .filter((w) => w.type === "frame")
-        .sort((a, b) => a.z_index - b.z_index || a.x - b.x),
+  const frameFlowGraph = useMemo(
+    () => resolvePresentationFrameFlow(widgets),
     [widgets]
   );
+
+  const frames = frameFlowGraph.orderedFrames;
+
+  const activePresentationFrames = useMemo(() => {
+    if (
+      followingSlidePresenterId &&
+      remoteLiveSlide?.presenterClientId === followingSlidePresenterId &&
+      Array.isArray(remoteLiveSlide.frameIds) &&
+      remoteLiveSlide.frameIds.length > 0
+    ) {
+      const remoteResolved = remoteLiveSlide.frameIds
+        .map((id) => widgetMap.get(id))
+        .filter((w): w is CanvasWidget =>
+          Boolean(w && w.type === "frame" && !w.style.hidden)
+        );
+      if (remoteResolved.length > 0) return remoteResolved;
+    }
+
+    if (presentingFrameIds && presentingFrameIds.length > 0) {
+      const resolved = presentingFrameIds
+        .map((id) => widgetMap.get(id))
+        .filter((w): w is CanvasWidget =>
+          Boolean(w && w.type === "frame" && !w.style.hidden)
+        );
+      if (resolved.length > 0) return resolved;
+    }
+
+    return frames;
+  }, [
+    followingSlidePresenterId,
+    frames,
+    presentingFrameIds,
+    remoteLiveSlide,
+    widgetMap,
+  ]);
 
   // Measure viewport container & cache bounding rect to avoid forced layout reflows on pointermove/wheel
   useEffect(() => {
@@ -920,6 +1004,14 @@ export default function CanvasWorkspace({
               }
             });
             peerCountRef.current = Object.keys(nextPeers).length;
+            setRemoteLiveSlide((cur) => {
+              if (cur && !nextPeers[cur.presenterClientId]) {
+                setFollowingSlidePresenterId(null);
+                setRemoteLaserPoint(null);
+                return null;
+              }
+              return cur;
+            });
             return nextPeers;
           });
         })
@@ -972,6 +1064,49 @@ export default function CanvasWorkspace({
           if (payload?.camera) {
             setCamera(payload.camera as Camera);
           }
+        })
+        .on("broadcast", { event: "team_slide_present" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (!cid || cid === persona.clientId) return;
+          if (!payload?.active) {
+            setRemoteLiveSlide((cur) =>
+              cur?.presenterClientId === cid ? null : cur
+            );
+            setFollowingSlidePresenterId((cur) => (cur === cid ? null : cur));
+            setRemoteLaserPoint(null);
+            return;
+          }
+          const nextSlideIdx = Math.max(0, Number(payload.slideIndex) || 0);
+          const sessionId =
+            (payload.sessionId as string | undefined) || `${cid}-live`;
+          const rawFrameIds = Array.isArray(payload.frameIds)
+            ? (payload.frameIds as unknown[]).filter(
+                (item): item is string => typeof item === "string"
+              )
+            : undefined;
+          setRemoteLiveSlide({
+            presenterClientId: cid,
+            presenterName: (payload.presenterName as string) || "Presenter",
+            slideIndex: nextSlideIdx,
+            sessionId,
+            frameIds:
+              rawFrameIds && rawFrameIds.length > 0 ? rawFrameIds : undefined,
+          });
+        })
+        .on("broadcast", { event: "team_slide_laser" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (!cid || cid === persona.clientId) return;
+          setRemoteLaserPoint({
+            x: Number(payload.x) || 0,
+            y: Number(payload.y) || 0,
+          });
+          if (remoteLaserClearTimerRef.current !== null) {
+            window.clearTimeout(remoteLaserClearTimerRef.current);
+          }
+          remoteLaserClearTimerRef.current = window.setTimeout(() => {
+            remoteLaserClearTimerRef.current = null;
+            setRemoteLaserPoint(null);
+          }, 500);
         })
         .on(
           "postgres_changes",
@@ -1644,6 +1779,15 @@ export default function CanvasWorkspace({
         if (nextStyle.toId && idMap.has(nextStyle.toId)) {
           nextStyle.toId = idMap.get(nextStyle.toId)!;
         }
+        if (nextStyle.nextFrameId) {
+          nextStyle.nextFrameId = idMap.get(nextStyle.nextFrameId) ?? null;
+          if (!nextStyle.nextFrameId) {
+            delete nextStyle.flowFromSide;
+          }
+        }
+        if (nextStyle.isFlowStart && !nextStyle.nextFrameId) {
+          nextStyle.isFlowStart = false;
+        }
         if (nextStyle.endX !== undefined) nextStyle.endX += dx;
         if (nextStyle.endY !== undefined) nextStyle.endY += dy;
 
@@ -1740,6 +1884,15 @@ export default function CanvasWorkspace({
       }
       if (nextStyle.toId && idMap.has(nextStyle.toId)) {
         nextStyle.toId = idMap.get(nextStyle.toId)!;
+      }
+      if (nextStyle.nextFrameId) {
+        nextStyle.nextFrameId = idMap.get(nextStyle.nextFrameId) ?? null;
+        if (!nextStyle.nextFrameId) {
+          delete nextStyle.flowFromSide;
+        }
+      }
+      if (nextStyle.isFlowStart && !nextStyle.nextFrameId) {
+        nextStyle.isFlowStart = false;
       }
       if (nextStyle.endX !== undefined) nextStyle.endX += 28;
       if (nextStyle.endY !== undefined) nextStyle.endY += 28;
@@ -3099,51 +3252,343 @@ export default function CanvasWorkspace({
     snapshotSelectedWidgetsToClipboard,
   ]);
 
-  // Launch Miro-style Dedicated Slide Presentation Page (starts from selected Slide/Frame or its parent Slide!)
+  // ============================================================================
+  // Figma-Prototype-Style Presentation Flow Arrow Handlers (Frame A -> Frame B)
+  // ============================================================================
+  const handleSetFrameFlowTarget = useCallback(
+    (
+      fromFrameId: string,
+      toFrameId: string | null,
+      fromSide?: AnchorSide
+    ) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const sourceFrame = before.find(
+        (w) => w.id === fromFrameId && w.type === "frame"
+      );
+      if (!sourceFrame || sourceFrame.is_locked) return;
+      if (toFrameId === fromFrameId) return;
+
+      const targetFrame = toFrameId
+        ? before.find((w) => w.id === toFrameId && w.type === "frame") ?? null
+        : null;
+      const resolvedToId = targetFrame ? targetFrame.id : null;
+
+      if (
+        (sourceFrame.style.nextFrameId ?? null) === resolvedToId &&
+        (!resolvedToId || !fromSide || sourceFrame.style.flowFromSide === fromSide)
+      ) {
+        return;
+      }
+
+      let updatedSource: CanvasWidget | null = null;
+      const after = before.map((w) => {
+        if (w.id !== fromFrameId) return w;
+        const nextStyle = {
+          ...w.style,
+          nextFrameId: resolvedToId,
+        };
+        if (resolvedToId && fromSide) {
+          nextStyle.flowFromSide = fromSide;
+        } else if (!resolvedToId) {
+          delete nextStyle.flowFromSide;
+        }
+        updatedSource = {
+          ...w,
+          style: nextStyle,
+        };
+        return updatedSource;
+      });
+
+      if (!updatedSource) return;
+      setWidgets(after);
+      setShowFlowArrows(true);
+      pushHistory(
+        resolvedToId
+          ? "Hubungkan Arrow Presentasi"
+          : "Putuskan Arrow Presentasi",
+        before,
+        after
+      );
+      broadcastWidgetsUpsert([updatedSource], true);
+      void persistWidgetsUpsert([updatedSource]);
+      if (targetFrame) {
+        showClipboardFeedback(
+          `Arah presentasi: ${getWidgetDisplayLayerName(sourceFrame)} → ${getWidgetDisplayLayerName(targetFrame)} ✓`
+        );
+      } else {
+        showClipboardFeedback("Arrow arah presentasi dilepas");
+      }
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleToggleFrameFlowStart = useCallback(
+    (frameId: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const target = before.find((w) => w.id === frameId && w.type === "frame");
+      if (!target || target.is_locked) return;
+
+      const makeStart = !Boolean(target.style.isFlowStart);
+      const changed: CanvasWidget[] = [];
+      const after = before.map((w) => {
+        if (w.type !== "frame") return w;
+        if (w.id === frameId) {
+          const updated: CanvasWidget = {
+            ...w,
+            style: { ...w.style, isFlowStart: makeStart },
+          };
+          changed.push(updated);
+          return updated;
+        }
+        if (makeStart && w.style.isFlowStart) {
+          const cleared: CanvasWidget = {
+            ...w,
+            style: { ...w.style, isFlowStart: false },
+          };
+          changed.push(cleared);
+          return cleared;
+        }
+        return w;
+      });
+
+      if (changed.length === 0) return;
+      setWidgets(after);
+      setShowFlowArrows(true);
+      pushHistory("Set Flow Start", before, after);
+      broadcastWidgetsUpsert(changed, true);
+      void persistWidgetsUpsert(changed);
+      showClipboardFeedback(
+        makeStart
+          ? `Flow Start dimulai dari "${getWidgetDisplayLayerName(target)}" ✓`
+          : "Pin Flow Start dinonaktifkan"
+      );
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleAutoConnectFramesFlow = useCallback(() => {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const editableFrames = before.filter(
+      (w) => w.type === "frame" && !w.style.hidden && !w.is_locked
+    );
+    if (editableFrames.length < 2) {
+      showClipboardFeedback("Minimal butuh 2 Frame/Slide untuk dihubungkan.");
+      return;
+    }
+
+    // Sort in natural reading order (row bands top-to-bottom, left-to-right within each row)
+    const sorted = [...editableFrames].sort((a, b) => {
+      const overlapY =
+        Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      const minH = Math.max(1, Math.min(a.height, b.height));
+      if (overlapY / minH > 0.35) {
+        return a.x - b.x || a.y - b.y;
+      }
+      return a.y - b.y || a.x - b.x;
+    });
+
+    const nextById = new Map<
+      string,
+      { nextId: string | null; isStart: boolean; side?: AnchorSide }
+    >();
+    sorted.forEach((f, idx) => {
+      const nxt = sorted[idx + 1] ?? null;
+      let side: AnchorSide | undefined;
+      if (nxt) {
+        const dx = nxt.x + nxt.width / 2 - (f.x + f.width / 2);
+        const dy = nxt.y + nxt.height / 2 - (f.y + f.height / 2);
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          side = dx >= 0 ? "right" : "left";
+        } else {
+          side = dy >= 0 ? "bottom" : "top";
+        }
+      }
+      nextById.set(f.id, {
+        nextId: nxt ? nxt.id : null,
+        isStart: idx === 0,
+        side,
+      });
+    });
+
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      const plan = nextById.get(w.id);
+      if (!plan) return w;
+      const nextStyle = {
+        ...w.style,
+        nextFrameId: plan.nextId,
+        isFlowStart: plan.isStart,
+      };
+      if (plan.side) {
+        nextStyle.flowFromSide = plan.side;
+      } else {
+        delete nextStyle.flowFromSide;
+      }
+      const updated: CanvasWidget = {
+        ...w,
+        style: nextStyle,
+      };
+      changed.push(updated);
+      return updated;
+    });
+
+    setWidgets(after);
+    setShowFlowArrows(true);
+    pushHistory("Auto-Connect Slide Flow", before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+    showClipboardFeedback(
+      `${sorted.length} Slide dihubungkan otomatis (1 → ${sorted.length}) ✓`
+    );
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    persistWidgetsUpsert,
+    pushHistory,
+    showClipboardFeedback,
+  ]);
+
+  const handleClearAllFrameFlows = useCallback(() => {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      if (
+        w.type !== "frame" ||
+        w.is_locked ||
+        (!w.style.nextFrameId && !w.style.isFlowStart)
+      ) {
+        return w;
+      }
+      const nextStyle = { ...w.style, nextFrameId: null, isFlowStart: false };
+      delete nextStyle.flowFromSide;
+      const updated: CanvasWidget = {
+        ...w,
+        style: nextStyle,
+      };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length === 0) return;
+    setWidgets(after);
+    pushHistory("Reset Arrow Presentasi", before, after);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+    showClipboardFeedback("Semua arrow arah presentasi direset");
+  }, [
+    broadcastWidgetsUpsert,
+    canEdit,
+    persistWidgetsUpsert,
+    pushHistory,
+    showClipboardFeedback,
+  ]);
+
+  const handleStartFrameFlowDrag = useCallback(
+    (
+      e: React.PointerEvent<HTMLButtonElement>,
+      frame: CanvasWidget,
+      side: AnchorSide
+    ) => {
+      if (!canEdit || frame.is_locked || embedViewOnly) return;
+      e.stopPropagation();
+      e.preventDefault();
+      setContextMenu(null);
+      setFloatingPopover(null);
+      setEditingWidgetId(null);
+      setSelectedIds([frame.id]);
+      setShowFlowArrows(true);
+
+      const anchor = getRectAnchorOnSide(frame, side);
+      interactionRef.current = {
+        kind: "draw_frame_flow",
+        fromFrameId: frame.id,
+        fromSide: side,
+        startX: anchor.x,
+        startY: anchor.y,
+        currentX: anchor.x,
+        currentY: anchor.y,
+        hoveredTargetFrameId: null,
+      };
+      setActiveFrameFlowDrag({
+        fromFrameId: frame.id,
+        fromSide: side,
+        currentX: anchor.x,
+        currentY: anchor.y,
+        hoveredTargetFrameId: null,
+      });
+
+      try {
+        viewportRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture unavailable
+      }
+    },
+    [canEdit, embedViewOnly]
+  );
+
+  // Launch Miro-style Dedicated Slide Presentation Page (strictly scoped to the connected Prototype Flow chain!)
   const handleStartPresentation = useCallback(
     (explicitFrameId?: string) => {
       if (frames.length === 0) return;
       setEditingWidgetId(null);
       setShowFormatsMenu(false);
 
-      if (explicitFrameId) {
-        const idx = frames.findIndex((f) => f.id === explicitFrameId);
-        setPresentingIndex(idx >= 0 ? idx : 0);
-        return;
-      }
+      let targetFrameId: string | null = explicitFrameId ?? null;
 
-      // 1. If a Slide / Frame is directly selected, start presenting THAT Slide
-      for (const selId of selectedIds) {
-        const directIdx = frames.findIndex((f) => f.id === selId);
-        if (directIdx >= 0) {
-          setPresentingIndex(directIdx);
-          return;
-        }
-      }
-
-      // 2. If a widget inside a Slide / Frame is selected, start presenting its parent/containing Slide
-      for (const selId of selectedIds) {
-        const w = widgetMap.get(selId);
-        if (!w) continue;
-        const parentId =
-          w.parent_frame_id ??
-          findContainingFrameId(
-            { x: w.x, y: w.y, width: w.width, height: w.height },
-            frames
-          );
-        if (parentId) {
-          const parentIdx = frames.findIndex((f) => f.id === parentId);
-          if (parentIdx >= 0) {
-            setPresentingIndex(parentIdx);
-            return;
+      if (!targetFrameId) {
+        // 1. If a Slide / Frame is directly selected on canvas, present THAT Slide's connected flow chain
+        for (const selId of selectedIds) {
+          const w = widgetMap.get(selId);
+          if (w && w.type === "frame" && !w.style.hidden) {
+            targetFrameId = w.id;
+            break;
           }
         }
       }
 
-      // 3. Default to first Slide
-      setPresentingIndex(0);
+      if (!targetFrameId) {
+        // 2. If a widget inside a Slide / Frame is selected, present its containing Slide's connected flow chain
+        for (const selId of selectedIds) {
+          const w = widgetMap.get(selId);
+          if (!w) continue;
+          const parentId =
+            w.parent_frame_id ??
+            findContainingFrameId(
+              { x: w.x, y: w.y, width: w.width, height: w.height },
+              frames
+            );
+          if (parentId && frames.some((f) => f.id === parentId)) {
+            targetFrameId = parentId;
+            break;
+          }
+        }
+      }
+
+      const { deckFrames, initialIndex } = getPresentationDeckForFrame(
+        frameFlowGraph,
+        targetFrameId
+      );
+      if (deckFrames.length === 0) return;
+
+      setPresentingFrameIds(deckFrames.map((f) => f.id));
+      setPresentingIndex(initialIndex);
     },
-    [frames, selectedIds, widgetMap]
+    [frameFlowGraph, frames, selectedIds, widgetMap]
   );
 
   // ============================================================================
@@ -4041,6 +4486,39 @@ export default function CanvasWorkspace({
         setWidgets(next);
         if (drawn) broadcastWidgetsUpsert([drawn]);
       }
+      return;
+    }
+
+    if (inter.kind === "draw_frame_flow") {
+      const candidateFrames = widgetsRef.current.filter(
+        (w) =>
+          w.type === "frame" &&
+          !w.style.hidden &&
+          w.id !== inter.fromFrameId
+      );
+      let hitFrameId: string | null = null;
+      for (let i = candidateFrames.length - 1; i >= 0; i--) {
+        const f = candidateFrames[i];
+        if (
+          world.x >= f.x - 24 &&
+          world.x <= f.x + f.width + 24 &&
+          world.y >= f.y - 36 &&
+          world.y <= f.y + f.height + 24
+        ) {
+          hitFrameId = f.id;
+          break;
+        }
+      }
+      inter.currentX = world.x;
+      inter.currentY = world.y;
+      inter.hoveredTargetFrameId = hitFrameId;
+      setActiveFrameFlowDrag({
+        fromFrameId: inter.fromFrameId,
+        fromSide: inter.fromSide,
+        currentX: world.x,
+        currentY: world.y,
+        hoveredTargetFrameId: hitFrameId,
+      });
     }
   }
 
@@ -4081,6 +4559,80 @@ export default function CanvasWorkspace({
         setSelectedIds(hits);
       }
       setLassoRect(null);
+      return;
+    }
+
+    if (inter.kind === "draw_frame_flow") {
+      setActiveFrameFlowDrag(null);
+      const dragDist = Math.hypot(
+        inter.currentX - inter.startX,
+        inter.currentY - inter.startY
+      );
+      const before = widgetsRef.current;
+      const fromFrame = before.find(
+        (w) => w.id === inter.fromFrameId && w.type === "frame"
+      );
+      if (!fromFrame) return;
+
+      if (inter.hoveredTargetFrameId) {
+        handleSetFrameFlowTarget(
+          inter.fromFrameId,
+          inter.hoveredTargetFrameId,
+          inter.fromSide
+        );
+        return;
+      }
+
+      // Quick click on a + flow handle smartly links to the nearest Frame in that handle's direction
+      if (dragDist < 8) {
+        const fcx = fromFrame.x + fromFrame.width / 2;
+        const fcy = fromFrame.y + fromFrame.height / 2;
+        const candidates = before.filter(
+          (w) =>
+            w.type === "frame" &&
+            !w.style.hidden &&
+            w.id !== fromFrame.id
+        );
+        let bestTarget: CanvasWidget | null = null;
+        let bestScore = Infinity;
+        for (const cand of candidates) {
+          const ccx = cand.x + cand.width / 2;
+          const ccy = cand.y + cand.height / 2;
+          const dx = ccx - fcx;
+          const dy = ccy - fcy;
+          const inDir =
+            (inter.fromSide === "right" && dx > 24) ||
+            (inter.fromSide === "left" && dx < -24) ||
+            (inter.fromSide === "bottom" && dy > 24) ||
+            (inter.fromSide === "top" && dy < -24);
+          if (!inDir) continue;
+          const score =
+            inter.fromSide === "right" || inter.fromSide === "left"
+              ? Math.abs(dx) + Math.abs(dy) * 1.6
+              : Math.abs(dy) + Math.abs(dx) * 1.6;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = cand;
+          }
+        }
+        if (bestTarget) {
+          handleSetFrameFlowTarget(
+            fromFrame.id,
+            bestTarget.id,
+            inter.fromSide
+          );
+        } else {
+          showClipboardFeedback(
+            "Tarik tombol (+) biru ke Slide tujuan untuk mengatur arah presentasi"
+          );
+        }
+        return;
+      }
+
+      // Dragging an already-wired handle onto empty canvas unplugs the arrow (like Figma Prototype)
+      if (dragDist >= 32 && fromFrame.style.nextFrameId) {
+        handleSetFrameFlowTarget(fromFrame.id, null);
+      }
       return;
     }
 
@@ -6155,19 +6707,27 @@ export default function CanvasWorkspace({
     [widgetMap]
   );
 
-  // Finite SVG bounding box for connectors & pen strokes (prevents Chromium 1x1 overflow-visible SVG GPU tile blink)
+  // Finite SVG bounding box for connectors, pen strokes & Frame Prototype Flow Arrows (prevents Chromium 1x1 overflow-visible SVG GPU tile blink)
   const vectorLayerBounds = useMemo<Rect>(() => {
     let minX = -1000;
     let minY = -1000;
     let maxX = 2400;
     let maxY = 1800;
     for (const w of widgets) {
-      if (w.type !== "connector" && w.type !== "pen") continue;
+      if (w.type !== "connector" && w.type !== "pen" && w.type !== "frame") {
+        continue;
+      }
       const b = getWidgetBounds(w, widgetMap);
-      minX = Math.min(minX, b.x - 400);
-      minY = Math.min(minY, b.y - 400);
-      maxX = Math.max(maxX, b.x + b.width + 400);
-      maxY = Math.max(maxY, b.y + b.height + 400);
+      minX = Math.min(minX, b.x - 450);
+      minY = Math.min(minY, b.y - 450);
+      maxX = Math.max(maxX, b.x + b.width + 450);
+      maxY = Math.max(maxY, b.y + b.height + 450);
+    }
+    if (activeFrameFlowDrag) {
+      minX = Math.min(minX, activeFrameFlowDrag.currentX - 450);
+      minY = Math.min(minY, activeFrameFlowDrag.currentY - 450);
+      maxX = Math.max(maxX, activeFrameFlowDrag.currentX + 450);
+      maxY = Math.max(maxY, activeFrameFlowDrag.currentY + 450);
     }
     return {
       x: Math.floor(minX),
@@ -6175,7 +6735,7 @@ export default function CanvasWorkspace({
       width: Math.max(2000, Math.ceil(maxX - minX)),
       height: Math.max(1600, Math.ceil(maxY - minY)),
     };
-  }, [widgets, widgetMap]);
+  }, [activeFrameFlowDrag, widgets, widgetMap]);
 
   // Peer selections map: widgetId -> peer color & name
   const peerSelectionByWidget = useMemo(() => {
@@ -6566,6 +7126,25 @@ export default function CanvasWorkspace({
               />
             )}
 
+            {/* Live WebRTC Team Screen Share (Share Screen / Window / Tab + Audio) */}
+            {!embedViewOnly && (
+              <TeamScreenShare
+                boardId={board.id}
+                persona={{
+                  clientId: persona.clientId,
+                  userId: persona.userId,
+                  name: persona.name,
+                  color: persona.color,
+                }}
+                lockedOnPlan={!canUsePlanFeature(teamPlan, "team_screen_share")}
+                onRequireUpgrade={() => {
+                  requirePlanFeature("team_screen_share");
+                }}
+                externalStartTick={screenShareStartTick}
+                onNotify={showClipboardFeedback}
+              />
+            )}
+
             {/* In-App Notifications Center (Mentions, Replies, Invites) */}
             {currentProfile && (
               <NotificationBell
@@ -6856,6 +7435,52 @@ export default function CanvasWorkspace({
           </button>
         </div>
       )}
+
+      {/* Live Team Slide Presentation Invitation Banner */}
+      {presentingIndex === null &&
+        remoteLiveSlide &&
+        frames.length > 0 &&
+        dismissedSlideSessionId !== remoteLiveSlide.sessionId && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#050038] text-white border border-white/15 text-xs font-semibold flex items-center gap-3 shadow-2xl">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+            <span>
+              <strong>{remoteLiveSlide.presenterName}</strong> sedang presentasi
+              Slide{" "}
+              {Math.min(
+                remoteLiveSlide.slideIndex + 1,
+                remoteLiveSlide.frameIds?.length || frames.length
+              )}
+              /{remoteLiveSlide.frameIds?.length || frames.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const totalDeck =
+                  remoteLiveSlide.frameIds?.length || frames.length;
+                setFollowingSlidePresenterId(remoteLiveSlide.presenterClientId);
+                setPresentingFrameIds(remoteLiveSlide.frameIds ?? null);
+                setPresentingIndex(
+                  Math.min(
+                    Math.max(0, remoteLiveSlide.slideIndex),
+                    Math.max(0, totalDeck - 1)
+                  )
+                );
+              }}
+              className="px-3 py-1 rounded-full bg-[#4262ff] hover:bg-[#3353ef] text-white font-bold cursor-pointer"
+            >
+              Gabung Presentasi
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDismissedSlideSessionId(remoteLiveSlide.sessionId)
+              }
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
       {/* ========================================================================
           2. IN-BOARD CONTEXTUAL SPACE SIDEBAR (Miro Space Switcher Flow)
@@ -8101,9 +8726,107 @@ export default function CanvasWorkspace({
                                 Clip
                               </button>
                             </div>
+
+                            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-600">
+                                <span className="inline-flex items-center gap-1">
+                                  <Workflow className="w-3 h-3 text-[#0d99ff]" />
+                                  Arah Presentasi
+                                </span>
+                                {frameFlowGraph.hasFlowArrows && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowFlowArrows((prev) => !prev)
+                                    }
+                                    className="text-[10px] font-semibold text-[#0d99ff] hover:underline cursor-pointer"
+                                  >
+                                    {showFlowArrows ? "Sembunyikan" : "Tampilkan"}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleFrameFlowStart(
+                                      primarySelected.id
+                                    )
+                                  }
+                                  className={`flex-1 py-1 px-2 rounded-[7px] text-[10.5px] font-semibold border transition cursor-pointer ${
+                                    primarySelected.style.isFlowStart ||
+                                    (frameFlowGraph.hasFlowArrows &&
+                                      frameFlowGraph.startFrameId ===
+                                        primarySelected.id)
+                                      ? "bg-[#e0f2fe] border-[#0d99ff] text-[#0369a1]"
+                                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  ▶ Flow Start
+                                </button>
+                                {frames.length >= 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={handleAutoConnectFramesFlow}
+                                    title="Hubungkan semua Slide otomatis (1 → 2 → 3)"
+                                    className="flex-1 py-1 px-2 rounded-[7px] text-[10.5px] font-semibold border border-[#bae6fd] bg-[#f0f9ff] hover:bg-[#e0f2fe] text-[#0284c7] transition cursor-pointer"
+                                  >
+                                    1→2→3 Auto
+                                  </button>
+                                )}
+                              </div>
+                              {Boolean(primarySelected.style.nextFrameId) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetFrameFlowTarget(
+                                      primarySelected.id,
+                                      null
+                                    )
+                                  }
+                                  className="w-full py-1 rounded-[7px] text-[10.5px] font-semibold border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                                >
+                                  Putuskan Arrow dari Slide Ini
+                                </button>
+                              )}
+                            </div>
                           </motion.div>
                         )}
                       </AnimatePresence>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleToggleFrameFlowStart(primarySelected.id)
+                        }
+                        title={
+                          primarySelected.style.isFlowStart
+                            ? "Flow Start Aktif (Slide #1 Presentasi)"
+                            : "Jadikan Flow Start (Slide Pertama Presentasi)"
+                        }
+                        className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                          primarySelected.style.isFlowStart ||
+                          (frameFlowGraph.hasFlowArrows &&
+                            frameFlowGraph.startFrameId === primarySelected.id)
+                            ? "bg-[#e0f2fe] text-[#0284c7]"
+                            : "hover:bg-[#f0f9ff] text-slate-600 hover:text-[#0d99ff]"
+                        }`}
+                      >
+                        <Workflow className="w-3.5 h-3.5" />
+                      </button>
+
+                      {Boolean(primarySelected.style.nextFrameId) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetFrameFlowTarget(primarySelected.id, null)
+                          }
+                          title="Putuskan Arrow Arah Presentasi"
+                          className="w-7 h-7 rounded-[7px] hover:bg-rose-50 text-rose-500 flex items-center justify-center cursor-pointer"
+                        >
+                          <Unlink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -8398,6 +9121,26 @@ export default function CanvasWorkspace({
                   id !== w.id && widgetMap.get(id)?.parent_frame_id === w.id
               );
               const frameLabel = getWidgetDisplayLayerName(w);
+              const isFlowHoverTarget =
+                activeFrameFlowDrag?.hoveredTargetFrameId === w.id;
+              const isFlowDragSource =
+                activeFrameFlowDrag?.fromFrameId === w.id;
+              const flowChain = frameFlowGraph.flowChainByFrameId.get(w.id);
+              const flowStepNumber = frameFlowGraph.flowOrderByFrameId.get(
+                w.id
+              );
+              const isFlowStartFrame = Boolean(
+                flowChain && flowChain.startFrameId === w.id
+              );
+              const isInConnectedFlow = Boolean(flowChain);
+              const hasValidNextFrame = Boolean(
+                w.style.nextFrameId &&
+                  widgetMap.get(w.style.nextFrameId)?.type === "frame" &&
+                  !widgetMap.get(w.style.nextFrameId)?.style.hidden
+              );
+              const activeOutgoingSide: AnchorSide | null = hasValidNextFrame
+                ? (w.style.flowFromSide ?? "right")
+                : null;
 
               return (
                 <motion.div
@@ -8413,15 +9156,21 @@ export default function CanvasWorkspace({
                     height: w.height,
                     borderRadius: w.style.borderRadius ?? 8,
                     backgroundColor: w.style.fill || "#ffffff",
-                    borderColor: isSelected
-                      ? "#4262ff"
-                      : hasSelectedChild
-                        ? "#8da2fb"
-                        : peerSel
-                          ? peerSel.color
-                          : w.style.stroke || "#d8d8dc",
+                    borderColor: isFlowHoverTarget
+                      ? "#0d99ff"
+                      : isSelected
+                        ? "#4262ff"
+                        : hasSelectedChild
+                          ? "#8da2fb"
+                          : peerSel
+                            ? peerSel.color
+                            : w.style.stroke || "#d8d8dc",
                   }}
-                  className="absolute border-[1.5px] shadow-2xs transition-shadow"
+                  className={`group/frame absolute border-[1.5px] shadow-2xs transition-shadow ${
+                    isFlowHoverTarget
+                      ? "ring-4 ring-[#0d99ff]/35 shadow-lg"
+                      : ""
+                  }`}
                 >
                   {/* Visual Inner Padding Guide when Frame is selected */}
                   {isSelected && (w.style.framePadding ?? 32) > 0 && (
@@ -8439,9 +9188,43 @@ export default function CanvasWorkspace({
                       className="absolute border border-dashed border-[#4262ff]/30 pointer-events-none"
                     />
                   )}
-                  {/* Figma-Style Clean Single-Line `# Frame` Header Bar */}
+                  {/* Figma-Style Clean Single-Line `# Frame` Header Bar + Prototype Flow Badge */}
                   <div className="absolute -top-7 left-0 right-0 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0 max-w-[calc(100%-86px)]">
+                      {isFlowStartFrame ? (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (canEdit && !w.is_locked) {
+                              handleToggleFrameFlowStart(w.id);
+                            }
+                          }}
+                          title={`Slide Awal ${
+                            frameFlowGraph.flows.length > 1 && flowChain
+                              ? `Flow ${flowChain.flowIndex}`
+                              : "Presentasi"
+                          } (${flowChain?.frames.length ?? 1} Slide) — Klik untuk pin/unpin`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-[#0d99ff] hover:bg-[#0284c7] text-white text-[10px] font-bold shadow-2xs shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                          <span>
+                            {frameFlowGraph.flows.length > 1 && flowChain
+                              ? `Flow ${flowChain.flowIndex}`
+                              : "Start"}
+                            {flowStepNumber ? ` • ${flowStepNumber}` : ""}
+                          </span>
+                        </button>
+                      ) : isInConnectedFlow && flowStepNumber ? (
+                        <span
+                          title={`Urutan Slide Presentasi #${flowStepNumber}`}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] bg-[#e0f2fe] text-[#0369a1] border border-[#7dd3fc] text-[10px] font-bold shrink-0"
+                        >
+                          #{flowStepNumber}
+                        </span>
+                      ) : null}
+
                       {isEditing ? (
                         <input
                           ref={(el) => {
@@ -8512,7 +9295,7 @@ export default function CanvasWorkspace({
                         e.stopPropagation();
                         handleStartPresentation(w.id);
                       }}
-                      title="Presentasikan Slide ini"
+                      title="Presentasikan mulai dari Slide ini"
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-[10px] font-semibold transition cursor-pointer shrink-0 ${
                         isSelected
                           ? "bg-[#4262ff] text-white shadow-xs"
@@ -8523,6 +9306,68 @@ export default function CanvasWorkspace({
                       Present
                     </button>
                   </div>
+
+                  {/* Figma-Prototype Interactive `+` Flow Connector Handles (Top / Right / Bottom / Left) */}
+                  {canEdit && !w.is_locked && !embedViewOnly && (
+                    <>
+                      {(
+                        ["right", "bottom", "left", "top"] as AnchorSide[]
+                      ).map((side) => {
+                        const isWiredSide = activeOutgoingSide === side;
+                        const alwaysVisible =
+                          isSelected || isFlowDragSource || isWiredSide;
+                        const posClass =
+                          side === "right"
+                            ? "top-1/2 -right-3 -translate-y-1/2"
+                            : side === "left"
+                              ? "top-1/2 -left-3 -translate-y-1/2"
+                              : side === "bottom"
+                                ? "left-1/2 -bottom-3 -translate-x-1/2"
+                                : "left-1/2 -top-3 -translate-x-1/2";
+
+                        return (
+                          <button
+                            key={side}
+                            type="button"
+                            onPointerDown={(e) =>
+                              handleStartFrameFlowDrag(e, w, side)
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            title={
+                              isWiredSide
+                                ? "Tarik ke Slide lain untuk ubah arah presentasi, atau tarik ke ruang kosong untuk melepas"
+                                : "Tarik panah ke Slide lain untuk menentukan arah presentasi (atau klik untuk hubungkan ke Slide terdekat)"
+                            }
+                            className={`absolute ${posClass} w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-md transition-all cursor-crosshair z-30 ${
+                              isWiredSide
+                                ? "bg-[#0d99ff] border-white text-white hover:bg-[#0284c7] hover:scale-115"
+                                : "bg-white border-[#0d99ff] text-[#0d99ff] hover:bg-[#0d99ff] hover:text-white hover:scale-115"
+                            } ${
+                              alwaysVisible
+                                ? "opacity-100 scale-100"
+                                : "opacity-0 scale-90 group-hover/frame:opacity-100 group-hover/frame:scale-100"
+                            }`}
+                          >
+                            {isWiredSide ? (
+                              <ArrowRight
+                                className={`w-3 h-3 stroke-[2.7] ${
+                                  side === "bottom"
+                                    ? "rotate-90"
+                                    : side === "left"
+                                      ? "rotate-180"
+                                      : side === "top"
+                                        ? "-rotate-90"
+                                        : ""
+                                }`}
+                              />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5 stroke-[2.7]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
 
                   {isSelected && canEdit && !w.is_locked && (
                     <ResizeHandle
@@ -9030,6 +9875,20 @@ export default function CanvasWorkspace({
               >
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="context-stroke" />
               </marker>
+              <marker
+                id="prototype-flow-arrowhead"
+                viewBox="0 0 12 12"
+                refX="9.5"
+                refY="6"
+                markerWidth="6.5"
+                markerHeight="6.5"
+                orient="auto"
+              >
+                <path
+                  d="M 1 1.5 L 11 6 L 1 10.5 z"
+                  fill="#0d99ff"
+                />
+              </marker>
             </defs>
 
             {culledWidgets.map((w) => {
@@ -9168,6 +10027,153 @@ export default function CanvasWorkspace({
 
               return null;
             })}
+
+            {/* FIGMA-PROTOTYPE PRESENTATION FLOW ARROWS BETWEEN FRAMES */}
+            {showFlowArrows &&
+              frameFlowGraph.edges.map((edge) => {
+                // Hide existing outgoing arrow of the frame currently being re-dragged so it doesn't double-render
+                if (activeFrameFlowDrag?.fromFrameId === edge.fromFrame.id) {
+                  return null;
+                }
+                const { path, start, midX, midY } = buildFrameFlowSvgPath(
+                  edge.fromFrame,
+                  edge.toFrame,
+                  edge.fromFrame.style.flowFromSide
+                );
+                const isEndpointSelected =
+                  selectedIds.includes(edge.fromFrame.id) ||
+                  selectedIds.includes(edge.toFrame.id);
+
+                return (
+                  <g
+                    key={`frame-flow-${edge.fromFrame.id}-${edge.toFrame.id}`}
+                    className="pointer-events-none"
+                  >
+                    {/* Crisp white contrast halo behind blue prototype flow noodle */}
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth={isEndpointSelected ? 7 : 5.5}
+                      strokeLinecap="round"
+                      opacity={0.86}
+                    />
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke="#0d99ff"
+                      strokeWidth={isEndpointSelected ? 3.2 : 2.6}
+                      strokeLinecap="round"
+                      strokeDasharray={edge.isLoopBack ? "8 5" : undefined}
+                      markerEnd="url(#prototype-flow-arrowhead)"
+                    />
+                    <circle
+                      cx={start.x}
+                      cy={start.y}
+                      r={5}
+                      fill="#ffffff"
+                      stroke="#0d99ff"
+                      strokeWidth={2.5}
+                    />
+                    <foreignObject
+                      x={midX - 58}
+                      y={midY - 15}
+                      width={116}
+                      height={30}
+                      className="pointer-events-none"
+                    >
+                      <div className="w-full h-full flex items-center justify-center pointer-events-none">
+                        <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0d99ff] text-white border border-white/90 text-[10.5px] font-bold shadow-md">
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedIds([edge.toFrame.id]);
+                            }}
+                            title={`Arah Presentasi: Slide ${edge.fromOrder} → Slide ${edge.toOrder}`}
+                            className="cursor-pointer select-none whitespace-nowrap"
+                          >
+                            {edge.isLoopBack ? "↻ " : ""}
+                            {edge.fromOrder} → {edge.toOrder}
+                          </span>
+                          {canEdit &&
+                            !edge.fromFrame.is_locked &&
+                            !embedViewOnly && (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSetFrameFlowTarget(
+                                    edge.fromFrame.id,
+                                    null
+                                  );
+                                }}
+                                title="Hapus panah arah presentasi ini"
+                                className="w-3.5 h-3.5 rounded-full hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                              >
+                                <X className="w-2.5 h-2.5 stroke-[2.8]" />
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    </foreignObject>
+                  </g>
+                );
+              })}
+
+            {/* LIVE RUBBER-BAND PROTOTYPE ARROW WHILE DRAGGING */}
+            {activeFrameFlowDrag &&
+              (() => {
+                const sourceFrame = widgetMap.get(
+                  activeFrameFlowDrag.fromFrameId
+                );
+                if (!sourceFrame || sourceFrame.type !== "frame") return null;
+                const snappedTarget = activeFrameFlowDrag.hoveredTargetFrameId
+                  ? widgetMap.get(activeFrameFlowDrag.hoveredTargetFrameId) ??
+                    null
+                  : null;
+                const preview = buildFrameFlowPreviewPath(
+                  sourceFrame,
+                  activeFrameFlowDrag.fromSide,
+                  {
+                    x: activeFrameFlowDrag.currentX,
+                    y: activeFrameFlowDrag.currentY,
+                  },
+                  snappedTarget && snappedTarget.type === "frame"
+                    ? snappedTarget
+                    : null
+                );
+
+                return (
+                  <g className="pointer-events-none">
+                    <path
+                      d={preview.path}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth={6.5}
+                      strokeLinecap="round"
+                      opacity={0.9}
+                    />
+                    <path
+                      d={preview.path}
+                      fill="none"
+                      stroke="#0d99ff"
+                      strokeWidth={3}
+                      strokeLinecap="round"
+                      strokeDasharray={snappedTarget ? undefined : "7 5"}
+                      markerEnd="url(#prototype-flow-arrowhead)"
+                    />
+                    <circle
+                      cx={preview.start.x}
+                      cy={preview.start.y}
+                      r={5.5}
+                      fill="#0d99ff"
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                    />
+                  </g>
+                );
+              })()}
           </svg>
 
           {/* B2. REAL-TIME SMART ALIGNMENT GUIDES (Miro Snap-to-Object Pink Guides) */}
@@ -9444,10 +10450,15 @@ export default function CanvasWorkspace({
       <div className="absolute right-3 bottom-3 z-30 flex flex-col items-end gap-2">
         {/* Frames Quick-Jump Drawer */}
         {showFramesPanel && (
-          <div className="w-64 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">
-                Frames ({frames.length})
+          <div className="w-72 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5">
+                <span>Frames ({frames.length})</span>
+                {frameFlowGraph.hasFlowArrows && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#e0f2fe] text-[#0284c7] text-[9.5px] font-bold">
+                    Flow Aktif
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -9457,35 +10468,89 @@ export default function CanvasWorkspace({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            {canEdit && frames.length >= 2 && (
+              <div className="flex items-center gap-1.5 pb-1 border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleAutoConnectFramesFlow}
+                  className="flex-1 py-1 px-2 rounded-lg bg-[#f0f9ff] hover:bg-[#e0f2fe] border border-[#bae6fd] text-[#0284c7] text-[10.5px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                >
+                  <Workflow className="w-3 h-3" />
+                  Auto-Connect 1→{frames.length}
+                </button>
+                {frameFlowGraph.hasFlowArrows && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFlowArrows((v) => !v)}
+                    title={
+                      showFlowArrows
+                        ? "Sembunyikan panah arah presentasi di kanvas"
+                        : "Tampilkan panah arah presentasi di kanvas"
+                    }
+                    className="py-1 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold transition cursor-pointer"
+                  >
+                    {showFlowArrows ? "Hide Arrow" : "Show Arrow"}
+                  </button>
+                )}
+              </div>
+            )}
             {frames.length === 0 ? (
               <p className="text-[11px] text-slate-500 py-2">
                 Gunakan tool Frame (F) untuk membuat area slide atau pengelompokan.
               </p>
             ) : (
               <div className="max-h-52 overflow-y-auto space-y-1">
-                {frames.map((f, i) => (
-                  <div
-                    key={f.id}
-                    className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl hover:bg-indigo-50 text-xs font-medium text-slate-700"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => focusWidgetOnMount(f.id)}
-                      className="flex-1 text-left truncate cursor-pointer"
+                {frames.map((f, i) => {
+                  const chain = frameFlowGraph.flowChainByFrameId.get(f.id);
+                  const stepInChain = frameFlowGraph.flowOrderByFrameId.get(
+                    f.id
+                  );
+                  const nextStepInChain =
+                    chain && f.style.nextFrameId
+                      ? chain.frames.findIndex(
+                          (cand) => cand.id === f.style.nextFrameId
+                        ) + 1
+                      : 0;
+                  const isStart = Boolean(chain && chain.startFrameId === f.id);
+                  return (
+                    <div
+                      key={f.id}
+                      className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl hover:bg-indigo-50 text-xs font-medium text-slate-700"
                     >
-                      {i + 1}. {f.content || "Untitled Frame"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStartPresentation(f.id)}
-                      title="Presentasikan Slide ini"
-                      className="px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-600 text-indigo-700 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                    >
-                      <Play className="w-2.5 h-2.5 fill-current" />
-                      Present
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => focusWidgetOnMount(f.id)}
+                        className="flex-1 text-left truncate cursor-pointer inline-flex items-center gap-1 min-w-0"
+                      >
+                        {isStart && chain ? (
+                          <span className="px-1 py-0.2 rounded bg-[#0d99ff] text-white text-[9px] font-bold shrink-0">
+                            {frameFlowGraph.flows.length > 1
+                              ? `F${chain.flowIndex}`
+                              : "Start"}
+                          </span>
+                        ) : null}
+                        <span className="truncate">
+                          {chain && stepInChain ? stepInChain : i + 1}.{" "}
+                          {f.content || "Untitled Frame"}
+                        </span>
+                        {nextStepInChain > 0 && (
+                          <span className="text-[10px] font-bold text-[#0284c7] shrink-0">
+                            →{nextStepInChain}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStartPresentation(f.id)}
+                        title="Presentasikan mulai dari Slide ini"
+                        className="px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-600 text-indigo-700 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        Present
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -9787,6 +10852,19 @@ export default function CanvasWorkspace({
               setShowSpaceSidebar(false);
               setShowLayersPanel(true);
             }}
+            hasFlowArrows={frameFlowGraph.hasFlowArrows}
+            showFlowArrows={showFlowArrows}
+            isFrameFlowStart={Boolean(
+              contextMenu.targetWidgetId &&
+                (widgetMap.get(contextMenu.targetWidgetId)?.style.isFlowStart ||
+                  (frameFlowGraph.hasFlowArrows &&
+                    frameFlowGraph.startFrameId === contextMenu.targetWidgetId))
+            )}
+            onToggleFrameFlowStart={handleToggleFrameFlowStart}
+            onDisconnectFrameFlow={(fId) => handleSetFrameFlowTarget(fId, null)}
+            onAutoConnectFramesFlow={handleAutoConnectFramesFlow}
+            onClearAllFrameFlows={handleClearAllFrameFlows}
+            onToggleShowFlowArrows={() => setShowFlowArrows((v) => !v)}
           />
         )}
       </AnimatePresence>
@@ -9796,16 +10874,108 @@ export default function CanvasWorkspace({
         {presentingIndex !== null && (
           <SlidePresentationOverlay
             boardTitle={board.title}
-            frames={frames}
+            frames={activePresentationFrames}
             allWidgets={widgets}
             initialIndex={presentingIndex}
             privateModeActive={board.private_mode_active}
             currentPersonaName={persona.name}
             currentUserId={persona.userId}
             canInteract={canEdit}
+            isLiveBroadcastingToTeam={isLiveSlideBroadcasting}
+            onToggleLiveBroadcast={() => {
+              if (!isLiveSlideBroadcasting) {
+                if (!requirePlanFeature("team_screen_share")) return;
+                const sid = `${persona.clientId}-${Date.now()}`;
+                liveSlideSessionIdRef.current = sid;
+                setFollowingSlidePresenterId(null);
+                setIsLiveSlideBroadcasting(true);
+                sendRealtimeBroadcast("team_slide_present", {
+                  active: true,
+                  clientId: persona.clientId,
+                  presenterName: persona.name,
+                  slideIndex: presentingIndex,
+                  frameIds: activePresentationFrames.map((f) => f.id),
+                  sessionId: sid,
+                });
+                showClipboardFeedback(
+                  "Presentasi Live ke Tim dimulai! Rekan di board dapat langsung bergabung."
+                );
+              } else {
+                setIsLiveSlideBroadcasting(false);
+                sendRealtimeBroadcast("team_slide_present", {
+                  active: false,
+                  clientId: persona.clientId,
+                  sessionId: liveSlideSessionIdRef.current,
+                });
+                liveSlideSessionIdRef.current = null;
+                showClipboardFeedback("Presentasi Live ke Tim dihentikan.");
+              }
+            }}
+            onSlideIndexChanged={(nextIdx) => {
+              setPresentingIndex(nextIdx);
+              if (isLiveSlideBroadcasting) {
+                sendRealtimeBroadcast("team_slide_present", {
+                  active: true,
+                  clientId: persona.clientId,
+                  presenterName: persona.name,
+                  slideIndex: nextIdx,
+                  frameIds: activePresentationFrames.map((f) => f.id),
+                  sessionId:
+                    liveSlideSessionIdRef.current || `${persona.clientId}-live`,
+                });
+              }
+            }}
+            onBroadcastLaserPoint={(lx, ly) => {
+              if (!isLiveSlideBroadcasting) return;
+              sendRealtimeBroadcast("team_slide_laser", {
+                clientId: persona.clientId,
+                x: lx,
+                y: ly,
+              });
+            }}
+            followingPresenterName={
+              followingSlidePresenterId &&
+              remoteLiveSlide?.presenterClientId === followingSlidePresenterId
+                ? remoteLiveSlide.presenterName
+                : null
+            }
+            syncedSlideIndex={
+              followingSlidePresenterId &&
+              remoteLiveSlide?.presenterClientId === followingSlidePresenterId
+                ? remoteLiveSlide.slideIndex
+                : null
+            }
+            remoteLaserPoint={
+              followingSlidePresenterId &&
+              remoteLiveSlide?.presenterClientId === followingSlidePresenterId
+                ? remoteLaserPoint
+                : null
+            }
+            onStopFollowingPresenter={() => {
+              setFollowingSlidePresenterId(null);
+              setRemoteLaserPoint(null);
+            }}
+            onRequestStartScreenShare={() => {
+              if (!requirePlanFeature("team_screen_share")) return;
+              setScreenShareStartTick((t) => t + 1);
+            }}
             onUpdateWidget={handleInlineFormatPatch}
             onVoteSticky={handleVoteSticky}
-            onClose={() => setPresentingIndex(null)}
+            onClose={() => {
+              if (isLiveSlideBroadcasting) {
+                setIsLiveSlideBroadcasting(false);
+                sendRealtimeBroadcast("team_slide_present", {
+                  active: false,
+                  clientId: persona.clientId,
+                  sessionId: liveSlideSessionIdRef.current,
+                });
+                liveSlideSessionIdRef.current = null;
+              }
+              setFollowingSlidePresenterId(null);
+              setRemoteLaserPoint(null);
+              setPresentingFrameIds(null);
+              setPresentingIndex(null);
+            }}
           />
         )}
       </AnimatePresence>

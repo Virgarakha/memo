@@ -54,6 +54,7 @@ export type PlanFeatureKey =
   | "private_mode"
   | "timer"
   | "voice_huddle"
+  | "team_screen_share"
   | "version_restore"
   | "export_pro"
   | "sell_paid_template"
@@ -75,6 +76,7 @@ const FEATURE_MIN_PLAN: Record<PlanFeatureKey, "starter" | "business"> = {
   private_mode: "starter",
   timer: "starter",
   voice_huddle: "starter",
+  team_screen_share: "starter",
   version_restore: "starter",
   export_pro: "starter",
   sell_paid_template: "starter",
@@ -139,6 +141,8 @@ export function getPlanUpgradeReason(feature: PlanFeatureKey): string {
       return "Fitur Live Facilitation Timer tersedia mulai Paket Starter.";
     case "voice_huddle":
       return "Fitur Live Voice Huddle (panggilan suara WebRTC di board) tersedia mulai Paket Starter.";
+    case "team_screen_share":
+      return "Fitur Live Team Presentation & Share Screen ke rekan tim tersedia mulai Paket Starter.";
     case "version_restore":
       return "Pemulihan snapshot Version History tersedia mulai Paket Starter.";
     case "export_pro":
@@ -194,7 +198,7 @@ export const PLAN_CATALOG: PlanDefinition[] = [
       "Unlimited Active Editable Boards & Unlimited Project Spaces",
       `AI Sidekick Pro (${STARTER_AI_DAILY_PROMPT_LIMIT} prompt/hari, Flowchart, Slide, Doc, Table, Voice & Persona)`,
       "UI Prototype Interaktif (Mobile & Web), AI Flows, Matrix & Journey Map",
-      "App Connectors (/drive, /notion, /slack), Private Mode, Voting, Timer & Huddle",
+      "App Connectors (/drive, /notion, /slack), Share Screen Tim, Voting, Timer & Huddle",
       "Export PDF, Vector SVG, Backup JSON & Jual Template Berbayar (100%)",
     ],
   },
@@ -377,6 +381,9 @@ export function cloneTemplateWidgetsForBoard(
     }
     if (nextStyle.toId && idMap.has(nextStyle.toId)) {
       nextStyle.toId = idMap.get(nextStyle.toId)!;
+    }
+    if (nextStyle.nextFrameId) {
+      nextStyle.nextFrameId = idMap.get(nextStyle.nextFrameId) ?? null;
     }
     if (w.type === "connector") {
       if (typeof nextStyle.endX === "number") {

@@ -11,7 +11,7 @@ interface GDriveRequestBody {
   query?: string;
 }
 
-const MAX_CONTENT_CHARS = 12_000;
+const MAX_CONTENT_CHARS = 28_000;
 
 function decodeHtmlEntities(input: string): string {
   return input

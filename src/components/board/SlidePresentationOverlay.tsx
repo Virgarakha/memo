@@ -16,6 +16,8 @@ import {
   LayoutGrid,
   Maximize2,
   Minimize2,
+  MonitorUp,
+  Radio,
   Sparkles,
   ThumbsUp,
   X,
@@ -30,6 +32,16 @@ interface SlidePresentationOverlayProps {
   currentPersonaName: string;
   currentUserId: string | null;
   canInteract: boolean;
+  // Team Live Presentation & Screen Share Sync
+  isLiveBroadcastingToTeam?: boolean;
+  onToggleLiveBroadcast?: () => void;
+  onSlideIndexChanged?: (nextIndex: number) => void;
+  onBroadcastLaserPoint?: (x: number, y: number) => void;
+  followingPresenterName?: string | null;
+  syncedSlideIndex?: number | null;
+  remoteLaserPoint?: { x: number; y: number } | null;
+  onStopFollowingPresenter?: () => void;
+  onRequestStartScreenShare?: () => void;
   onUpdateWidget: (
     widgetId: string,
     patch: {
@@ -71,14 +83,24 @@ export default function SlidePresentationOverlay({
   currentPersonaName,
   currentUserId,
   canInteract,
+  isLiveBroadcastingToTeam = false,
+  onToggleLiveBroadcast,
+  onSlideIndexChanged,
+  onBroadcastLaserPoint,
+  followingPresenterName = null,
+  syncedSlideIndex = null,
+  remoteLaserPoint = null,
+  onStopFollowingPresenter,
+  onRequestStartScreenShare,
   onUpdateWidget,
   onVoteSticky,
   onClose,
 }: SlidePresentationOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageAreaRef = useRef<HTMLDivElement | null>(null);
+  const lastLaserSentRef = useRef<number>(0);
 
-  const [currentIndex, setCurrentIndex] = useState(() =>
+  const [localIndex, setLocalIndex] = useState(() =>
     Math.min(Math.max(0, initialIndex), Math.max(0, frames.length - 1))
   );
   const [stageSize, setStageSize] = useState({ width: 1280, height: 760 });
@@ -88,7 +110,26 @@ export default function SlidePresentationOverlay({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
+  const currentIndex =
+    followingPresenterName && typeof syncedSlideIndex === "number"
+      ? Math.min(Math.max(0, syncedSlideIndex), Math.max(0, frames.length - 1))
+      : localIndex;
+
   const activeFrame = frames[currentIndex] ?? frames[0];
+
+  // If the final slide has a Prototype Flow Arrow looping back to an earlier slide, allow Next -> to follow the loop
+  const loopBackTargetIndex = useMemo(() => {
+    if (currentIndex < frames.length - 1 || !activeFrame?.style.nextFrameId) {
+      return -1;
+    }
+    const idx = frames.findIndex(
+      (f) => f.id === activeFrame.style.nextFrameId
+    );
+    return idx >= 0 && idx !== currentIndex ? idx : -1;
+  }, [activeFrame, currentIndex, frames]);
+
+  const canGoNext =
+    currentIndex < frames.length - 1 || loopBackTargetIndex >= 0;
 
   const widgetMap = useMemo(
     () => new Map(allWidgets.map((w) => [w.id, w])),
@@ -149,13 +190,37 @@ export default function SlidePresentationOverlay({
     onClose();
   }, [onClose]);
 
+  const navigateToSlide = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.min(
+        Math.max(0, nextIdx),
+        Math.max(0, frames.length - 1)
+      );
+      if (followingPresenterName) {
+        onStopFollowingPresenter?.();
+      }
+      setLocalIndex(clamped);
+      onSlideIndexChanged?.(clamped);
+    },
+    [
+      followingPresenterName,
+      frames.length,
+      onSlideIndexChanged,
+      onStopFollowingPresenter,
+    ]
+  );
+
   const goPrev = useCallback(() => {
-    setCurrentIndex((i) => Math.max(0, i - 1));
-  }, []);
+    navigateToSlide(currentIndex - 1);
+  }, [currentIndex, navigateToSlide]);
 
   const goNext = useCallback(() => {
-    setCurrentIndex((i) => Math.min(frames.length - 1, i + 1));
-  }, [frames.length]);
+    if (currentIndex < frames.length - 1) {
+      navigateToSlide(currentIndex + 1);
+    } else if (loopBackTargetIndex >= 0) {
+      navigateToSlide(loopBackTargetIndex);
+    }
+  }, [currentIndex, frames.length, loopBackTargetIndex, navigateToSlide]);
 
   // Keyboard navigation inside Presentation Mode
   useEffect(() => {
@@ -182,12 +247,12 @@ export default function SlidePresentationOverlay({
       }
       if (e.key === "Home") {
         e.preventDefault();
-        setCurrentIndex(0);
+        navigateToSlide(0);
         return;
       }
       if (e.key === "End") {
         e.preventDefault();
-        setCurrentIndex(Math.max(0, frames.length - 1));
+        navigateToSlide(Math.max(0, frames.length - 1));
         return;
       }
       if (e.key.toLowerCase() === "l") {
@@ -207,7 +272,14 @@ export default function SlidePresentationOverlay({
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [frames.length, goNext, goPrev, handleClose, toggleFullscreen]);
+  }, [
+    frames.length,
+    goNext,
+    goPrev,
+    handleClose,
+    navigateToSlide,
+    toggleFullscreen,
+  ]);
 
   // Fade out laser trail smoothly
   useEffect(() => {
@@ -301,12 +373,21 @@ export default function SlidePresentationOverlay({
   function handleSlidePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!laserEnabled) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const lx = (e.clientX - rect.left) / slideScale;
-    const ly = (e.clientY - rect.top) / slideScale;
+    const lx = Math.round((e.clientX - rect.left) / slideScale);
+    const ly = Math.round((e.clientY - rect.top) / slideScale);
+    const now = Date.now();
     setLaserTrail((prev) => [
       ...prev.slice(-28),
       { x: lx, y: ly, t: performance.now() },
     ]);
+    if (
+      isLiveBroadcastingToTeam &&
+      onBroadcastLaserPoint &&
+      now - lastLaserSentRef.current >= 42
+    ) {
+      lastLaserSentRef.current = now;
+      onBroadcastLaserPoint(lx, ly);
+    }
   }
 
   return (
@@ -336,6 +417,54 @@ export default function SlidePresentationOverlay({
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Follower Indicator OR Live Broadcast to Team Toggle */}
+            {followingPresenterName ? (
+              <button
+                type="button"
+                onClick={onStopFollowingPresenter}
+                title="Klik untuk keluar dari sinkronisasi presenter dan navigasi sendiri"
+                className="px-2.5 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span>Live: {followingPresenterName}</span>
+              </button>
+            ) : (
+              onToggleLiveBroadcast && (
+                <button
+                  type="button"
+                  onClick={onToggleLiveBroadcast}
+                  title="Tampilkan & sinkronkan slide ini secara real-time ke seluruh rekan tim di board"
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    isLiveBroadcastingToTeam
+                      ? "bg-rose-600 text-white shadow-sm shadow-rose-600/40"
+                      : "bg-white/[0.08] hover:bg-white/15 text-neutral-200 border border-white/10"
+                  }`}
+                >
+                  <Radio
+                    className={`w-3.5 h-3.5 ${
+                      isLiveBroadcastingToTeam ? "animate-pulse" : ""
+                    }`}
+                  />
+                  <span>
+                    {isLiveBroadcastingToTeam ? "Live ke Tim" : "Present ke Tim"}
+                  </span>
+                </button>
+              )
+            )}
+
+            {/* Quick Share Screen Trigger Inside Presentation Mode */}
+            {onRequestStartScreenShare && !followingPresenterName && (
+              <button
+                type="button"
+                onClick={onRequestStartScreenShare}
+                title="Bagikan Layar / Aplikasi / Tab Browser (Share Screen)"
+                className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-neutral-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <MonitorUp className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Share Screen</span>
+              </button>
+            )}
+
             {/* Presenter Clock */}
             <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] font-mono text-neutral-300">
               <Clock className="w-3 h-3 text-[#ffd02f]" />
@@ -760,14 +889,14 @@ export default function SlidePresentationOverlay({
               </svg>
             </div>
 
-            {/* Glowing Laser Pointer Overlay */}
-            {laserEnabled && laserTrail.length > 0 && (
+            {/* Glowing Laser Pointer Overlay (Local Presenter OR Synced Remote Presenter) */}
+            {((laserEnabled && laserTrail.length > 0) || remoteLaserPoint) && (
               <svg
                 width={slideW}
                 height={slideH}
                 className="absolute inset-0 pointer-events-none z-30"
               >
-                {laserTrail.length > 1 && (
+                {laserEnabled && laserTrail.length > 1 && (
                   <polyline
                     points={laserTrail.map((p) => `${p.x},${p.y}`).join(" ")}
                     fill="none"
@@ -777,14 +906,34 @@ export default function SlidePresentationOverlay({
                     strokeLinejoin="round"
                   />
                 )}
-                <circle
-                  cx={laserTrail[laserTrail.length - 1].x}
-                  cy={laserTrail[laserTrail.length - 1].y}
-                  r={6}
-                  fill="#e11d48"
-                  stroke="#ffffff"
-                  strokeWidth={2}
-                />
+                {laserEnabled && laserTrail.length > 0 && (
+                  <circle
+                    cx={laserTrail[laserTrail.length - 1].x}
+                    cy={laserTrail[laserTrail.length - 1].y}
+                    r={6}
+                    fill="#e11d48"
+                    stroke="#ffffff"
+                    strokeWidth={2}
+                  />
+                )}
+                {remoteLaserPoint && (
+                  <g>
+                    <circle
+                      cx={remoteLaserPoint.x}
+                      cy={remoteLaserPoint.y}
+                      r={13}
+                      fill="rgba(244,63,94,0.28)"
+                    />
+                    <circle
+                      cx={remoteLaserPoint.x}
+                      cy={remoteLaserPoint.y}
+                      r={6.5}
+                      fill="#e11d48"
+                      stroke="#ffffff"
+                      strokeWidth={2}
+                    />
+                  </g>
+                )}
               </svg>
             )}
           </div>
@@ -795,9 +944,13 @@ export default function SlidePresentationOverlay({
         {!isFullscreen && (
           <button
             type="button"
-            disabled={currentIndex >= frames.length - 1}
+            disabled={!canGoNext}
             onClick={goNext}
-            title="Next Slide (→ / Space)"
+            title={
+              currentIndex >= frames.length - 1 && loopBackTargetIndex >= 0
+                ? `Loop ke Slide ${loopBackTargetIndex + 1} (→ / Space)`
+                : "Next Slide (→ / Space)"
+            }
             className="absolute right-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
@@ -824,9 +977,13 @@ export default function SlidePresentationOverlay({
 
               <button
                 type="button"
-                disabled={currentIndex >= frames.length - 1}
+                disabled={!canGoNext}
                 onClick={goNext}
-                title="Next (→ / Space)"
+                title={
+                  currentIndex >= frames.length - 1 && loopBackTargetIndex >= 0
+                    ? `Loop ke Slide ${loopBackTargetIndex + 1} (→ / Space)`
+                    : "Next (→ / Space)"
+                }
                 className="w-7 h-7 rounded-full hover:bg-white/15 disabled:opacity-30 flex items-center justify-center transition cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -853,7 +1010,7 @@ export default function SlidePresentationOverlay({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setCurrentIndex(idx)}
+                onClick={() => navigateToSlide(idx)}
                 className={`px-3.5 py-2 rounded-xl border text-left shrink-0 w-44 transition cursor-pointer ${
                   active
                     ? "bg-white/15 border-white text-white"
@@ -899,11 +1056,13 @@ export default function SlidePresentationOverlay({
             </span>
             <button
               type="button"
-              disabled={currentIndex >= frames.length - 1}
+              disabled={!canGoNext}
               onClick={goNext}
               className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
             >
-              Next →
+              {currentIndex >= frames.length - 1 && loopBackTargetIndex >= 0
+                ? `↻ Slide ${loopBackTargetIndex + 1}`
+                : "Next →"}
             </button>
           </div>
         </footer>

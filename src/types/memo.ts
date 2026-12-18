@@ -209,6 +209,10 @@ export interface WidgetStyle {
   layerName?: string;
   groupName?: string;
   hidden?: boolean;
+  // Figma-Prototype-style Presentation Flow Arrow metadata (Frame A -> Frame B)
+  nextFrameId?: string | null;
+  isFlowStart?: boolean;
+  flowFromSide?: "top" | "right" | "bottom" | "left";
   // Multi-select Group ID (Ctrl+G / Ctrl+Shift+G)
   groupId?: string | null;
   // Native Mind Map tree metadata

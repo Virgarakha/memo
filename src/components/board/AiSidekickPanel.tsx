@@ -683,7 +683,7 @@ export default function AiSidekickPanel({
         `--- DOKUMEN ${idx + 1}: "${f.name}" (Tipe: ${f.mimeType.toUpperCase()}, Update: ${f.updatedAt}) ---\n${f.content}`
     );
 
-    return `Sumber Plugin Aktif: ${catalog.name} (${catalog.slashCommand})${connState.accountEmail ? ` — Akun: ${connState.accountEmail}` : ""}\nTotal Dokumen Diakses: ${filesToInclude.length}\n\n${blocks.join("\n\n").slice(0, 13_500)}`;
+    return `Sumber Plugin Aktif: ${catalog.name} (${catalog.slashCommand})${connState.accountEmail ? ` — Akun: ${connState.accountEmail}` : ""}\nTotal Dokumen Diakses: ${filesToInclude.length}\n\n${blocks.join("\n\n").slice(0, 28_000)}`;
   }
 
   async function sendPrompt(
@@ -864,9 +864,39 @@ export default function AiSidekickPanel({
         }
       }
 
-      const externalAppContext = effectiveSelection
+      const previousThreadApp =
+        [...activeThread.messages]
+          .reverse()
+          .find((m) => m.attachedApp)?.attachedApp ?? null;
+      const mentionsExternalFile =
+        /\b(file|dokumen|laporan|proposal|makalah|skripsi|proyek\s+akhir|jurnal|pdf|gdoc|drive)\b/i.test(
+          cleanedPromptText
+        );
+      const fallbackSelection: AttachedAppSelection | null =
+        !effectiveSelection &&
+        canUsePlanFeature(teamPlan, "app_connectors") &&
+        (previousThreadApp ||
+          (mentionsExternalFile &&
+            connectorsState.gdrive.installed &&
+            connectorsState.gdrive.files.length > 0))
+          ? previousThreadApp
+            ? {
+                connectorId: previousThreadApp.connectorId,
+                fileId: null,
+                label: previousThreadApp.label,
+              }
+            : {
+                connectorId: "gdrive",
+                fileId: null,
+                label: connectorsState.gdrive.files[0]?.name || "Google Drive",
+              }
+          : null;
+
+      const resolvedSelection = effectiveSelection ?? fallbackSelection;
+
+      const externalAppContext = resolvedSelection
         ? buildExternalConnectorContext(
-            effectiveSelection,
+            resolvedSelection,
             latestConnectors,
             extraLiveDriveFile
           )

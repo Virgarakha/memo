@@ -245,6 +245,454 @@ export function findContainingFrameId(
   return null;
 }
 
+export interface FrameFlowEdge {
+  fromFrame: CanvasWidget;
+  toFrame: CanvasWidget;
+  fromOrder: number;
+  toOrder: number;
+  flowIndex: number;
+  isLoopBack: boolean;
+}
+
+export interface PresentationFlowChain {
+  flowIndex: number;
+  startFrameId: string;
+  frames: CanvasWidget[];
+}
+
+export interface PresentationFrameFlowGraph {
+  orderedFrames: CanvasWidget[];
+  flows: PresentationFlowChain[];
+  flowChainByFrameId: Map<string, PresentationFlowChain>;
+  edges: FrameFlowEdge[];
+  flowOrderByFrameId: Map<string, number>;
+  connectedFrameIds: Set<string>;
+  startFrameId: string | null;
+  hasFlowArrows: boolean;
+}
+
+/**
+ * Resolves independent Figma-Prototype-style presentation flow chains (`flows`)
+ * by traversing `frame.style.nextFrameId` from explicit `isFlowStart` or chain heads (`inDegree === 0`).
+ * Each connected chain gets its own 1-based slide sequence (`1 -> 2 -> 3`) and isolated presentation deck!
+ */
+export function resolvePresentationFrameFlow(
+  rawFrames: CanvasWidget[]
+): PresentationFrameFlowGraph {
+  const visibleFrames = rawFrames.filter(
+    (w) => w.type === "frame" && !w.style.hidden
+  );
+  const baseSorted = [...visibleFrames].sort(
+    (a, b) => a.z_index - b.z_index || a.x - b.x || a.y - b.y
+  );
+
+  const frameById = new Map(baseSorted.map((f) => [f.id, f]));
+  const nextMap = new Map<string, string>();
+  const inDegree = new Map<string, number>();
+
+  for (const f of baseSorted) {
+    inDegree.set(f.id, 0);
+  }
+
+  for (const f of baseSorted) {
+    const targetId = f.style.nextFrameId;
+    if (targetId && targetId !== f.id && frameById.has(targetId)) {
+      nextMap.set(f.id, targetId);
+      inDegree.set(targetId, (inDegree.get(targetId) ?? 0) + 1);
+    }
+  }
+
+  const explicitStarts = baseSorted.filter((f) => Boolean(f.style.isFlowStart));
+  const hasFlowArrows = nextMap.size > 0;
+
+  if (!hasFlowArrows && explicitStarts.length === 0) {
+    const flowOrderByFrameId = new Map<string, number>();
+    baseSorted.forEach((f, idx) => {
+      flowOrderByFrameId.set(f.id, idx + 1);
+    });
+    return {
+      orderedFrames: baseSorted,
+      flows: [],
+      flowChainByFrameId: new Map(),
+      edges: [],
+      flowOrderByFrameId,
+      connectedFrameIds: new Set<string>(),
+      startFrameId: baseSorted[0]?.id ?? null,
+      hasFlowArrows: false,
+    };
+  }
+
+  const globalVisited = new Set<string>();
+  const orderedFrames: CanvasWidget[] = [];
+  const flows: PresentationFlowChain[] = [];
+  const flowChainByFrameId = new Map<string, PresentationFlowChain>();
+  const flowOrderByFrameId = new Map<string, number>();
+
+  const buildChainFromHead = (head: CanvasWidget) => {
+    const chainVisited = new Set<string>();
+    const chainFrames: CanvasWidget[] = [];
+    let cur: CanvasWidget | undefined = head;
+
+    while (cur && !chainVisited.has(cur.id)) {
+      chainVisited.add(cur.id);
+      chainFrames.push(cur);
+      if (!globalVisited.has(cur.id)) {
+        globalVisited.add(cur.id);
+        orderedFrames.push(cur);
+      }
+      const nextId = nextMap.get(cur.id);
+      cur = nextId ? frameById.get(nextId) : undefined;
+    }
+
+    if (chainFrames.length === 0) return;
+    const chain: PresentationFlowChain = {
+      flowIndex: flows.length + 1,
+      startFrameId: head.id,
+      frames: chainFrames,
+    };
+    flows.push(chain);
+
+    chainFrames.forEach((f, idx) => {
+      if (!flowChainByFrameId.has(f.id)) {
+        flowChainByFrameId.set(f.id, chain);
+        flowOrderByFrameId.set(f.id, idx + 1);
+      }
+    });
+  };
+
+  // 1. Explicit `isFlowStart` frames take top priority (if it's a chain head or standalone start)
+  for (const head of explicitStarts) {
+    if (!globalVisited.has(head.id) && (inDegree.get(head.id) ?? 0) === 0) {
+      buildChainFromHead(head);
+    }
+  }
+
+  // 2. Natural chain heads: frames with an outgoing arrow and zero incoming arrows (ordered left-to-right, top-to-bottom)
+  const spatialSorted = [...baseSorted].sort(
+    (a, b) => a.x - b.x || a.y - b.y || a.z_index - b.z_index
+  );
+  for (const head of spatialSorted) {
+    if (
+      !globalVisited.has(head.id) &&
+      nextMap.has(head.id) &&
+      (inDegree.get(head.id) ?? 0) === 0
+    ) {
+      buildChainFromHead(head);
+    }
+  }
+
+  // 3. Explicit `isFlowStart` inside a closed cycle
+  for (const head of explicitStarts) {
+    if (!globalVisited.has(head.id)) {
+      buildChainFromHead(head);
+    }
+  }
+
+  // 4. Closed cycles (every node in the cycle has inDegree >= 1)
+  for (const head of spatialSorted) {
+    if (!globalVisited.has(head.id) && nextMap.has(head.id)) {
+      buildChainFromHead(head);
+    }
+  }
+
+  // 5. Append remaining standalone unlinked frames to `orderedFrames` (for Frames list / PDF export),
+  //    while keeping `flows` strictly scoped to connected Prototype Flow chains!
+  for (const rest of baseSorted) {
+    if (!globalVisited.has(rest.id)) {
+      globalVisited.add(rest.id);
+      orderedFrames.push(rest);
+    }
+  }
+
+  const connectedFrameIds = new Set<string>();
+  const edges: FrameFlowEdge[] = [];
+  for (const [fromId, toId] of nextMap.entries()) {
+    const fromFrame = frameById.get(fromId);
+    const toFrame = frameById.get(toId);
+    if (!fromFrame || !toFrame) continue;
+    connectedFrameIds.add(fromId);
+    connectedFrameIds.add(toId);
+
+    const sourceChain = flowChainByFrameId.get(fromId);
+    const fromOrder = flowOrderByFrameId.get(fromId) ?? 1;
+    const toIdxInSourceChain = sourceChain
+      ? sourceChain.frames.findIndex((f) => f.id === toId)
+      : -1;
+    const toOrder =
+      toIdxInSourceChain >= 0
+        ? toIdxInSourceChain + 1
+        : (flowOrderByFrameId.get(toId) ?? 1);
+
+    edges.push({
+      fromFrame,
+      toFrame,
+      fromOrder,
+      toOrder,
+      flowIndex: sourceChain?.flowIndex ?? 1,
+      isLoopBack: toIdxInSourceChain >= 0 && toIdxInSourceChain + 1 <= fromOrder,
+    });
+  }
+
+  edges.sort((a, b) => a.flowIndex - b.flowIndex || a.fromOrder - b.fromOrder);
+
+  const startFrameId =
+    flows[0]?.startFrameId ?? orderedFrames[0]?.id ?? null;
+
+  return {
+    orderedFrames,
+    flows,
+    flowChainByFrameId,
+    edges,
+    flowOrderByFrameId,
+    connectedFrameIds,
+    startFrameId,
+    hasFlowArrows,
+  };
+}
+
+/**
+ * Resolves the exact subset of Slides (`deckFrames`) and `initialIndex` for Presentation Mode:
+ * - When Prototype Flow Arrows exist on the board:
+ *   - Clicking/selecting ANY slide in a connected chain (e.g., 3 connected slides on the left)
+ *     presents ONLY the slides in that connected chain (`1 / 3` .. `3 / 3`), NOT unrelated slides elsewhere on the board!
+ *   - Clicking a standalone unconnected frame presents ONLY that single frame (`1 / 1`).
+ *   - Clicking Top-Bar Present with nothing selected presents ONLY the primary Flow chain (`flows[0]`).
+ * - When NO Prototype Flow Arrows exist anywhere on the board:
+ *   - Presents all visible Frames on the board in classic slide order.
+ */
+export function getPresentationDeckForFrame(
+  graph: PresentationFrameFlowGraph,
+  targetFrameId?: string | null
+): { deckFrames: CanvasWidget[]; initialIndex: number } {
+  if (!graph.hasFlowArrows && graph.flows.length === 0) {
+    const idx = targetFrameId
+      ? graph.orderedFrames.findIndex((f) => f.id === targetFrameId)
+      : 0;
+    return {
+      deckFrames: graph.orderedFrames,
+      initialIndex: idx >= 0 ? idx : 0,
+    };
+  }
+
+  if (targetFrameId) {
+    const chain = graph.flowChainByFrameId.get(targetFrameId);
+    if (chain && chain.frames.length > 0) {
+      const idx = chain.frames.findIndex((f) => f.id === targetFrameId);
+      return {
+        deckFrames: chain.frames,
+        initialIndex: idx >= 0 ? idx : 0,
+      };
+    }
+
+    const standalone = graph.orderedFrames.find((f) => f.id === targetFrameId);
+    if (standalone) {
+      return {
+        deckFrames: [standalone],
+        initialIndex: 0,
+      };
+    }
+  }
+
+  const primaryChain = graph.flows[0];
+  if (primaryChain && primaryChain.frames.length > 0) {
+    return {
+      deckFrames: primaryChain.frames,
+      initialIndex: 0,
+    };
+  }
+
+  return {
+    deckFrames: graph.orderedFrames,
+    initialIndex: 0,
+  };
+}
+
+export function getRectAnchorOnSide(
+  rect: Rect,
+  side: AnchorSide
+): AnchorPoint {
+  switch (side) {
+    case "top":
+      return { x: rect.x + rect.width / 2, y: rect.y, side: "top" };
+    case "bottom":
+      return {
+        x: rect.x + rect.width / 2,
+        y: rect.y + rect.height,
+        side: "bottom",
+      };
+    case "left":
+      return { x: rect.x, y: rect.y + rect.height / 2, side: "left" };
+    case "right":
+    default:
+      return {
+        x: rect.x + rect.width,
+        y: rect.y + rect.height / 2,
+        side: "right",
+      };
+  }
+}
+
+export function buildFrameFlowSvgPath(
+  fromFrame: Rect,
+  toFrame: Rect,
+  preferredFromSide?: AnchorSide
+): {
+  path: string;
+  start: AnchorPoint;
+  end: AnchorPoint;
+  midX: number;
+  midY: number;
+} {
+  const fcx = fromFrame.x + fromFrame.width / 2;
+  const fcy = fromFrame.y + fromFrame.height / 2;
+  const tcx = toFrame.x + toFrame.width / 2;
+  const tcy = toFrame.y + toFrame.height / 2;
+
+  const gapRight = toFrame.x - (fromFrame.x + fromFrame.width);
+  const gapLeft = fromFrame.x - (toFrame.x + toFrame.width);
+  const gapBottom = toFrame.y - (fromFrame.y + fromFrame.height);
+  const gapTop = fromFrame.y - (toFrame.y + toFrame.height);
+
+  let fromSide: AnchorSide;
+  if (preferredFromSide) {
+    fromSide = preferredFromSide;
+  } else if (
+    gapRight >= -36 &&
+    Math.abs(tcy - fcy) <= Math.max(fromFrame.height, toFrame.height) * 1.35
+  ) {
+    fromSide = "right";
+  } else if (
+    gapLeft >= 16 &&
+    Math.abs(tcy - fcy) <= Math.max(fromFrame.height, toFrame.height) * 1.15
+  ) {
+    fromSide = "left";
+  } else if (tcy >= fcy) {
+    fromSide = "bottom";
+  } else {
+    fromSide = "top";
+  }
+
+  let toSide: AnchorSide;
+  if (fromSide === "right") {
+    if (gapRight >= -48) {
+      toSide = "left";
+    } else if (gapBottom >= 24) {
+      toSide = "top";
+    } else if (gapTop >= 24) {
+      toSide = "bottom";
+    } else {
+      toSide = "right";
+    }
+  } else if (fromSide === "left") {
+    if (gapLeft >= -48) {
+      toSide = "right";
+    } else if (gapBottom >= 24) {
+      toSide = "top";
+    } else if (gapTop >= 24) {
+      toSide = "bottom";
+    } else {
+      toSide = "left";
+    }
+  } else if (fromSide === "bottom") {
+    if (gapBottom >= -24) {
+      toSide = "top";
+    } else if (
+      Math.abs(tcy - fcy) <=
+      Math.max(fromFrame.height, toFrame.height) * 0.75
+    ) {
+      // Sweeping under-arc when connecting horizontally via bottom handles
+      toSide = "bottom";
+    } else {
+      toSide = tcx >= fcx ? "left" : "right";
+    }
+  } else {
+    if (gapTop >= -24) {
+      toSide = "bottom";
+    } else if (
+      Math.abs(tcy - fcy) <=
+      Math.max(fromFrame.height, toFrame.height) * 0.75
+    ) {
+      // Sweeping over-arc when connecting horizontally via top handles
+      toSide = "top";
+    } else {
+      toSide = tcx >= fcx ? "left" : "right";
+    }
+  }
+
+  const start = getRectAnchorOnSide(fromFrame, fromSide);
+  const end = getRectAnchorOnSide(toFrame, toSide);
+
+  const chord = Math.hypot(end.x - start.x, end.y - start.y);
+  const sameOuterArc = fromSide === toSide;
+  const dist = sameOuterArc
+    ? Math.min(260, Math.max(96, chord * 0.32))
+    : Math.min(220, Math.max(56, chord * 0.44));
+
+  const c1 = offsetBySide(start, dist);
+  const c2 = offsetBySide(end, dist);
+
+  // Exact cubic Bezier midpoint B(0.5) so the flow badge sits directly on the curve
+  const midX = 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x;
+  const midY = 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y;
+
+  return {
+    path: `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`,
+    start,
+    end,
+    midX,
+    midY,
+  };
+}
+
+export function buildFrameFlowPreviewPath(
+  fromFrame: Rect,
+  fromSide: AnchorSide,
+  cursorWorld: { x: number; y: number },
+  snappedTargetFrame?: Rect | null
+): {
+  path: string;
+  start: AnchorPoint;
+  end: { x: number; y: number };
+} {
+  if (snappedTargetFrame) {
+    const snapped = buildFrameFlowSvgPath(
+      fromFrame,
+      snappedTargetFrame,
+      fromSide
+    );
+    return {
+      path: snapped.path,
+      start: snapped.start,
+      end: { x: snapped.end.x, y: snapped.end.y },
+    };
+  }
+
+  const start = getRectAnchorOnSide(fromFrame, fromSide);
+  const dx = cursorWorld.x - start.x;
+  const dy = cursorWorld.y - start.y;
+  const chord = Math.hypot(dx, dy);
+  const dist = Math.min(200, Math.max(44, chord * 0.42));
+
+  let endSide: AnchorSide;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    endSide = dx >= 0 ? "left" : "right";
+  } else {
+    endSide = dy >= 0 ? "top" : "bottom";
+  }
+
+  const c1 = offsetBySide(start, dist);
+  const c2 = offsetBySide(
+    { x: cursorWorld.x, y: cursorWorld.y, side: endSide },
+    dist
+  );
+
+  return {
+    path: `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${cursorWorld.x} ${cursorWorld.y}`,
+    start,
+    end: cursorWorld,
+  };
+}
+
 /**
  * Renders all widgets of the board to a standalone SVG string (used for both SVG download and 2x Retina PNG export).
  */

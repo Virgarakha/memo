@@ -147,6 +147,15 @@ ${selectedTargets
 2. HANYA buat objek baru terpisah apabila user SECARA EKSPLISIT meminta dibuatkan komponen baru yang berbeda jenis.`
       : "";
 
+  const narrativeProseRule = `
+ATURAN GAYA PENULISAN PARAGRAF NARATIF vs LIST (SANGAT PENTING — WAJIB DIPATUHI):
+1. Jika user meminta menuliskan, memasukkan, atau mengambil teks bacaan/karya tulis seperti Latar Belakang, Pendahuluan, Abstrak, Biografi, Sejarah, Deskripsi, Penjelasan, Tinjauan Pustaka, Pembahasan, atau Kesimpulan (terutama dari file/dokumen):
+   - WAJIB tulis dalam bentuk PARAGRAF NARATIF UTUH YANG MENGALIR (kalimat lengkap bersambung dari awal sampai akhir paragraf, pisahkan antar-paragraf dengan baris kosong \\n\\n) layaknya bab laporan/karya tulis ilmiah.
+   - DILARANG KERAS memecah tulisan menjadi poin-poin bernomor ("1. ...", "2. ...", "3. ..."), sub-judul poin buatan ("1. Urgensi...:"), atau bullet list ("- ...", "• ...", "* ..."), KECUALI user secara eksplisit mengetik kata "poin", "list", "daftar", "bullet", atau "outline".
+2. Jika mengambil isi dari [KONTEKS DOKUMEN PLUGIN EKSTERNAL (GOOGLE DRIVE / APPS)]:
+   - Apabila bagian yang diminta user (misalnya "Latar Belakang") sudah tertulis dalam bentuk paragraf di file sumber, SALIN / TULISKAN KEMBALI paragraf asli dari file tersebut secara utuh dan setia pada teks aslinya — JANGAN dirangkum atau dipotong menjadi daftar poin/outline!
+   - Apabila file sumber berupa slide presentasi atau catatan poin namun user meminta menuliskan "Latar Belakang" / paragraf penjelasan, rangkai seluruh fakta dan data dari file tersebut menjadi beberapa paragraf esai naratif yang mengalir mulus tanpa bullet list maupun penomoran.`;
+
   if (plan === "free") {
     return `${personaRole}
 [MODE AI DASAR — PAKET FREE]
@@ -158,7 +167,7 @@ Workspace ini berada pada PAKET FREE dengan kemampuan AI terbatas:
    - "shape" (1 kotak shape sederhana: { "shapeBlock": { "text": "...", "variant": "rounded" | "pill" | "circle" | "diamond" } })
    - "stickies" (MAKSIMAL ${FREE_AI_MAX_STICKIES} sticky notes singkat: { "stickies": [{ "text": "..." }] })
    - atau "canvasDrop": null jika hanya menjawab pertanyaan / merangkum isi board.
-3. DILARANG membuat "flowchart", "table", "kanban", "doc", "matrix", "timeline", "journey", "prototype", atau "slides" pada Paket Free.${forcedRule}${selectionRule}
+3. DILARANG membuat "flowchart", "table", "kanban", "doc", "matrix", "timeline", "journey", "prototype", atau "slides" pada Paket Free.${narrativeProseRule}${forcedRule}${selectionRule}
 
 ATURAN OUTPUT JSON (WAJIB):
 Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence:
@@ -170,7 +179,7 @@ Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence:
   }
 
   return `${personaRole}
-Tugasmu membantu user berdiskusi, merangkum isi board, mengedit langsung objek yang dipilih user di kanvas, melakukan brainstorming, dan menghasilkan objek visual ke kanvas board.${forcedRule}${selectionRule}
+Tugasmu membantu user berdiskusi, merangkum isi board, mengedit langsung objek yang dipilih user di kanvas, melakukan brainstorming, dan menghasilkan objek visual ke kanvas board.${narrativeProseRule}${forcedRule}${selectionRule}
 
 ATURAN OUTPUT JSON (WAJIB):
 Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence dengan skema persis berikut:
@@ -218,7 +227,7 @@ SKEMA "canvasDrop" BERDASARKAN "kind":
     "title": "Judul Dokumen",
     "subtitle": "Subjudul singkat",
     "blocks": [{ "kind": "heading" | "paragraph" | "todo", "text": "..." }]
-  }.
+  } (gunakan "paragraph" untuk paragraf naratif seperti Latar Belakang/Pendahuluan; gunakan "todo" HANYA untuk daftar tugas/checklist).
 - Jika kind = "matrix": tambahkan "matrix": {
     "title": "Judul Matrix",
     "xAxisLabel": "Effort →",
@@ -249,6 +258,162 @@ SKEMA "canvasDrop" BERDASARKAN "kind":
   ] (buat 3-5 slide presentasi 16:9).`;
 }
 
+const EXPLICIT_LIST_REQUEST_REGEX =
+  /\b(list|poin(?:-poin)?|daftar|bullet|nomor|penomoran|urut(?:an)?|outline|kerangka|langkah(?:-langkah)?|steps?|checklist|to-?do|rundown)\b/i;
+
+const NARRATIVE_PROSE_REQUEST_REGEX =
+  /\b(latar\s+belakang|pendahuluan|abstrak|paragraf|narasi|naratif|esai|essay|biografi|sejarah|deskripsi|pembahasan|kesimpulan|penjelasan|tinjauan\s+pustaka|ringkasan\s+eksekutif|cerita(?:kan)?)\b/i;
+
+/**
+ * Converts accidental numbered outline headings ("1. Subjudul:") and bullet lists ("- Poin...")
+ * into clean, natural flowing paragraphs when the user asked for narrative writing (e.g. Latar Belakang)
+ * and did NOT ask for a list/bullet outline.
+ */
+function convertOutlineTextToFlowingParagraphs(rawText: string): string {
+  const lines = rawText.replace(/\r\n/g, "\n").split("\n");
+  const paragraphs: string[] = [];
+  let currentSentences: string[] = [];
+
+  const flushParagraph = () => {
+    if (currentSentences.length === 0) return;
+    const joined = currentSentences.join(" ").replace(/\s{2,}/g, " ").trim();
+    if (joined) paragraphs.push(joined);
+    currentSentences = [];
+  };
+
+  const ensureSentenceEnd = (s: string): string => {
+    const t = s.trim();
+    if (!t) return "";
+    if (/[.!?)"”]$/.test(t)) return t;
+    if (t.endsWith(":")) return `${t.slice(0, -1).trim()}.`;
+    return `${t}.`;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushParagraph();
+      continue;
+    }
+
+    // 1. Skip standalone numbered outline section labels like "1. Urgensi Pemantauan Kualitas Udara Ruangan:"
+    if (
+      /^(?:\d+[.)]|[A-Z][.)])\s+[^.!?]{2,95}:\s*$/.test(trimmed)
+    ) {
+      flushParagraph();
+      continue;
+    }
+
+    // 2. Bullet item ("- ...", "• ...", "* ..."): weave cleanly into the active paragraph
+    const bulletMatch = trimmed.match(/^(?:[-•*])\s+(.+)$/);
+    if (bulletMatch?.[1]) {
+      let item = bulletMatch[1].trim();
+      // Smooth "Label: penjelasan" inside bullets (e.g. "Input: Sensor MQ-2...") into natural prose
+      const labelColon = item.match(/^([A-Za-zÀ-ÿ0-9/&\s]{2,22}):\s+(.+)$/);
+      if (labelColon) {
+        const rest = labelColon[2].trim();
+        const restLower =
+          rest.length > 1 && rest[1] !== rest[1].toUpperCase()
+            ? rest[0].toLowerCase() + rest.slice(1)
+            : rest;
+        item = `Bagian ${labelColon[1].trim()} mencakup ${restLower}`;
+      }
+      if (currentSentences.length > 0) {
+        const prevIdx = currentSentences.length - 1;
+        if (currentSentences[prevIdx].endsWith(":")) {
+          currentSentences[prevIdx] = `${currentSentences[prevIdx].slice(0, -1).trim()}.`;
+        }
+      }
+      currentSentences.push(ensureSentenceEnd(item));
+      continue;
+    }
+
+    // 3. Numbered full paragraph ("1. Udara di dalam ruangan merupakan..."): strip leading number
+    const numberedParaMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+    if (numberedParaMatch?.[1]) {
+      flushParagraph();
+      currentSentences.push(numberedParaMatch[1].trim());
+      flushParagraph();
+      continue;
+    }
+
+    // 4. Short standalone title line at the very top (e.g. "LATAR BELAKANG PROYEK AKHIR")
+    if (
+      paragraphs.length === 0 &&
+      currentSentences.length === 0 &&
+      trimmed.length <= 90 &&
+      !/[.!?]$/.test(trimmed)
+    ) {
+      paragraphs.push(trimmed);
+      continue;
+    }
+
+    currentSentences.push(trimmed);
+  }
+
+  flushParagraph();
+  return paragraphs.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function enforceNarrativeProseOnDrop(
+  drop: SidekickCanvasDrop | null,
+  prompt: string
+): SidekickCanvasDrop | null {
+  if (!drop) return null;
+  if (EXPLICIT_LIST_REQUEST_REGEX.test(prompt)) return drop;
+  if (!NARRATIVE_PROSE_REQUEST_REGEX.test(prompt)) return drop;
+
+  if (drop.kind === "update_selected" && Array.isArray(drop.updates)) {
+    return {
+      ...drop,
+      updates: drop.updates.map((u) => ({
+        ...u,
+        ...(typeof u.text === "string" && u.text.trim()
+          ? { text: convertOutlineTextToFlowingParagraphs(u.text) }
+          : {}),
+      })),
+    };
+  }
+
+  if (drop.kind === "text" && drop.textBlock?.text) {
+    return {
+      ...drop,
+      textBlock: {
+        ...drop.textBlock,
+        text: convertOutlineTextToFlowingParagraphs(drop.textBlock.text),
+      },
+    };
+  }
+
+  if (drop.kind === "shape" && drop.shapeBlock?.text) {
+    return {
+      ...drop,
+      shapeBlock: {
+        ...drop.shapeBlock,
+        text: convertOutlineTextToFlowingParagraphs(drop.shapeBlock.text),
+      },
+    };
+  }
+
+  if (drop.kind === "doc" && drop.doc && Array.isArray(drop.doc.blocks)) {
+    return {
+      ...drop,
+      doc: {
+        ...drop.doc,
+        blocks: drop.doc.blocks.map((b) => ({
+          kind: b.kind === "todo" ? "paragraph" : b.kind,
+          text:
+            b.kind === "heading"
+              ? b.text.replace(/^\d+[.)]\s+/, "").replace(/:\s*$/, "")
+              : convertOutlineTextToFlowingParagraphs(b.text),
+        })),
+      },
+    };
+  }
+
+  return drop;
+}
+
 function normalizeDropForSelectedTarget(
   drop: SidekickCanvasDrop | null,
   prompt: string,
@@ -274,14 +439,17 @@ function normalizeDropForSelectedTarget(
   if (explicitlyAskedSeparateFormat) return drop;
 
   if (drop.kind === "doc" && drop.doc && drop.doc.blocks.length > 0) {
+    const wantsList = EXPLICIT_LIST_REQUEST_REGEX.test(prompt);
     const formattedLines: string[] = [];
     if (drop.doc.title) formattedLines.push(drop.doc.title);
     if (drop.doc.subtitle) formattedLines.push(drop.doc.subtitle);
     for (const blk of drop.doc.blocks) {
       if (blk.kind === "heading") {
-        formattedLines.push(`\n${blk.text}`);
+        if (wantsList) {
+          formattedLines.push(`\n${blk.text}`);
+        }
       } else if (blk.kind === "todo") {
-        formattedLines.push(`• ${blk.text}`);
+        formattedLines.push(wantsList ? `• ${blk.text}` : blk.text);
       } else {
         formattedLines.push(blk.text);
       }
@@ -495,7 +663,7 @@ export async function POST(request: NextRequest) {
   const boardContext = (body.boardContext || "").slice(0, maxContextChars);
   const externalAppContext = isFreePlan
     ? ""
-    : (body.externalAppContext || "").trim().slice(0, 14_000);
+    : (body.externalAppContext || "").trim().slice(0, 28_000);
   const selectedTargets = Array.isArray(body.selectedTargets)
     ? body.selectedTargets.slice(0, isFreePlan ? 3 : 12)
     : [];
@@ -591,11 +759,14 @@ export async function POST(request: NextRequest) {
 
       const structured = parseGeminiJsonSafe(rawText);
       let finalReply = structured.reply;
-      let normalizedDrop = normalizeDropForSelectedTarget(
-        structured.canvasDrop,
-        prompt,
-        selectedTargets,
-        body.forcedFormat
+      let normalizedDrop = enforceNarrativeProseOnDrop(
+        normalizeDropForSelectedTarget(
+          structured.canvasDrop,
+          prompt,
+          selectedTargets,
+          body.forcedFormat
+        ),
+        prompt
       );
 
       // Post-generation Free Plan sanitization
