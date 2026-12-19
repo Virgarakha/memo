@@ -28,7 +28,9 @@ import ShareModal from "@/components/board/ShareModal";
 import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
 import EmbedInsertModal from "@/components/board/EmbedInsertModal";
 import VersionHistoryModal from "@/components/board/VersionHistoryModal";
-import VoiceHuddleBar from "@/components/board/VoiceHuddleBar";
+import VoiceHuddleBar, {
+  type VoiceHuddleBarHandle,
+} from "@/components/board/VoiceHuddleBar";
 import TeamScreenShare from "@/components/board/TeamScreenShare";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import FormatsMenu from "@/components/board/FormatsMenu";
@@ -195,6 +197,7 @@ import {
   Group,
   Hand,
   Hash,
+  Headphones,
   History,
   Home,
   ImagePlus,
@@ -209,6 +212,7 @@ import {
   Maximize2,
   MessageCircleMore,
   Minus,
+  MonitorUp,
   MoreHorizontal,
   MousePointer2,
   MousePointerClick,
@@ -538,6 +542,8 @@ export default function CanvasWorkspace({
   const [showMinimap, setShowMinimap] = useState(false);
   const [showSidekickPanel, setShowSidekickPanel] = useState(!embedViewOnly);
   const [mobileAiOpen, setMobileAiOpen] = useState(false);
+  const [showMobileBoardMenu, setShowMobileBoardMenu] = useState(false);
+  const voiceHuddleRef = useRef<VoiceHuddleBarHandle | null>(null);
   const [sidekickExpandTick, setSidekickExpandTick] = useState(0);
 
   function openAiSidekickExpanded() {
@@ -3443,6 +3449,7 @@ export default function CanvasWorkspace({
         setCustomHexDraft(null);
         setShowStampWheel(false);
         setShowFindReplace(false);
+        setShowMobileBoardMenu(false);
         setCursorChatOpen(false);
         setActiveTool(canEdit ? "select" : "hand");
         setActiveCommentId(null);
@@ -4506,6 +4513,7 @@ export default function CanvasWorkspace({
     setShowExportMenu(false);
     setShowGridMenu(false);
     setShowTimerMenu(false);
+    setShowMobileBoardMenu(false);
     setActiveCommentId(null);
     if (draftCommentPin) {
       setDraftCommentPin(null);
@@ -8271,7 +8279,7 @@ export default function CanvasWorkspace({
               type="button"
               onClick={() => setShowCommandPalette(true)}
               title="Search & Command Palette (Ctrl+K)"
-              className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
+              className="hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
             >
               <Search className="w-[17px] h-[17px]" />
             </button>
@@ -8394,6 +8402,7 @@ export default function CanvasWorkspace({
             {/* Live WebRTC Voice / Audio Huddle */}
             {!embedViewOnly && (
               <VoiceHuddleBar
+                ref={voiceHuddleRef}
                 boardId={board.id}
                 persona={{
                   clientId: persona.clientId,
@@ -8428,8 +8437,8 @@ export default function CanvasWorkspace({
               />
             )}
 
-            {/* Export & Import Menu */}
-            <div className="relative flex items-center shrink-0">
+            {/* Export & Import Menu (Desktop; mobile accesses Export/Import + hidden top-bar tools via ⋯ Board Menu) */}
+            <div className="relative hidden sm:flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -8671,6 +8680,7 @@ export default function CanvasWorkspace({
               <button
                 type="button"
                 onClick={() => {
+                  setShowMobileBoardMenu(false);
                   if (mobileAiOpen) {
                     setMobileAiOpen(false);
                   } else {
@@ -8685,6 +8695,26 @@ export default function CanvasWorkspace({
                 }`}
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
+              </button>
+
+              {/* Mobile & Tablet Board Menu (⋯) — exposes Audio Huddle, Screen Share, Timer, Private Mode, Talktrack, Grid, Insights, MCP, Export & Import */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAiOpen(false);
+                  setShowGridMenu(false);
+                  setShowTimerMenu(false);
+                  setShowExportMenu(false);
+                  setShowMobileBoardMenu((o) => !o);
+                }}
+                title="More board tools & menu"
+                className={`md:hidden h-8 w-8 rounded-[7px] inline-flex items-center justify-center transition cursor-pointer ${
+                  showMobileBoardMenu
+                    ? "bg-[#eef2ff] text-[#4262ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <MoreHorizontal className="w-[18px] h-[18px]" />
               </button>
 
               {/* Desktop AI Dock Toggle */}
@@ -9307,6 +9337,413 @@ export default function CanvasWorkspace({
           )}
         </div>
       )}
+
+      {/* Mobile & Tablet Board Menu Bottom Sheet (Triggered by Top-Right ⋯ button) */}
+      <AnimatePresence>
+        {showMobileBoardMenu && !embedViewOnly && presentingIndex === null && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setShowMobileBoardMenu(false);
+              }}
+              className="fixed inset-0 z-40 bg-black/25"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 18 }}
+              transition={{ type: "spring", stiffness: 500, damping: 34 }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              className="fixed inset-x-2 bottom-2 z-50 max-h-[78dvh] overflow-y-auto rounded-[18px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(0,0,0,0.22)] pb-3 select-none text-[13.5px] text-[#1c1c1e]"
+            >
+              {/* Sticky Sheet Header */}
+              <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs pt-2 pb-2 px-3.5 border-b border-[#ecece9] flex flex-col gap-1.5">
+                <div className="w-10 h-1 rounded-full bg-[#dcdcd8] mx-auto" />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#1c1c1e]">
+                    Board menu
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileBoardMenu(false)}
+                    title="Close"
+                    className="w-7 h-7 rounded-full hover:bg-[#f2f2f0] flex items-center justify-center text-[#656871] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-2 space-y-2.5">
+                {/* Section 1: Live & Collaboration */}
+                <div className="space-y-0.5">
+                  <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
+                    Live &amp; Collaboration
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      voiceHuddleRef.current?.triggerHuddle();
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Headphones className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="font-medium">Voice Huddle (Audio)</span>
+                    </span>
+                    <span className="text-[11px] font-medium text-[#656871]">
+                      WebRTC
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setScreenShareStartTick((t) => t + 1);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <MonitorUp className="w-4 h-4 text-[#3859ff] shrink-0" />
+                      <span className="font-medium">Share Screen</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      if (frames.length === 0) {
+                        showClipboardFeedback(
+                          "Add a frame (F) first to start presenting"
+                        );
+                        return;
+                      }
+                      handleStartPresentation();
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Presentation className="w-4 h-4 text-[#555861] shrink-0" />
+                      <span className="font-medium">Present Slides</span>
+                    </span>
+                    {frames.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#f2f2f0] text-[11px] font-semibold text-[#555861]">
+                        {frames.length}
+                      </span>
+                    )}
+                  </button>
+
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        void handleStartTalktrackRecording();
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Video className="w-4 h-4 text-rose-500 shrink-0" />
+                        <span className="font-medium">
+                          {isRecordingTalktrack
+                            ? "Stop Talktrack Recording"
+                            : "Record Talktrack"}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+
+                  {(canEdit || board.private_mode_active) && (
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => {
+                        void handlePatchBoard({
+                          private_mode_active: !board.private_mode_active,
+                        });
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] disabled:opacity-50 flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        {board.private_mode_active ? (
+                          <EyeOff className="w-4 h-4 text-[#4262ff] shrink-0" />
+                        ) : (
+                          <Eye className="w-4 h-4 text-[#555861] shrink-0" />
+                        )}
+                        <span className="font-medium">Private Mode</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          board.private_mode_active
+                            ? "bg-[#eef2ff] text-[#4262ff]"
+                            : "bg-[#f2f2f0] text-[#656871]"
+                        }`}
+                      >
+                        {board.private_mode_active ? "On" : "Off"}
+                      </span>
+                    </button>
+                  )}
+
+                  {canEdit && (
+                    <div className="px-3 py-2 rounded-[10px] bg-[#fafaf9] border border-[#ecece9] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-xs font-medium text-[#1c1c1e]">
+                        <Timer className="w-4 h-4 text-[#555861] shrink-0" />
+                        <span>Timer</span>
+                      </span>
+                      <div className="flex items-center gap-1 flex-wrap justify-end">
+                        {[1, 3, 5, 10].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              handleStartTimer(m);
+                              setShowMobileBoardMenu(false);
+                            }}
+                            className="h-7 px-2 rounded-[7px] bg-white border border-[#e4e4e0] hover:border-[#4262ff] text-[11.5px] font-semibold text-[#1c1c1e] cursor-pointer"
+                          >
+                            {m}m
+                          </button>
+                        ))}
+                        {timerRemainingSec !== null && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleStartTimer(null);
+                              setShowMobileBoardMenu(false);
+                            }}
+                            className="h-7 px-2 rounded-[7px] bg-rose-50 border border-rose-200 text-[11.5px] font-semibold text-rose-600 cursor-pointer"
+                          >
+                            Stop
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Board & Tools */}
+                <div className="pt-2 border-t border-[#ecece9] space-y-0.5">
+                  <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
+                    Board &amp; Tools
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setShowCommandPalette(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <Search className="w-4 h-4 text-[#555861] shrink-0" />
+                    <span className="font-medium">Search &amp; Commands</span>
+                  </button>
+
+                  {!persona.isVisitor && siblingBoards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        setShowLayersPanel(false);
+                        setShowSpaceSidebar(true);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <LayoutPanelLeft className="w-4 h-4 text-[#555861] shrink-0" />
+                      <span className="font-medium">Spaces &amp; Boards</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setShowFramesPanel(false);
+                      setShowCommentsPanel(false);
+                      setShowMinimap(false);
+                      setShowInsightsDrawer(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <BarChart3 className="w-4 h-4 text-[#555861] shrink-0" />
+                    <span className="font-medium">
+                      Board Insights &amp; Embed
+                    </span>
+                  </button>
+
+                  {!persona.isVisitor && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowMcpModal(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#eef2ff] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <AntigravityMark className="w-4 h-4 shrink-0" />
+                        <span className="font-medium">
+                          Connect MCP Agents (Antigravity)
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowVersionHistoryModal(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <History className="w-4 h-4 text-[#555861] shrink-0" />
+                        <span className="font-medium">Version History</span>
+                      </button>
+                    </>
+                  )}
+
+                  {canEdit && (
+                    <div className="px-3 py-2 rounded-[10px] bg-[#fafaf9] border border-[#ecece9] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-xs font-medium text-[#1c1c1e]">
+                        <Grid3x3 className="w-4 h-4 text-[#555861] shrink-0" />
+                        <span>Grid</span>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { key: "grid", label: "Lines" },
+                            { key: "dots", label: "Dots" },
+                            { key: "blank", label: "Blank" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              void handlePatchBoard({
+                                background_style: opt.key,
+                              });
+                            }}
+                            className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold border transition cursor-pointer ${
+                              board.background_style === opt.key
+                                ? "bg-[#eef2ff] border-[#4262ff] text-[#4262ff]"
+                                : "bg-white border-[#e4e4e0] text-[#555861]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 3: Export & Import */}
+                <div className="pt-2 border-t border-[#ecece9] space-y-1.5">
+                  <p className="px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
+                    Export &amp; Import
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 px-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        void handleExportPdf();
+                      }}
+                      className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">Export PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        handleExportPng();
+                      }}
+                      className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">Export PNG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        handleExportSvg();
+                      }}
+                      className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">Export SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        handleExportJson();
+                      }}
+                      className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">Export JSON</span>
+                    </button>
+                    {currentProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowPublishTemplateModal(true);
+                        }}
+                        className="col-span-2 h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                      >
+                        <LayoutTemplate className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                        <span>Publish as template...</span>
+                      </button>
+                    )}
+                    {canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMobileBoardMenu(false);
+                            pendingCsvWorldRef.current = null;
+                            csvInputRef.current?.click();
+                          }}
+                          className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                          <span className="truncate">Import CSV</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMobileBoardMenu(false);
+                            importInputRef.current?.click();
+                          }}
+                          className="h-9 px-2.5 rounded-[9px] bg-[#fafaf9] hover:bg-[#f2f2ef] border border-[#ecece9] text-xs font-medium flex items-center gap-2 cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                          <span className="truncate">Import JSON</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
       {/* Mobile Bottom-Left Horizontal Undo / Redo Island (Never collides with Left Rail or Bottom-Right Zoom Bar) */}
       {!embedViewOnly && presentingIndex === null && canEdit && (

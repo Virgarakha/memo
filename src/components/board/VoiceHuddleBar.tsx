@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -33,7 +39,12 @@ interface SignalPayload {
   candidate?: RTCIceCandidateInit;
 }
 
+export interface VoiceHuddleBarHandle {
+  triggerHuddle: () => void;
+}
+
 interface VoiceHuddleBarProps {
+  ref?: React.Ref<VoiceHuddleBarHandle>;
   boardId: string;
   persona: {
     clientId: string;
@@ -77,6 +88,7 @@ function RemoteAudioPlayer({
 }
 
 export default function VoiceHuddleBar({
+  ref,
   boardId,
   persona,
   avatarUrl = null,
@@ -493,7 +505,7 @@ export default function VoiceHuddleBar({
     } else {
       fallbackListenOnly = true;
       setStatusNotice(
-        "Browser non-HTTPS terdeteksi — bergabung dalam Mode Dengar (gunakan localhost/HTTPS untuk mikrofon)."
+        "Non-HTTPS browser detected — joined in Listen-Only mode (use localhost/HTTPS for microphone)."
       );
     }
 
@@ -545,6 +557,16 @@ export default function VoiceHuddleBar({
     }
     await syncMyPresence(true, nextMuted, false);
   }
+
+  useImperativeHandle(ref, () => ({
+    triggerHuddle: () => {
+      if (inHuddleRef.current) {
+        setPopoverOpen((v) => !v);
+      } else {
+        void handleJoinHuddle();
+      }
+    },
+  }));
 
   const activeList = Object.values(participants);
   const activeCount = inHuddle
