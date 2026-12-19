@@ -811,8 +811,12 @@ export function serializeBoardToSvg(
   });
   const map = new Map(visibleWidgets.map((w) => [w.id, w]));
   if (visibleWidgets.length === 0) {
-    const emptySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720"><rect width="1200" height="720" fill="${bgColor}"/><text x="600" y="360" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#64748b">${escapeXml(title)} (Empty Board)</text></svg>`;
-    return { svg: emptySvg, width: 1200, height: 720 };
+    const bgRect =
+      bgColor === "transparent"
+        ? ""
+        : `<rect width="600" height="340" fill="${bgColor}"/>`;
+    const emptySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="340" viewBox="0 0 600 340">${bgRect}<rect x="210" y="110" width="76" height="68" rx="10" fill="#fff394" stroke="rgba(15,23,42,0.1)" stroke-width="1.5"/><rect x="302" y="116" width="88" height="56" rx="10" fill="#ffffff" stroke="#d8d8d2" stroke-width="1.5"/><text x="300" y="216" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#8e8e93">Empty canvas</text></svg>`;
+    return { svg: emptySvg, width: 600, height: 340 };
   }
 
   let minX = Infinity;
@@ -1011,13 +1015,95 @@ export function serializeBoardToSvg(
       }
 
       elements.push(`<g>${subSvg.join("")}</g>`);
+    } else if (w.type === "table") {
+      const cols = w.style.tableData?.columns ?? [];
+      const rows = w.style.tableData?.rows ?? [];
+      const rowLines: string[] = [];
+      const rowH = 26;
+      const maxRows = Math.min(rows.length, Math.max(2, Math.floor((w.height - 62) / rowH)));
+      for (let r = 0; r < maxRows; r++) {
+        const ry = w.y + 56 + r * rowH;
+        rowLines.push(
+          `<line x1="${w.x + 10}" y1="${ry}" x2="${w.x + w.width - 10}" y2="${ry}" stroke="#e2e8f0" stroke-width="1"/>`
+        );
+        const firstVal = cols[0] ? String(rows[r]?.[cols[0].id] ?? "") : "";
+        if (firstVal) {
+          rowLines.push(
+            `<text x="${w.x + 16}" y="${ry + 17}" font-family="sans-serif" font-size="11" fill="#334155">${escapeXml(firstVal.slice(0, 42))}</text>`
+          );
+        }
+      }
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="38" rx="14" fill="#f0fdf4"/><text x="${w.x + 16}" y="${w.y + 24}" font-family="sans-serif" font-size="13" font-weight="700" fill="#14532d">${escapeXml(w.content || "Table")}</text>${rowLines.join("")}</g>`
+      );
+    } else if (w.type === "kanban") {
+      const cols = (w.style.kanbanData?.columns ?? []).slice(0, 4);
+      const colW = cols.length > 0 ? Math.floor((w.width - 24 - (cols.length - 1) * 10) / cols.length) : w.width - 24;
+      const colMarkup = cols
+        .map((c, ci) => {
+          const cx = w.x + 12 + ci * (colW + 10);
+          const cards = (c.cards ?? []).slice(0, 3);
+          const cardSvg = cards
+            .map(
+              (card, idx) =>
+                `<rect x="${cx + 6}" y="${w.y + 72 + idx * 36}" width="${Math.max(40, colW - 12)}" height="28" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/><text x="${cx + 12}" y="${w.y + 90 + idx * 36}" font-family="sans-serif" font-size="10" fill="#334155">${escapeXml(card.text.slice(0, 22))}</text>`
+            )
+            .join("");
+          return `<rect x="${cx}" y="${w.y + 46}" width="${Math.max(50, colW)}" height="${Math.max(60, w.height - 58)}" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/><text x="${cx + 10}" y="${w.y + 64}" font-family="sans-serif" font-size="11" font-weight="700" fill="#334155">${escapeXml(c.title.slice(0, 18))}</text>${cardSvg}`;
+        })
+        .join("");
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="38" rx="14" fill="#eef2ff"/><text x="${w.x + 16}" y="${w.y + 24}" font-family="sans-serif" font-size="13" font-weight="700" fill="#1e1b4b">${escapeXml(w.content || "Kanban")}</text>${colMarkup}</g>`
+      );
+    } else if (w.type === "doc") {
+      const blocks = (w.style.docData?.blocks ?? []).slice(0, 6);
+      const blockLines = blocks
+        .map(
+          (b, i) =>
+            `<text x="${w.x + 18}" y="${w.y + 62 + i * 22}" font-family="sans-serif" font-size="${b.kind === "heading" ? 13 : 11}" font-weight="${b.kind === "heading" ? "700" : "400"}" fill="#334155">${escapeXml(b.text.slice(0, 52))}</text>`
+        )
+        .join("");
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="38" rx="14" fill="#f8fafc"/><text x="${w.x + 16}" y="${w.y + 24}" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">${escapeXml(w.content || "Document")}</text>${blockLines}</g>`
+      );
+    } else if (w.type === "kpi_card") {
+      const kpi = w.style.kpiData;
+      const val = `${kpi?.prefix ?? ""}${kpi?.value ?? "0"}${kpi?.suffix ?? ""}`;
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="34" rx="14" fill="#eef2ff"/><text x="${w.x + 16}" y="${w.y + 22}" font-family="sans-serif" font-size="11" font-weight="700" fill="#3859ff">${escapeXml(kpi?.metricLabel || w.content || "KPI")}</text><text x="${w.x + 18}" y="${w.y + 84}" font-family="sans-serif" font-size="30" font-weight="800" fill="#0f172a">${escapeXml(val.slice(0, 18))}</text></g>`
+      );
+    } else if (w.type === "db_table") {
+      const cols = (w.style.dbTableData?.columns ?? []).slice(0, 6);
+      const colLines = cols
+        .map(
+          (c, i) =>
+            `<text x="${w.x + 16}" y="${w.y + 58 + i * 20}" font-family="monospace" font-size="11" fill="#334155">${escapeXml(`${c.isPk ? "PK " : c.isFk ? "FK " : ""}${c.name}: ${c.dataType}`)}</text>`
+        )
+        .join("");
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="36" rx="14" fill="#1e293b"/><text x="${w.x + 16}" y="${w.y + 23}" font-family="monospace" font-size="12" font-weight="700" fill="#ffffff">${escapeXml(w.style.dbTableData?.tableName || w.content || "table")}</text>${colLines}</g>`
+      );
+    } else if (w.type === "engage") {
+      const q = w.style.engageData?.question || w.content || "Live Poll";
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#fda4af" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="36" rx="14" fill="#fff1f2"/><text x="${w.x + 16}" y="${w.y + 23}" font-family="sans-serif" font-size="12" font-weight="700" fill="#be123c">${escapeXml(q.slice(0, 40))}</text><rect x="${w.x + 16}" y="${w.y + 54}" width="${Math.max(60, Math.round((w.width - 32) * 0.72))}" height="20" rx="6" fill="#ffe4e6"/><rect x="${w.x + 16}" y="${w.y + 84}" width="${Math.max(40, Math.round((w.width - 32) * 0.45))}" height="20" rx="6" fill="#fecdd3"/></g>`
+      );
+    } else if (w.type === "flow") {
+      elements.push(
+        `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="14" fill="#ffffff" stroke="#c4b5fd" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="36" rx="14" fill="#f5f3ff"/><text x="${w.x + 16}" y="${w.y + 23}" font-family="sans-serif" font-size="12" font-weight="700" fill="#6d28d9">AI FLOW · ${escapeXml(w.content || "Step")}</text></g>`
+      );
     } else {
-      // Structured Miro Formats (table, kanban, doc, prototype, timeline, matrix, journey, engage, talktrack, flow)
+      // Structured Memo Formats (prototype, timeline, matrix, journey, talktrack, chart, gantt, artifact)
       elements.push(
         `<g><rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><rect x="${w.x}" y="${w.y}" width="${w.width}" height="38" rx="16" fill="#f8fafc"/><text x="${w.x + 16}" y="${w.y + 24}" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">[${escapeXml(w.type.toUpperCase())}] ${escapeXml(w.content)}</text></g>`
       );
     }
   }
+
+  const bgRect =
+    bgColor === "transparent"
+      ? ""
+      : `<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${bgColor}"/>`;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}" viewBox="${vx} ${vy} ${vw} ${vh}">
   <defs>
@@ -1025,7 +1111,7 @@ export function serializeBoardToSvg(
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${bgColor}"/>
+  ${bgRect}
   ${elements.join("\n  ")}
 </svg>`;
 

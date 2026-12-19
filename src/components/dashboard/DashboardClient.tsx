@@ -36,6 +36,7 @@ import {
   FolderPlus,
   Globe,
   Home,
+  ImagePlus,
   LayoutTemplate,
   Loader2,
   LogOut,
@@ -43,6 +44,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Star,
@@ -183,7 +185,7 @@ export default function DashboardClient({
   );
   const [spaces, setSpaces] = useState<Space[]>(initialSpaces);
   const [boards, setBoards] = useState<Board[]>(initialBoards);
-  const [guestBoards] = useState<Board[]>(initialGuestBoards);
+  const [guestBoards, setGuestBoards] = useState<Board[]>(initialGuestBoards);
   const [starredIds, setStarredIds] = useState<Set<string>>(
     () => new Set(initialStarredIds)
   );
@@ -232,6 +234,155 @@ export default function DashboardClient({
   const [openMenuBoardId, setOpenMenuBoardId] = useState<string | null>(null);
   const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
+  const [uploadingThumbnailBoardId, setUploadingThumbnailBoardId] = useState<
+    string | null
+  >(null);
+  const [previewRevision, setPreviewRevision] = useState<number>(1);
+  const thumbnailTargetBoardIdRef = useRef<string | null>(null);
+  const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    function bumpPreviewRevision() {
+      setPreviewRevision((v) => v + 1);
+    }
+    window.addEventListener("focus", bumpPreviewRevision);
+    window.addEventListener("pageshow", bumpPreviewRevision);
+    return () => {
+      window.removeEventListener("focus", bumpPreviewRevision);
+      window.removeEventListener("pageshow", bumpPreviewRevision);
+    };
+  }, []);
+
+  function triggerBoardThumbnailPicker(boardId: string, e?: React.MouseEvent) {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    setOpenMenuBoardId(null);
+    thumbnailTargetBoardIdRef.current = boardId;
+    if (thumbnailFileInputRef.current) {
+      thumbnailFileInputRef.current.value = "";
+      thumbnailFileInputRef.current.click();
+    }
+  }
+
+  async function compressThumbnailImage(
+    file: File
+  ): Promise<{ blob: Blob; dataUrl: string }> {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Invalid image file"));
+        el.src = objectUrl;
+      });
+      const maxW = 960;
+      const maxH = 600;
+      const scale = Math.min(1, maxW / (img.naturalWidth || 1), maxH / (img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 640) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 360) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas unsupported");
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+      const blob = await new Promise<Blob>((resolve) => {
+        canvas.toBlob(
+          (b) => resolve(b ?? file),
+          "image/webp",
+          0.84
+        );
+      });
+      return { blob, dataUrl };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function handleUploadBoardThumbnail(boardId: string, file: File) {
+    if (!file.type.startsWith("image/")) {
+      showToast("Please select a valid image file (PNG, JPG, WebP).");
+      return;
+    }
+    setUploadingThumbnailBoardId(boardId);
+    try {
+      const { blob, dataUrl } = await compressThumbnailImage(file);
+      let finalUrl = dataUrl;
+      const ext = blob.type === "image/webp" ? "webp" : "jpg";
+      const storagePath = `thumbnails/${boardId}-${generateUuid().slice(0, 8)}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("board-assets")
+        .upload(storagePath, blob, {
+          contentType: blob.type || "image/webp",
+          upsert: true,
+        });
+
+      if (!uploadErr) {
+        const { data: pubData } = supabase.storage
+          .from("board-assets")
+          .getPublicUrl(storagePath);
+        if (pubData?.publicUrl) {
+          finalUrl = pubData.publicUrl;
+        }
+      }
+
+      const { error: dbErr } = await supabase
+        .from("boards")
+        .update({ thumbnail_url: finalUrl })
+        .eq("id", boardId);
+
+      if (dbErr) throw dbErr;
+
+      setBoards((prev) =>
+        prev.map((b) =>
+          b.id === boardId ? { ...b, thumbnail_url: finalUrl } : b
+        )
+      );
+      setGuestBoards((prev) =>
+        prev.map((b) =>
+          b.id === boardId ? { ...b, thumbnail_url: finalUrl } : b
+        )
+      );
+      showToast("Custom board thumbnail saved ✓");
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Failed to upload board thumbnail."
+      );
+    } finally {
+      setUploadingThumbnailBoardId(null);
+    }
+  }
+
+  async function handleResetBoardThumbnail(boardId: string) {
+    setOpenMenuBoardId(null);
+    setUploadingThumbnailBoardId(boardId);
+    try {
+      const { error } = await supabase
+        .from("boards")
+        .update({ thumbnail_url: null })
+        .eq("id", boardId);
+      if (error) throw error;
+
+      setBoards((prev) =>
+        prev.map((b) => (b.id === boardId ? { ...b, thumbnail_url: null } : b))
+      );
+      setGuestBoards((prev) =>
+        prev.map((b) => (b.id === boardId ? { ...b, thumbnail_url: null } : b))
+      );
+      setPreviewRevision((v) => v + 1);
+      showToast("Switched back to live board preview ✓");
+    } catch {
+      showToast("Failed to reset thumbnail.");
+    } finally {
+      setUploadingThumbnailBoardId(null);
+    }
+  }
 
   function showToast(msg: string) {
     setToastMsg(msg);
@@ -543,6 +694,7 @@ export default function DashboardClient({
           description: board.description,
           template_key: board.template_key,
           thumbnail_accent: board.thumbnail_accent,
+          thumbnail_url: board.thumbnail_url,
           background_style: board.background_style,
         })
         .select("*")
@@ -1557,13 +1709,30 @@ export default function DashboardClient({
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                  <>
+                    <input
+                      ref={thumbnailFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        const targetId = thumbnailTargetBoardIdRef.current;
+                        if (file && targetId) {
+                          void handleUploadBoardThumbnail(targetId, file);
+                        }
+                      }}
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                     {filteredBoards.map((board) => {
                       const isGuestBoard = board.team_id !== activeTeam?.id;
                       const isStarred = starredIds.has(board.id);
+                      const isUploadingThumb =
+                        uploadingThumbnailBoardId === board.id;
                       const boardSpace = spaces.find(
                         (s) => s.id === board.space_id
                       );
+                      const liveSvgSrc = `/api/boards/${board.id}/svg?preview=1&v=${previewRevision}-${encodeURIComponent(board.updated_at)}`;
 
                       return (
                         <div
@@ -1575,25 +1744,40 @@ export default function DashboardClient({
                             className="block p-2.5 pb-0"
                           >
                             <div
-                              className="h-28 rounded-[7px] relative overflow-hidden border border-[#ecece9] flex items-center justify-center bg-[#fafaf9]"
+                              className="h-32 sm:h-30 rounded-[7px] relative overflow-hidden border border-[#ecece9] flex items-center justify-center bg-[#fafaf9]"
                               style={{
-                                backgroundImage:
-                                  "radial-gradient(rgba(28,28,30,0.11) 1px, transparent 1px)",
+                                backgroundImage: board.thumbnail_url
+                                  ? undefined
+                                  : "radial-gradient(rgba(28,28,30,0.11) 1px, transparent 1px)",
                                 backgroundSize: "14px 14px",
                               }}
                             >
-                              <div className="flex items-center gap-1.5 opacity-85">
-                                <div
-                                  style={{
-                                    backgroundColor:
-                                      board.thumbnail_accent || "#fff6b3",
-                                  }}
-                                  className="w-8 h-8 rounded-[4px] border border-black/8"
+                              {board.thumbnail_url ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={board.thumbnail_url}
+                                  alt={`${board.title} thumbnail`}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                                 />
-                                <div className="w-11 h-7 rounded-[4px] bg-white border border-[#dcdcd8]" />
-                              </div>
+                              ) : (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={liveSvgSrc}
+                                  alt={`${board.title} live canvas preview`}
+                                  loading="lazy"
+                                  className="w-full h-full object-contain p-1.5 transition-transform duration-300 group-hover:scale-[1.02]"
+                                />
+                              )}
 
-                              <div className="absolute left-2 top-2 flex items-center gap-1">
+                              {isUploadingThumb && (
+                                <div className="absolute inset-0 z-20 bg-white/75 backdrop-blur-[1px] flex items-center justify-center gap-1.5 text-xs font-medium text-[#1c1c1e]">
+                                  <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
+                                  <span>Updating...</span>
+                                </div>
+                              )}
+
+                              <div className="absolute left-2 top-2 z-10 flex items-center gap-1">
                                 {board.is_archived && (
                                   <span className="px-1.5 py-0.5 rounded-[4px] bg-[#1c1c1e]/80 text-white text-[10px] font-medium">
                                     Archived
@@ -1611,24 +1795,40 @@ export default function DashboardClient({
                                 )}
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) =>
-                                  void handleToggleStar(board.id, e)
-                                }
-                                title={isStarred ? "Unstar" : "Star"}
-                                className={`absolute right-2 top-2 w-6.5 h-6.5 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
-                                  isStarred
-                                    ? "bg-white border border-[#e4e4e0] text-[#1c1c1e]"
-                                    : "bg-white/90 border border-[#e4e4e0] text-[#8e8e93] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1c1c1e]"
-                                }`}
-                              >
-                                <Star
-                                  className={`w-3.5 h-3.5 ${
-                                    isStarred ? "fill-current" : ""
+                              <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+                                {!board.is_archived && !isGuestBoard && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) =>
+                                      triggerBoardThumbnailPicker(board.id, e)
+                                    }
+                                    title="Upload custom thumbnail image"
+                                    aria-label="Upload custom thumbnail image"
+                                    className="w-6.5 h-6.5 rounded-[5px] bg-white/90 border border-[#e4e4e0] text-[#656871] hover:text-[#4262ff] hover:border-[#4262ff]/50 flex items-center justify-center transition cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                                  >
+                                    <ImagePlus className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={(e) =>
+                                    void handleToggleStar(board.id, e)
+                                  }
+                                  title={isStarred ? "Unstar" : "Star"}
+                                  className={`w-6.5 h-6.5 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
+                                    isStarred
+                                      ? "bg-white border border-[#e4e4e0] text-[#1c1c1e]"
+                                      : "bg-white/90 border border-[#e4e4e0] text-[#8e8e93] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1c1c1e]"
                                   }`}
-                                />
-                              </button>
+                                >
+                                  <Star
+                                    className={`w-3.5 h-3.5 ${
+                                      isStarred ? "fill-current" : ""
+                                    }`}
+                                  />
+                                </button>
+                              </div>
                             </div>
                           </Link>
 
@@ -1757,6 +1957,37 @@ export default function DashboardClient({
                                           Publish template...
                                         </button>
 
+                                        {!isGuestBoard && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                triggerBoardThumbnailPicker(
+                                                  board.id
+                                                )
+                                              }
+                                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#1c1c1e] cursor-pointer"
+                                            >
+                                              <ImagePlus className="w-3.5 h-3.5 text-[#656871]" />
+                                              Upload thumbnail...
+                                            </button>
+                                            {board.thumbnail_url && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  void handleResetBoardThumbnail(
+                                                    board.id
+                                                  )
+                                                }
+                                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f4f4f2] text-[#555861] cursor-pointer"
+                                              >
+                                                <RotateCcw className="w-3.5 h-3.5 text-[#656871]" />
+                                                Use live board preview
+                                              </button>
+                                            )}
+                                          </>
+                                        )}
+
                                         {teamSpaces.length > 0 &&
                                           !isGuestBoard && (
                                             <div className="border-t border-[#ecece9] pt-1 mt-1">
@@ -1846,7 +2077,8 @@ export default function DashboardClient({
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  </>
                 )}
               </section>
             </>

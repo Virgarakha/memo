@@ -571,6 +571,7 @@ export type Database = {
           team_id: string
           template_key: string
           thumbnail_accent: string
+          thumbnail_url: string | null
           timer_ends_at: string | null
           title: string
           updated_at: string
@@ -593,6 +594,7 @@ export type Database = {
           team_id: string
           template_key?: string
           thumbnail_accent?: string
+          thumbnail_url?: string | null
           timer_ends_at?: string | null
           title?: string
           updated_at?: string
@@ -614,6 +616,7 @@ export type Database = {
           team_id?: string
           template_key?: string
           thumbnail_accent?: string
+          thumbnail_url?: string | null
           timer_ends_at?: string | null
           title?: string
           updated_at?: string

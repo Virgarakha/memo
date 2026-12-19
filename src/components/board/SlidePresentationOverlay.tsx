@@ -29,11 +29,13 @@ import {
   MessageSquareMore,
   Minimize2,
   MonitorUp,
+  MoreHorizontal,
   MousePointerClick,
   Pin,
   Radio,
   RotateCcw,
   Send,
+  SmilePlus,
   Sparkles,
   ThumbsUp,
   X,
@@ -187,6 +189,9 @@ export default function SlidePresentationOverlay({
   const [laserTrail, setLaserTrail] = useState<LaserPoint[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [showMobileReactions, setShowMobileReactions] = useState(false);
+  const touchSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const currentIndex =
     followingPresenterName && typeof syncedSlideIndex === "number"
@@ -710,18 +715,30 @@ export default function SlidePresentationOverlay({
 
   const slideW = Math.max(240, activeFrame.width);
   const slideH = Math.max(180, activeFrame.height);
+  const isCompactViewport = stageSize.width < 640;
   const speakerNotesExtraW =
     !isFullscreen &&
+    !isCompactViewport &&
     ((showSpeakerNotes && !followingPresenterName) || showQaPanel)
       ? 320
       : 0;
-  const padX = isFullscreen ? 0 : 88 + speakerNotesExtraW;
-  const padY = isFullscreen ? 0 : showFilmstrip ? 200 : 104;
+  const padX = isFullscreen
+    ? 0
+    : (isCompactViewport ? 20 : 88) + speakerNotesExtraW;
+  const padY = isFullscreen
+    ? 0
+    : showFilmstrip
+      ? isCompactViewport
+        ? 136
+        : 188
+      : isCompactViewport
+        ? 28
+        : 88;
   const slideScale = Math.max(
     0.15,
     Math.min(
-      Math.max(200, stageSize.width - padX) / slideW,
-      (stageSize.height - padY) / slideH,
+      Math.max(180, stageSize.width - padX) / slideW,
+      Math.max(140, stageSize.height - padY) / slideH,
       isFullscreen ? 6 : 2.4
     )
   );
@@ -901,59 +918,112 @@ export default function SlidePresentationOverlay({
     >
       {/* Top Presentation Header (Hidden completely in Fullscreen Mode) */}
       {!isFullscreen && (
-        <header className="h-13 px-5 border-b border-white/10 bg-[#080808] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <MemoBirdMark size={26} />
-            <span className="text-xs font-semibold text-neutral-400 truncate max-w-[180px]">
+        <header className="h-12 px-3 sm:px-5 border-b border-white/[0.08] bg-[#060606] flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+          {/* Left: Brand Mark + Clean Slide Title */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+            <span className="shrink-0 flex items-center">
+              <MemoBirdMark size={20} />
+            </span>
+            <span className="hidden sm:inline text-xs font-medium text-neutral-500 truncate max-w-[160px]">
               {boardTitle}
             </span>
-            <span className="text-neutral-600">/</span>
-            <span className="text-xs font-bold text-white truncate">
+            <span className="hidden sm:inline text-neutral-700">/</span>
+            <span className="text-[13px] sm:text-xs font-medium text-neutral-100 truncate">
               {activeFrame.content || `Slide ${currentIndex + 1}`}
             </span>
             {branchFrame && (
-              <span className="px-2 py-0.5 rounded-full bg-[#0d99ff]/20 border border-[#0d99ff]/50 text-[#38bdf8] text-[10px] font-bold shrink-0">
-                Hotspot Screen
+              <span className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.12] text-neutral-200 text-[10px] font-medium shrink-0 whitespace-nowrap">
+                Hotspot
               </span>
             )}
             {hotspotBackStack.length > 0 && (
               <button
                 type="button"
                 onClick={handleHotspotBack}
-                title="Kembali ke layar sebelum klik Hotspot (Backspace)"
-                className="px-2 py-1 rounded-lg bg-[#0d99ff] hover:bg-[#0284c7] text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                title="Back to previous screen (Backspace)"
+                className="h-7 px-2 rounded-lg bg-white text-black hover:bg-neutral-200 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <ArrowLeft className="w-3 h-3" />
-                Back
+                <span>Back</span>
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {/* Share Dedicated Prototype / Presentation Player Link */}
+          {/* Mobile Right Controls (Compact, zero overflow: Live indicator + More + Exit) */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            {followingPresenterName ? (
+              <button
+                type="button"
+                onClick={onStopFollowingPresenter}
+                className="h-8 px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <span>Live</span>
+              </button>
+            ) : isLiveBroadcastingToTeam && onToggleLiveBroadcast ? (
+              <button
+                type="button"
+                onClick={onToggleLiveBroadcast}
+                className="h-8 px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <span>Live</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileReactions(false);
+                setShowMobileMenu((v) => !v);
+              }}
+              aria-label="Presentation options"
+              className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                showMobileMenu
+                  ? "bg-white text-black"
+                  : "bg-white/[0.06] hover:bg-white/[0.12] text-neutral-300"
+              }`}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+              {openQaCount > 0 && !showMobileMenu && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-white" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label={standalonePlayer ? "Open board" : "Exit presentation"}
+              className="w-8 h-8 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Desktop Right Controls (Quiet Keynote-style monochrome bar) */}
+          <div className="hidden md:flex items-center gap-1 shrink-0">
             {boardId && (
               <button
                 type="button"
                 onClick={() => void handleCopyPresentationLink()}
-                title="Copy Presentation / Prototype Player link (/present/...)"
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                title="Copy presentation link"
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   linkCopied
-                    ? "bg-emerald-600 text-white"
-                    : "bg-white/[0.06] hover:bg-white/12 text-neutral-300 hover:text-white"
+                    ? "bg-white text-black"
+                    : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
                 }`}
               >
                 {linkCopied ? (
                   <Check className="w-3.5 h-3.5" />
                 ) : (
-                  <Link2 className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  <Link2 className="w-3.5 h-3.5" />
                 )}
                 <span className="hidden xl:inline">
-                  {linkCopied ? "Link Disalin" : "Link Player"}
+                  {linkCopied ? "Copied" : "Copy link"}
                 </span>
               </button>
             )}
 
-            {/* Live Audience Q&A Toggle */}
             <button
               type="button"
               onClick={() => {
@@ -962,23 +1032,22 @@ export default function SlidePresentationOverlay({
                   return !v;
                 });
               }}
-              title="Live Audience Q&A & Upvotes"
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              title="Audience Q&A"
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                 showQaPanel
-                  ? "bg-[#3859ff] text-white font-bold"
-                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+                  ? "bg-white text-black"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <MessageSquareMore className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Q&amp;A</span>
               {openQaCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-black text-[10px] font-black leading-tight">
+                <span className="px-1.5 py-0.2 rounded-full bg-white/15 text-[10px] font-semibold tabular-nums">
                   {openQaCount}
                 </span>
               )}
             </button>
 
-            {/* Private Speaker Notes & Teleprompter Toggle (Hidden from followers!) */}
             {!followingPresenterName && (
               <button
                 type="button"
@@ -988,30 +1057,32 @@ export default function SlidePresentationOverlay({
                     return !v;
                   });
                 }}
-                title="Presenter Teleprompter & Speaker Notes (N)"
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                title="Speaker Notes (N)"
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   showSpeakerNotes
-                    ? "bg-[#ffd02f] text-black font-bold"
-                    : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+                    ? "bg-white text-black"
+                    : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Teleprompter</span>
+                <span className="hidden lg:inline">Notes</span>
                 {Boolean(activeFrame.style.speakerNotes?.trim()) &&
                   !showSpeakerNotes && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#ffd02f]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-white/70" />
                   )}
               </button>
             )}
-            {/* Follower Indicator OR Live Broadcast to Team Toggle */}
+
+            <span className="mx-1 h-4 w-px bg-white/[0.1]" />
+
             {followingPresenterName ? (
               <button
                 type="button"
                 onClick={onStopFollowingPresenter}
-                title="Click to leave presenter sync and navigate freely"
-                className="px-2.5 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                title="Leave live presenter sync"
+                className="h-8 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
               >
-                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                 <span>Live: {followingPresenterName}</span>
               </button>
             ) : (
@@ -1019,11 +1090,11 @@ export default function SlidePresentationOverlay({
                 <button
                   type="button"
                   onClick={onToggleLiveBroadcast}
-                  title="Tampilkan & sinkronkan slide ini secara real-time ke seluruh rekan tim di board"
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  title="Broadcast slides live to teammates"
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                     isLiveBroadcastingToTeam
-                      ? "bg-rose-600 text-white shadow-sm shadow-rose-600/40"
-                      : "bg-white/[0.08] hover:bg-white/15 text-neutral-200 border border-white/10"
+                      ? "bg-rose-600 text-white"
+                      : "bg-white/[0.07] hover:bg-white/[0.12] text-neutral-200"
                   }`}
                 >
                   <Radio
@@ -1032,35 +1103,31 @@ export default function SlidePresentationOverlay({
                     }`}
                   />
                   <span>
-                    {isLiveBroadcastingToTeam ? "Live ke Tim" : "Present ke Tim"}
+                    {isLiveBroadcastingToTeam ? "Live" : "Present live"}
                   </span>
                 </button>
               )
             )}
 
-            {/* Quick Share Screen Trigger Inside Presentation Mode */}
             {onRequestStartScreenShare && !followingPresenterName && (
               <button
                 type="button"
                 onClick={onRequestStartScreenShare}
-                title="Bagikan Layar / Aplikasi / Tab Browser (Share Screen)"
-                className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-neutral-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                title="Share Screen"
+                className="w-8 h-8 rounded-lg text-neutral-300 hover:text-white hover:bg-white/[0.07] flex items-center justify-center transition cursor-pointer"
               >
                 <MonitorUp className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Share Screen</span>
               </button>
             )}
 
-            {/* Presenter Clock */}
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] font-mono text-neutral-300">
-              <Clock className="w-3 h-3 text-[#ffd02f]" />
+            <div className="hidden lg:inline-flex items-center gap-1.5 px-2 h-8 text-[11px] font-mono text-neutral-500 tabular-nums">
+              <Clock className="w-3 h-3" />
               <span>
                 {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
                 {String(elapsedSec % 60).padStart(2, "0")}
               </span>
             </div>
 
-            {/* Laser Pointer Toggle (L) */}
             <button
               type="button"
               onClick={() => {
@@ -1068,73 +1135,91 @@ export default function SlidePresentationOverlay({
                 setLaserTrail([]);
               }}
               title="Laser Pointer (L)"
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
                 laserEnabled
-                  ? "bg-rose-600 text-white shadow-sm shadow-rose-600/40"
-                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+                  ? "bg-rose-600 text-white"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Laser</span>
             </button>
 
-            {/* All Slides Overview Strip Toggle (G) */}
             <button
               type="button"
               onClick={() => setShowFilmstrip((v) => !v)}
-              title="Daftar Slide (G)"
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              title="Slide Overview (G)"
+              className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
                 showFilmstrip
                   ? "bg-white text-black"
-                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+                  : "text-neutral-300 hover:text-white hover:bg-white/[0.07]"
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Slides</span>
             </button>
 
-            {/* Browser Fullscreen Toggle (F) */}
             <button
               type="button"
               onClick={() => void toggleFullscreen()}
               title="Fullscreen (F)"
-              className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-neutral-300 transition cursor-pointer"
+              className="w-8 h-8 rounded-lg text-neutral-300 hover:text-white hover:bg-white/[0.07] flex items-center justify-center transition cursor-pointer"
             >
               {isFullscreen ? (
-                <Minimize2 className="w-4 h-4" />
+                <Minimize2 className="w-3.5 h-3.5" />
               ) : (
-                <Maximize2 className="w-4 h-4" />
+                <Maximize2 className="w-3.5 h-3.5" />
               )}
             </button>
 
-            {/* Exit Presentation Mode (Esc) */}
+            <span className="mx-1 h-4 w-px bg-white/[0.1]" />
+
             <button
               type="button"
               onClick={handleClose}
-              className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-white/[0.1] hover:bg-white/[0.18] text-white text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />
-              {standalonePlayer ? "Buka Board" : "Exit"}
+              <span>{standalonePlayer ? "Open board" : "Exit"}</span>
             </button>
           </div>
         </header>
       )}
 
-      {/* Main Dedicated Slide Theater Stage */}
+      {/* Main Dedicated Slide Theater Stage (with mobile touch swipe navigation) */}
       <div
         ref={stageAreaRef}
+        onTouchStart={(e) => {
+          if (e.touches.length !== 1) return;
+          touchSwipeStartRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+          };
+        }}
+        onTouchEnd={(e) => {
+          const start = touchSwipeStartRef.current;
+          touchSwipeStartRef.current = null;
+          if (!start || e.changedTouches.length === 0) return;
+          const dx = e.changedTouches[0].clientX - start.x;
+          const dy = e.changedTouches[0].clientY - start.y;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (dx < 0 && canGoNext) {
+              goNext();
+            } else if (dx > 0 && (currentIndex > 0 || Boolean(branchFrame))) {
+              goPrev();
+            }
+          }
+        }}
         className="relative flex-1 bg-black flex items-center justify-center overflow-hidden"
       >
-        {/* Left Previous Slide Edge Button (Hidden in Fullscreen Mode) */}
+        {/* Left Previous Slide Edge Button (Desktop only, hidden in Fullscreen) */}
         {!isFullscreen && (
           <button
             type="button"
             disabled={currentIndex === 0 && !branchFrame}
             onClick={goPrev}
             title="Previous Slide (←)"
-            className="absolute left-3 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
+            className="hidden sm:flex absolute left-3 z-20 w-9 h-9 rounded-full bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-15 items-center justify-center text-white transition cursor-pointer"
           >
-            <ChevronLeft className="w-5 h-5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
         )}
 
@@ -1624,28 +1709,28 @@ export default function SlidePresentationOverlay({
             style={{
               right: speakerNotesExtraW > 0 ? speakerNotesExtraW + 16 : 12,
             }}
-            className="absolute z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 flex items-center justify-center text-white transition cursor-pointer"
+            className="hidden sm:flex absolute z-20 w-9 h-9 rounded-full bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-15 items-center justify-center text-white transition cursor-pointer"
           >
-            <ChevronRight className="w-5 h-5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
         )}
 
-        {/* Private Presenter Speaker Notes Side Panel (Strictly local to Presenter — never shown to Followers) */}
+        {/* Private Presenter Speaker Notes Panel (Bottom Sheet on mobile, Side Panel on desktop) */}
         <AnimatePresence>
           {!isFullscreen && showSpeakerNotes && !followingPresenterName && (
             <motion.aside
-              initial={{ opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 24 }}
-              transition={{ type: "spring", stiffness: 420, damping: 34 }}
-              className="absolute right-3 top-3 bottom-3 w-[304px] z-30 rounded-2xl bg-[#111113]/95 backdrop-blur-md border border-white/15 shadow-2xl flex flex-col overflow-hidden"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.16 }}
+              className="absolute inset-x-2.5 bottom-2.5 top-auto max-h-[66dvh] sm:inset-x-auto sm:right-3 sm:top-3 sm:bottom-3 sm:max-h-none sm:w-[304px] z-35 rounded-2xl bg-[#111112]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl flex flex-col overflow-hidden"
             >
-              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-                <div>
-                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#ffd02f]">
-                    Private Speaker Notes
+              <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-300">
+                    Speaker Notes
                   </p>
-                  <p className="text-[11px] text-neutral-400 truncate max-w-[215px]">
+                  <p className="text-[11px] text-neutral-500 truncate max-w-[215px]">
                     {activeFrame.content || `Slide ${currentIndex + 1}`}
                   </p>
                 </div>
@@ -1657,14 +1742,14 @@ export default function SlidePresentationOverlay({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="px-4 py-2 bg-amber-500/10 border-b border-white/10 flex items-center justify-between gap-2 text-[10.5px] text-amber-200/90">
-                <span className="inline-flex items-center gap-1.5 font-mono font-bold text-white">
-                  <Clock className="w-3 h-3 text-[#ffd02f]" />
+              <div className="px-4 py-2 bg-white/[0.03] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10.5px] text-neutral-400">
+                <span className="inline-flex items-center gap-1.5 font-mono font-medium text-neutral-200 tabular-nums">
+                  <Clock className="w-3 h-3 text-neutral-400" />
                   <button
                     type="button"
                     onClick={() => setTimerRunning((r) => !r)}
-                    title="Click to pause/resume stopwatch"
-                    className="cursor-pointer hover:text-[#ffd02f]"
+                    title="Pause/resume stopwatch"
+                    className="cursor-pointer hover:text-white"
                   >
                     {elapsedFormatted}
                   </button>
@@ -1672,7 +1757,7 @@ export default function SlidePresentationOverlay({
                     type="button"
                     onClick={() => setElapsedSeconds(0)}
                     title="Reset stopwatch"
-                    className="text-neutral-400 hover:text-white cursor-pointer"
+                    className="text-neutral-500 hover:text-white cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                   </button>
@@ -1683,10 +1768,10 @@ export default function SlidePresentationOverlay({
                       key={sz}
                       type="button"
                       onClick={() => setTeleprompterSize(sz)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase cursor-pointer ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase cursor-pointer ${
                         teleprompterSize === sz
-                          ? "bg-[#ffd02f] text-black"
-                          : "bg-white/10 text-neutral-300"
+                          ? "bg-white text-black"
+                          : "bg-white/[0.06] text-neutral-400 hover:text-white"
                       }`}
                     >
                       {sz}
@@ -1760,24 +1845,24 @@ export default function SlidePresentationOverlay({
             </motion.aside>
           )}
 
-          {/* Live Audience Q&A & Upvote Panel */}
+          {/* Live Audience Q&A Panel (Bottom Sheet on mobile, Side Panel on desktop) */}
           {!isFullscreen && showQaPanel && (
             <motion.aside
-              initial={{ opacity: 0, x: 40 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 40 }}
-              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.16 }}
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-0 bottom-0 w-80 bg-[#0d0d10]/95 backdrop-blur-md border-l border-white/12 flex flex-col z-40"
+              className="absolute inset-x-2.5 bottom-2.5 top-auto max-h-[68dvh] sm:inset-x-auto sm:right-3 sm:top-3 sm:bottom-3 sm:max-h-none sm:w-80 rounded-2xl bg-[#111112]/95 backdrop-blur-md border border-white/[0.1] shadow-2xl flex flex-col overflow-hidden z-40"
             >
-              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+              <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <MessageSquareMore className="w-4 h-4 text-[#3859ff]" />
-                  <span className="text-xs font-bold text-white">
-                    Live Audience Q&amp;A
+                  <MessageSquareMore className="w-4 h-4 text-neutral-300" />
+                  <span className="text-xs font-semibold text-white">
+                    Audience Q&amp;A
                   </span>
-                  <span className="text-[10.5px] font-mono text-neutral-400">
-                    ({openQaCount} open)
+                  <span className="text-[10.5px] font-mono text-neutral-500">
+                    ({openQaCount})
                   </span>
                 </div>
                 <button
@@ -1998,7 +2083,7 @@ export default function SlidePresentationOverlay({
 
       {/* Optional Slide Filmstrip Drawer (Only outside Fullscreen) */}
       {!isFullscreen && showFilmstrip && (
-        <div className="px-6 py-2.5 bg-[#080808] border-t border-white/10 flex items-center gap-3 overflow-x-auto shrink-0">
+        <div className="px-3 sm:px-5 py-2.5 bg-[#060606] border-t border-white/[0.08] flex items-center gap-2.5 overflow-x-auto shrink-0">
           {frames.map((f, idx) => {
             const active = idx === currentIndex;
             return (
@@ -2006,17 +2091,17 @@ export default function SlidePresentationOverlay({
                 key={f.id}
                 type="button"
                 onClick={() => navigateToSlide(idx)}
-                className={`px-3.5 py-2 rounded-xl border text-left shrink-0 w-44 transition cursor-pointer ${
+                className={`px-3 py-2 rounded-lg border text-left shrink-0 w-36 sm:w-44 transition cursor-pointer ${
                   active
-                    ? "bg-white/15 border-white text-white"
-                    : "bg-white/[0.04] border-white/10 text-neutral-400 hover:bg-white/10 hover:text-white"
+                    ? "bg-white/[0.12] border-white/60 text-white"
+                    : "bg-white/[0.03] border-white/[0.08] text-neutral-400 hover:bg-white/[0.07] hover:text-white"
                 }`}
               >
-                <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">
-                  Slide {idx + 1}
+                <p className="text-[10px] font-medium text-neutral-400 tabular-nums">
+                  {idx + 1}
                 </p>
-                <p className="text-xs font-semibold truncate mt-0.5">
-                  {f.content || `Frame ${idx + 1}`}
+                <p className="text-xs font-medium truncate mt-0.5">
+                  {f.content || `Slide ${idx + 1}`}
                 </p>
               </button>
             );
@@ -2024,71 +2109,304 @@ export default function SlidePresentationOverlay({
         </div>
       )}
 
-      {/* Bottom Presenter Control Dock + Progress Bar (Only outside Fullscreen) */}
+      {/* Mobile Presentation Options Bottom Sheet */}
+      <AnimatePresence>
+        {!isFullscreen && showMobileMenu && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              onClick={() => setShowMobileMenu(false)}
+              className="md:hidden fixed inset-0 z-45 bg-black/60"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 18 }}
+              transition={{ duration: 0.16 }}
+              className="md:hidden fixed inset-x-2.5 bottom-2.5 z-50 rounded-2xl bg-[#111112] border border-white/[0.1] shadow-2xl p-2 text-xs text-neutral-200 max-h-[75dvh] overflow-y-auto"
+            >
+              <div className="w-9 h-1 rounded-full bg-white/20 mx-auto my-1.5" />
+              <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-white/[0.08] mb-1">
+                <span className="text-[12px] font-semibold text-white">
+                  Presenter Controls
+                </span>
+                <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                  {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
+                  {String(elapsedSec % 60).padStart(2, "0")}
+                </span>
+              </div>
+
+              <div className="space-y-0.5">
+                {onToggleLiveBroadcast && !followingPresenterName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleLiveBroadcast();
+                      setShowMobileMenu(false);
+                    }}
+                    className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5 font-medium">
+                      <Radio
+                        className={`w-4 h-4 ${
+                          isLiveBroadcastingToTeam
+                            ? "text-rose-500 animate-pulse"
+                            : "text-neutral-400"
+                        }`}
+                      />
+                      <span>
+                        {isLiveBroadcastingToTeam
+                          ? "Stop live team broadcast"
+                          : "Present live to team"}
+                      </span>
+                    </span>
+                    {isLiveBroadcastingToTeam && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600 text-[10px] font-semibold text-white">
+                        LIVE
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {boardId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyPresentationLink();
+                      setShowMobileMenu(false);
+                    }}
+                    className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center gap-2.5 font-medium cursor-pointer"
+                  >
+                    {linkCopied ? (
+                      <Check className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <Link2 className="w-4 h-4 text-neutral-400" />
+                    )}
+                    <span>
+                      {linkCopied ? "Link copied" : "Copy presentation link"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileMenu(false);
+                    setShowSpeakerNotes(false);
+                    setShowQaPanel((v) => !v);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center justify-between font-medium cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <MessageSquareMore className="w-4 h-4 text-neutral-400" />
+                    <span>Audience Q&amp;A</span>
+                  </span>
+                  {openQaCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-semibold tabular-nums">
+                      {openQaCount}
+                    </span>
+                  )}
+                </button>
+
+                {!followingPresenterName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      setShowQaPanel(false);
+                      setShowSpeakerNotes((v) => !v);
+                    }}
+                    className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center gap-2.5 font-medium cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-neutral-400" />
+                    <span>Speaker notes</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileMenu(false);
+                    setShowFilmstrip((v) => !v);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center justify-between font-medium cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <LayoutGrid className="w-4 h-4 text-neutral-400" />
+                    <span>Slide overview</span>
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    {frames.length} slides
+                  </span>
+                </button>
+
+                {canInteract && !activeFrame.is_locked && (
+                  <button
+                    type="button"
+                    onClick={handleCycleSlideTransition}
+                    className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center justify-between font-medium cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Sparkles className="w-4 h-4 text-neutral-400" />
+                      <span>Slide transition</span>
+                    </span>
+                    <span className="text-[11px] text-neutral-400">
+                      {TRANSITION_LABELS[activeFrame.style.flowTransition ?? "slide"]}
+                    </span>
+                  </button>
+                )}
+
+                {onRequestStartScreenShare && !followingPresenterName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      onRequestStartScreenShare();
+                    }}
+                    className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center gap-2.5 font-medium cursor-pointer"
+                  >
+                    <MonitorUp className="w-4 h-4 text-neutral-400" />
+                    <span>Share screen</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileMenu(false);
+                    void toggleFullscreen();
+                  }}
+                  className="w-full h-10 px-3 rounded-xl hover:bg-white/[0.06] flex items-center gap-2.5 font-medium cursor-pointer"
+                >
+                  <Maximize2 className="w-4 h-4 text-neutral-400" />
+                  <span>Enter fullscreen</span>
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Bottom Presenter Control Dock + Minimal Progress Line (Only outside Fullscreen) */}
       {!isFullscreen && (
-        <footer className="h-12 px-6 bg-[#080808] border-t border-white/10 flex items-center justify-between text-xs shrink-0 relative">
+        <footer className="h-13 sm:h-12 px-3 sm:px-5 bg-[#060606] border-t border-white/[0.08] flex items-center justify-between gap-2 text-xs shrink-0 relative">
           <div
             style={{ width: `${progressPercent}%` }}
-            className="absolute left-0 top-0 h-0.5 bg-white transition-all duration-200"
+            className="absolute left-0 top-0 h-[2px] bg-white transition-all duration-200"
           />
 
-          <div className="flex items-center gap-3">
-            <span className="text-neutral-400 text-[11px] hidden lg:inline">
-              <strong>← / →</strong> Navigasi • <strong>N</strong> Notes •{" "}
-              <strong>F</strong> Fullscreen • <strong>L</strong> Laser
-            </span>
+          {/* Left: Desktop transition + shortcuts / Mobile clean Reactions Popover trigger */}
+          <div className="flex items-center gap-2 relative">
+            {/* Mobile compact reactions toggle */}
+            <button
+              type="button"
+              onClick={() => setShowMobileReactions((v) => !v)}
+              aria-label="Send reaction"
+              className={`sm:hidden h-9 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+                showMobileReactions
+                  ? "bg-white text-black"
+                  : "bg-white/[0.07] text-neutral-300 hover:text-white"
+              }`}
+            >
+              <SmilePlus className="w-4 h-4" />
+              <span>React</span>
+            </button>
 
-            {/* Transition Mode Pill */}
+            <AnimatePresence>
+              {showMobileReactions && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  className="sm:hidden absolute left-0 bottom-12 z-40 flex items-center gap-1 px-2 py-1.5 rounded-full bg-[#141416] border border-white/[0.12] shadow-2xl"
+                >
+                  {QUICK_REACTION_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => {
+                        handleTriggerReaction(em);
+                        setShowMobileReactions(false);
+                      }}
+                      className="w-9 h-9 rounded-full active:scale-110 hover:bg-white/10 flex items-center justify-center text-base transition cursor-pointer"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Desktop Transition Pill & Keyboard Hints */}
             <button
               type="button"
               disabled={!canInteract || Boolean(activeFrame.is_locked)}
               onClick={handleCycleSlideTransition}
-              title="Click to cycle slide exit transition (Slide / Fade / Zoom / Instant)"
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 disabled:opacity-60 border border-white/10 text-[11px] font-semibold text-neutral-200 cursor-pointer"
+              title="Cycle slide transition (Slide / Fade / Zoom / Instant)"
+              className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] disabled:opacity-50 text-[11px] font-medium text-neutral-300 cursor-pointer whitespace-nowrap"
             >
-              <span className="text-neutral-400">Transisi:</span>
-              <span className="text-[#38bdf8]">
+              <span className="text-neutral-500">Transition</span>
+              <span className="text-white">
                 {TRANSITION_LABELS[activeFrame.style.flowTransition ?? "slide"]}
               </span>
             </button>
+
+            <span className="text-neutral-500 text-[11px] hidden xl:inline whitespace-nowrap">
+              ← / → Navigate · N Notes · F Fullscreen · L Laser
+            </span>
           </div>
 
-          {/* Live Emoji Reactions Bar */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-white/[0.06] border border-white/10">
+          {/* Desktop Center: Quiet Inline Reactions */}
+          <div className="hidden sm:flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
             {QUICK_REACTION_EMOJIS.map((em) => (
               <button
                 key={em}
                 type="button"
                 onClick={() => handleTriggerReaction(em)}
-                title={`Kirim reaksi ${em}`}
-                className="w-7 h-7 rounded-full hover:bg-white/15 hover:scale-120 flex items-center justify-center text-sm transition cursor-pointer"
+                title={`Send ${em}`}
+                className="w-7 h-7 rounded-full hover:bg-white/12 flex items-center justify-center text-sm transition cursor-pointer"
               >
                 {em}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Right: Crisp Single-Line Navigation Cluster (Zero Wrapping!) */}
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             <button
               type="button"
               disabled={currentIndex === 0 && !branchFrame}
               onClick={goPrev}
-              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
+              aria-label="Previous slide"
+              className="h-9 sm:h-8 px-2.5 sm:px-2.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-25 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
             >
-              ← Prev
+              <ChevronLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Prev</span>
             </button>
-            <span className="px-3 py-1 rounded-lg bg-white/[0.06] font-mono font-bold text-[#ffd02f]">
-              {branchFrame ? "Hotspot" : `${currentIndex + 1} / ${frames.length}`}
+
+            <span className="min-w-[52px] px-2 h-9 sm:h-8 rounded-lg bg-white/[0.04] border border-white/[0.08] font-mono text-[12px] font-medium text-white/90 inline-flex items-center justify-center tabular-nums whitespace-nowrap">
+              {branchFrame
+                ? "Hotspot"
+                : `${currentIndex + 1} / ${frames.length}`}
             </span>
+
             <button
               type="button"
               disabled={!canGoNext}
               onClick={goNext}
-              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 font-semibold cursor-pointer"
+              aria-label="Next slide"
+              className="h-9 sm:h-8 px-2.5 sm:px-2.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-25 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
             >
-              {currentIndex >= frames.length - 1 && loopBackTargetIndex >= 0
-                ? `↻ Slide ${loopBackTargetIndex + 1}`
-                : "Next →"}
+              <span className="hidden sm:inline">
+                {currentIndex >= frames.length - 1 && loopBackTargetIndex >= 0
+                  ? `Loop ${loopBackTargetIndex + 1}`
+                  : "Next"}
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
             </button>
           </div>
         </footer>

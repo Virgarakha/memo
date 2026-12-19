@@ -25,21 +25,31 @@ export async function GET(
   const { id } = await params;
   const theme = request.nextUrl.searchParams.get("theme");
   const customBg = request.nextUrl.searchParams.get("bg");
+  const isPreview = request.nextUrl.searchParams.get("preview") === "1";
   const isDark = theme === "dark";
-  const bgColor =
+  let bgColor =
     customBg && /^#[0-9a-fA-F]{6}$/.test(customBg)
       ? customBg
-      : isDark
-        ? "#0d1117"
-        : "#fbfaf8";
+      : isPreview
+        ? "transparent"
+        : isDark
+          ? "#0d1117"
+          : "#fbfaf8";
 
   try {
     const supabase = await createClient();
     const { data: board } = await supabase
       .from("boards")
-      .select("id, title, public_access")
+      .select("id, title, public_access, canvas_theme")
       .eq("id", id)
       .maybeSingle();
+
+    if (isPreview && board?.canvas_theme) {
+      if (board.canvas_theme === "dark") bgColor = "#141418";
+      else if (board.canvas_theme === "blueprint") bgColor = "#0f2942";
+      else if (board.canvas_theme === "sepia") bgColor = "#f5efe0";
+      else if (board.canvas_theme === "contrast") bgColor = "#09090b";
+    }
 
     if (!board) {
       const privateSvg = buildNoticeSvg(
@@ -83,8 +93,9 @@ export async function GET(
     }));
 
     const { svg } = serializeBoardToSvg(board.title, widgets, bgColor);
-    const cacheHeader =
-      board.public_access !== "none"
+    const cacheHeader = isPreview
+      ? "private, no-cache, no-store, must-revalidate"
+      : board.public_access !== "none"
         ? "public, max-age=15, s-maxage=15, stale-while-revalidate=60"
         : "private, no-store";
 
