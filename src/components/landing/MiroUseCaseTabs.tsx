@@ -366,8 +366,14 @@ export default function MiroUseCaseTabs({
       id="use-cases"
       className="w-full py-12 sm:py-[84px] sm:pb-[120px] px-3.5 sm:px-10 flex flex-col items-center"
     >
-      <div className="w-full max-w-[1200px] flex flex-col items-center gap-7 sm:gap-14">
-        {/* Pill Tab Selector */}
+      <motion.div
+        initial={{ opacity: 0, y: 24 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-[1200px] flex flex-col items-center gap-7 sm:gap-14"
+      >
+        {/* Pill Tab Selector with Shared Spring Indicator */}
         <div
           role="tablist"
           aria-label="Memo workspace use cases"
@@ -382,13 +388,20 @@ export default function MiroUseCaseTabs({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveId(tab.id)}
-                className={`lg:flex-1 px-3 sm:px-4 py-2.5 rounded-xl text-[13px] sm:text-[14px] font-medium text-center truncate transition-all cursor-pointer ${
+                className={`relative lg:flex-1 px-3 sm:px-4 py-2.5 rounded-xl text-[13px] sm:text-[14px] font-medium text-center truncate transition-colors cursor-pointer ${
                   isActive
-                    ? "bg-white text-[#191812] shadow-[0_1px_8px_rgba(0,0,0,0.06)]"
-                    : "bg-transparent text-[#42413a] hover:text-[#191812] hover:bg-white/50"
+                    ? "text-[#191812]"
+                    : "text-[#42413a] hover:text-[#191812]"
                 }`}
               >
-                {tab.label}
+                {isActive && (
+                  <motion.span
+                    layoutId="memo-usecase-active-pill"
+                    transition={{ type: "spring", stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-white shadow-[0_1px_8px_rgba(0,0,0,0.06)]"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -398,10 +411,10 @@ export default function MiroUseCaseTabs({
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab.id}
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             className="w-full max-w-[1100px] grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center"
           >
             {/* Left Copy Column */}
@@ -411,14 +424,17 @@ export default function MiroUseCaseTabs({
               </h2>
 
               <ul className="space-y-3 sm:space-y-3.5 list-none m-0 p-0">
-                {activeTab.bullets.map((bullet) => (
-                  <li
+                {activeTab.bullets.map((bullet, idx) => (
+                  <motion.li
                     key={bullet}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.25, delay: idx * 0.05 }}
                     className="flex items-start gap-2.5 sm:gap-3 text-[14.5px] sm:text-[15px] leading-[1.5] text-[#42413a]"
                   >
                     <span className="mt-2 size-1.5 rounded-full bg-[#191812]/50 shrink-0" />
                     <span>{bullet}</span>
-                  </li>
+                  </motion.li>
                 ))}
               </ul>
 
@@ -431,15 +447,19 @@ export default function MiroUseCaseTabs({
             </div>
 
             {/* Right Native Memo Canvas Preview */}
-            <div className="order-1 lg:order-2 lg:col-span-7">
+            <motion.div
+              whileHover={{ y: -2 }}
+              transition={{ duration: 0.2 }}
+              className="order-1 lg:order-2 lg:col-span-7"
+            >
               <MemoCanvasPreview
                 tabId={activeTab.id}
                 boardTitle={activeTab.boardTitle}
               />
-            </div>
+            </motion.div>
           </motion.div>
         </AnimatePresence>
-      </div>
+      </motion.div>
     </section>
   );
 }

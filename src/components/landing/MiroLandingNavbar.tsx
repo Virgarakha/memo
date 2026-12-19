@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, Menu, X } from "lucide-react";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 
@@ -161,13 +162,18 @@ export default function MiroLandingNavbar({
   const primaryCtaHref = isLoggedIn ? "/dashboard" : "/login?mode=signup";
 
   return (
-    <div className="sticky top-0 z-50 w-full">
+    <motion.div
+      initial={{ opacity: 0, y: -12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+      className="sticky top-0 z-50 w-full"
+    >
       <nav
         ref={navRef}
         aria-label="Main navigation"
         className="relative box-border h-[64px] sm:h-[72px] w-full px-2.5 sm:px-4 py-1.5 sm:py-2"
       >
-        <div className="flex h-full items-center gap-2 sm:gap-4 lg:gap-6 rounded-xl sm:rounded-2xl bg-white px-2.5 sm:px-4 lg:px-10 shadow-[0_1px_2px_rgba(110,79,3,0.05)] border border-[#191812]/[0.04]">
+        <div className="flex h-full items-center gap-2 sm:gap-4 lg:gap-6 rounded-xl sm:rounded-2xl bg-white/95 backdrop-blur-md px-2.5 sm:px-4 lg:px-10 shadow-[0_1px_2px_rgba(110,79,3,0.05)] border border-[#191812]/[0.05]">
           {/* Mobile menu toggle */}
           <div className="flex items-center lg:hidden shrink-0">
             <button
@@ -289,9 +295,17 @@ export default function MiroLandingNavbar({
         </div>
 
         {/* Desktop Mega Menu Popover */}
-        {openMenu && MEGA_MENUS[openMenu] ? (
-          <div className="hidden lg:block absolute left-4 right-4 top-[72px] z-50">
-            <div className="max-w-[960px] rounded-2xl bg-white border border-[#dededc] shadow-[0_16px_40px_rgba(25,24,18,0.10)] p-7 grid grid-cols-3 gap-8">
+        <AnimatePresence>
+          {openMenu && MEGA_MENUS[openMenu] ? (
+            <motion.div
+              key={openMenu}
+              initial={{ opacity: 0, y: -8, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.985 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="hidden lg:block absolute left-4 right-4 top-[72px] z-50"
+            >
+              <div className="max-w-[960px] rounded-2xl bg-white border border-[#dededc] shadow-[0_16px_40px_rgba(25,24,18,0.10)] p-7 grid grid-cols-3 gap-8">
               {MEGA_MENUS[openMenu].map((col) => (
                 <div key={col.heading}>
                   <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#6c6b65] mb-3">
@@ -328,17 +342,29 @@ export default function MiroLandingNavbar({
                 </div>
               ))}
             </div>
-          </div>
+          </motion.div>
         ) : null}
+        </AnimatePresence>
 
         {/* Mobile Full Accordion Menu Drawer */}
-        {mobileOpen ? (
-          <>
-            <div
-              onClick={() => setMobileOpen(false)}
-              className="lg:hidden fixed inset-0 top-[64px] bg-black/20 backdrop-blur-[1px] z-40"
-            />
-            <div className="lg:hidden absolute left-2.5 right-2.5 top-[64px] sm:top-[72px] z-50 rounded-2xl bg-white border border-[#dededc] shadow-[0_18px_44px_rgba(25,24,18,0.16)] p-4 max-h-[calc(100dvh-76px)] overflow-y-auto flex flex-col gap-2">
+        <AnimatePresence>
+          {mobileOpen ? (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setMobileOpen(false)}
+                className="lg:hidden fixed inset-0 top-[64px] bg-black/20 backdrop-blur-[1px] z-40"
+              />
+              <motion.div
+                initial={{ opacity: 0, y: -12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="lg:hidden absolute left-2.5 right-2.5 top-[64px] sm:top-[72px] z-50 rounded-2xl bg-white border border-[#dededc] shadow-[0_18px_44px_rgba(25,24,18,0.16)] p-4 max-h-[calc(100dvh-76px)] overflow-y-auto flex flex-col gap-2"
+              >
               <div className="divide-y divide-[#eeeeeb]">
                 {MENU_KEYS.map((key) => {
                   const expanded = mobileSection === key;
@@ -361,8 +387,15 @@ export default function MiroLandingNavbar({
                         />
                       </button>
 
-                      {expanded ? (
-                        <div className="pb-2.5 pt-1 space-y-3">
+                      <AnimatePresence initial={false}>
+                        {expanded ? (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.18, ease: "easeOut" }}
+                            className="overflow-hidden pb-2.5 pt-1 space-y-3"
+                          >
                           {MEGA_MENUS[key].map((col) => (
                             <div key={col.heading}>
                               <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6c6b65] mb-1">
@@ -396,8 +429,9 @@ export default function MiroLandingNavbar({
                               </div>
                             </div>
                           ))}
-                        </div>
-                      ) : null}
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
                     </div>
                   );
                 })}
@@ -466,10 +500,11 @@ export default function MiroLandingNavbar({
                   </>
                 )}
               </div>
-            </div>
-          </>
-        ) : null}
+              </motion.div>
+            </>
+          ) : null}
+        </AnimatePresence>
       </nav>
-    </div>
+    </motion.div>
   );
 }

@@ -126,20 +126,40 @@ export default function MiroHeroStage({
 
   return (
     <section id="hero" className="w-full px-2.5 sm:px-4 py-1.5 sm:py-2">
-      <div className="relative w-full bg-white rounded-[24px] sm:rounded-[32px] min-h-0 sm:min-h-[750px] pt-8 sm:pt-[58px] pb-6 sm:pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-6 sm:gap-10">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        className="relative w-full bg-white rounded-[24px] sm:rounded-[32px] min-h-0 sm:min-h-[750px] pt-8 sm:pt-[58px] pb-6 sm:pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-6 sm:gap-10"
+      >
         {/* Top Centered Heading + Signup Block */}
         <div className="relative z-20 w-full max-w-[740px] px-4 sm:px-6 flex flex-col items-center text-center">
-          <h1 className="font-miro-apris text-[36px] min-[390px]:text-[40px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance">
+          <motion.h1
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+            className="font-miro-apris text-[36px] min-[390px]:text-[40px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance"
+          >
             Think together on one canvas, with your team and AI
-          </h1>
+          </motion.h1>
 
-          <p className="mt-3.5 sm:mt-4 text-[15.5px] sm:text-[18.5px] leading-[1.48] text-[#555a6a] max-w-[540px] text-balance">
+          <motion.p
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.48, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-3.5 sm:mt-4 text-[15.5px] sm:text-[18.5px] leading-[1.48] text-[#555a6a] max-w-[540px] text-balance"
+          >
             A visual workspace for whiteboards, diagrams, docs, presentations,
             and live MCP agents.
-          </p>
+          </motion.p>
 
           {/* Dynamic Signup Block */}
-          <div className="mt-6 sm:mt-7 w-full max-w-[400px]">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-6 sm:mt-7 w-full max-w-[400px]"
+          >
             {isLoggedIn ? (
               <div className="flex flex-col min-[380px]:flex-row items-stretch min-[380px]:items-center justify-center gap-2.5">
                 <Link
@@ -177,15 +197,18 @@ export default function MiroHeroStage({
                 </button>
               </form>
             )}
-          </div>
+          </motion.div>
         </div>
 
         {/* Interactive Native Memo Visual Stage */}
         <div className="relative z-10 w-full max-w-[1380px] h-[390px] sm:h-[430px] lg:h-[450px]">
           {/* Ambient Glow */}
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 0.75, scale: 1 }}
+            transition={{ duration: 0.8, delay: 0.15, ease: "easeOut" }}
             aria-hidden="true"
-            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[290px] sm:w-[540px] h-[230px] sm:h-[300px] opacity-75"
+            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[290px] sm:w-[540px] h-[230px] sm:h-[300px]"
           />
 
           {/* Left-Top Draggable Memo Sprint Table Card */}
@@ -193,8 +216,12 @@ export default function MiroHeroStage({
             drag
             dragMomentum={false}
             dragSnapToOrigin
+            initial={{ opacity: 0, x: -24, y: 12 }}
+            animate={{ opacity: 1, x: 0, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -3 }}
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -left-20 sm:-left-16 xl:left-6 -top-4 sm:-top-2 w-[260px] sm:w-[330px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow opacity-95 md:opacity-100 select-none"
+            className="absolute -left-20 sm:-left-16 xl:left-6 -top-4 sm:-top-2 w-[260px] sm:w-[330px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow select-none"
           >
             <div className="rounded-[18px] bg-white border border-[#e6e5e0] shadow-[0_12px_34px_rgba(25,24,18,0.08)] overflow-hidden">
               <div className="px-4 py-2.5 bg-[#fbfaf7] border-b border-[#eeeeeb] flex items-center justify-between">
@@ -266,8 +293,12 @@ export default function MiroHeroStage({
             drag
             dragMomentum={false}
             dragSnapToOrigin
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -3 }}
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -right-12 -top-4 w-[195px] sm:w-[225px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-1 lg:w-[244px] xl:w-[268px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-95 md:opacity-100 select-none"
+            className="absolute -right-12 -top-4 w-[195px] sm:w-[225px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-1 lg:w-[244px] xl:w-[268px] cursor-grab z-10 lg:z-20 animate-miro-float-alt select-none"
           >
             <div className="rounded-[18px] bg-[#fffdf7] border border-[#e6e4dc] shadow-[0_12px_32px_rgba(25,24,18,0.09)] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -304,6 +335,10 @@ export default function MiroHeroStage({
             drag
             dragMomentum={false}
             dragSnapToOrigin
+            initial={{ opacity: 0, x: 24, y: 12 }}
+            animate={{ opacity: 1, x: 0, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -3 }}
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
             className="absolute -bottom-6 left-1/2 -translate-x-1/2 w-[340px] sm:w-[410px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-24 xl:-right-8 md:top-6 md:w-[420px] xl:w-[496px] cursor-grab z-10 animate-miro-float-alt select-none"
           >
@@ -384,7 +419,12 @@ export default function MiroHeroStage({
           </motion.div>
 
           {/* Center AI Agent Icons + Glassmorphic Prompt Widget */}
-          <div className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 md:top-auto md:translate-y-0 md:bottom-12 z-30 w-[calc(100%-24px)] max-w-[356px] sm:w-[392px] sm:max-w-none flex flex-col items-center gap-3 sm:gap-4">
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.5, delay: 0.38, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 md:top-auto md:translate-y-0 md:bottom-12 z-30 w-[calc(100%-24px)] max-w-[356px] sm:w-[392px] sm:max-w-none flex flex-col items-center gap-3 sm:gap-4"
+          >
             {/* 5 Draggable Frosted-Glass AI Agent Squares (Antigravity, Claude, Cursor, Codex, Kiro) */}
             <div className="flex items-center justify-center gap-1.5 sm:gap-2.5">
               {/* Google Antigravity */}
@@ -640,11 +680,16 @@ export default function MiroHeroStage({
                 </div>
               </div>
             </div>
-          </div>
+          </motion.div>
         </div>
 
         {/* Bottom Quiet Monochrome Ecosystem Wordmark Strip (Miro-style 60% opacity) */}
-        <div className="relative z-10 w-full max-w-[1200px] overflow-hidden pt-2">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.6, delay: 0.48 }}
+          className="relative z-10 w-full max-w-[1200px] overflow-hidden pt-2"
+        >
           <div className="flex items-center gap-10 sm:gap-14 w-max animate-miro-ticker px-4 opacity-55">
             {[...ECOSYSTEM_WORDMARKS, ...ECOSYSTEM_WORDMARKS].map(
               (item, idx) => (
@@ -657,8 +702,8 @@ export default function MiroHeroStage({
               )
             )}
           </div>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
     </section>
   );
 }

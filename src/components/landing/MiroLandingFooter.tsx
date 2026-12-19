@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, Globe, ShieldCheck, Sparkles } from "lucide-react";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 
@@ -88,7 +89,13 @@ export default function MiroLandingFooter() {
 
   return (
     <footer id="footer" className="p-2.5 sm:p-4 text-white">
-      <div className="bg-[#0d0c07] rounded-[24px] sm:rounded-[32px] px-5 sm:px-10 py-10 sm:py-16">
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="bg-[#0d0c07] rounded-[24px] sm:rounded-[32px] px-5 sm:px-10 py-10 sm:py-16"
+      >
         <div className="max-w-[1200px] mx-auto">
           {/* Desktop 6-Column Navigation */}
           <nav aria-label="Footer navigation">
@@ -150,31 +157,39 @@ export default function MiroLandingFooter() {
                         }`}
                       />
                     </button>
-                    {expanded ? (
-                      <ul className="list-none m-0 p-0 pt-2.5 pb-1 space-y-2">
-                        {col.links.map((lnk) => (
-                          <li key={lnk.label}>
-                            {lnk.href.startsWith("http") ? (
-                              <a
-                                href={lnk.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[13px] text-white/80 hover:text-white block"
-                              >
-                                {lnk.label}
-                              </a>
-                            ) : (
-                              <Link
-                                href={lnk.href}
-                                className="text-[13px] text-white/80 hover:text-white block"
-                              >
-                                {lnk.label}
-                              </Link>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
+                    <AnimatePresence initial={false}>
+                      {expanded ? (
+                        <motion.ul
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.18, ease: "easeOut" }}
+                          className="overflow-hidden list-none m-0 p-0 pt-2.5 pb-1 space-y-2"
+                        >
+                          {col.links.map((lnk) => (
+                            <li key={lnk.label}>
+                              {lnk.href.startsWith("http") ? (
+                                <a
+                                  href={lnk.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[13px] text-white/80 hover:text-white block"
+                                >
+                                  {lnk.label}
+                                </a>
+                              ) : (
+                                <Link
+                                  href={lnk.href}
+                                  className="text-[13px] text-white/80 hover:text-white block"
+                                >
+                                  {lnk.label}
+                                </Link>
+                              )}
+                            </li>
+                          ))}
+                        </motion.ul>
+                      ) : null}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -276,7 +291,7 @@ export default function MiroLandingFooter() {
             </div>
           </div>
         </div>
-      </div>
+      </motion.div>
     </footer>
   );
 }

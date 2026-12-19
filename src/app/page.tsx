@@ -6,6 +6,7 @@ import MiroHeroStage from "@/components/landing/MiroHeroStage";
 import MiroUseCaseTabs from "@/components/landing/MiroUseCaseTabs";
 import MiroImpactAndCanvasSections from "@/components/landing/MiroImpactAndCanvasSections";
 import MiroLandingFooter from "@/components/landing/MiroLandingFooter";
+import LandingLenisProvider from "@/components/landing/LandingLenisProvider";
 import "./miro-landing.css";
 
 export const metadata: Metadata = {
@@ -29,16 +30,18 @@ export default async function LandingPage() {
   }
 
   return (
-    <div className="miro-landing-root min-h-screen flex flex-col selection:bg-[#fde050] selection:text-[#191812]">
-      <MiroLandingNavbar isLoggedIn={isLoggedIn} />
+    <LandingLenisProvider>
+      <div className="miro-landing-root min-h-screen flex flex-col selection:bg-[#fde050] selection:text-[#191812]">
+        <MiroLandingNavbar isLoggedIn={isLoggedIn} />
 
-      <main className="flex-1 flex flex-col">
-        <MiroHeroStage isLoggedIn={isLoggedIn} />
-        <MiroUseCaseTabs isLoggedIn={isLoggedIn} />
-        <MiroImpactAndCanvasSections isLoggedIn={isLoggedIn} />
-      </main>
+        <main className="flex-1 flex flex-col">
+          <MiroHeroStage isLoggedIn={isLoggedIn} />
+          <MiroUseCaseTabs isLoggedIn={isLoggedIn} />
+          <MiroImpactAndCanvasSections isLoggedIn={isLoggedIn} />
+        </main>
 
-      <MiroLandingFooter />
-    </div>
+        <MiroLandingFooter />
+      </div>
+    </LandingLenisProvider>
   );
 }
