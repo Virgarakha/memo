@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { createClient } from "@/lib/supabase/client";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
 import {
   buildConnectorSvgPath,
@@ -24,14 +25,27 @@ import {
   LayoutGrid,
   Link2,
   Maximize2,
+  MessageSquareMore,
   Minimize2,
   MonitorUp,
   MousePointerClick,
+  Pin,
   Radio,
+  RotateCcw,
+  Send,
   Sparkles,
   ThumbsUp,
   X,
 } from "lucide-react";
+
+interface LiveQaQuestion {
+  id: string;
+  text: string;
+  authorName: string;
+  upvotes: number;
+  answered: boolean;
+  createdAt: number;
+}
 
 export interface LiveSlideReaction {
   id: string;
@@ -151,6 +165,17 @@ export default function SlidePresentationOverlay({
     useState<FlowTransitionType>("slide");
   const [flashHotspots, setFlashHotspots] = useState(false);
   const [showSpeakerNotes, setShowSpeakerNotes] = useState(false);
+  const [teleprompterSize, setTeleprompterSize] = useState<"sm" | "md" | "lg">("md");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(true);
+  const [showQaPanel, setShowQaPanel] = useState(false);
+  const [qaQuestions, setQaQuestions] = useState<LiveQaQuestion[]>([]);
+  const [qaDraft, setQaDraft] = useState("");
+  const [qaAnonymous, setQaAnonymous] = useState(false);
+  const [spotlightQaId, setSpotlightQaId] = useState<string | null>(null);
+  const [upvotedQaIds, setUpvotedQaIds] = useState<string[]>([]);
+  const qaChannelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
+  const supabase = useMemo(() => createClient(), []);
   const [linkCopied, setLinkCopied] = useState(false);
   const [fallbackReactions, setFallbackReactions] = useState<
     LiveSlideReaction[]
@@ -613,12 +638,82 @@ export default function SlidePresentationOverlay({
       .sort((a, b) => a.z_index - b.z_index);
   }, [activeFrame, allWidgets, widgetMap]);
 
+  // Presenter Stopwatch & Realtime Audience Q&A Broadcast Channel (must stay before early return!)
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning]);
+
+  useEffect(() => {
+    if (!boardId) return;
+    const channel = supabase.channel(`board-presentation-qa:${boardId}`, {
+      config: { broadcast: { self: false } },
+    });
+    channel
+      .on("broadcast", { event: "qa" }, ({ payload }) => {
+        const msg = payload as
+          | { kind: "ask"; question: LiveQaQuestion }
+          | { kind: "upvote"; id: string }
+          | { kind: "answer"; id: string; answered: boolean }
+          | { kind: "spotlight"; id: string | null };
+        if (!msg) return;
+        if (msg.kind === "ask") {
+          setQaQuestions((prev) =>
+            prev.some((q) => q.id === msg.question.id)
+              ? prev
+              : [msg.question, ...prev]
+          );
+        } else if (msg.kind === "upvote") {
+          setQaQuestions((prev) =>
+            prev.map((q) =>
+              q.id === msg.id ? { ...q, upvotes: q.upvotes + 1 } : q
+            )
+          );
+        } else if (msg.kind === "answer") {
+          setQaQuestions((prev) =>
+            prev.map((q) =>
+              q.id === msg.id ? { ...q, answered: msg.answered } : q
+            )
+          );
+        } else if (msg.kind === "spotlight") {
+          setSpotlightQaId(msg.id);
+        }
+      })
+      .subscribe();
+    qaChannelRef.current = channel;
+    return () => {
+      qaChannelRef.current = null;
+      void supabase.removeChannel(channel);
+    };
+  }, [boardId, supabase]);
+
+  const sortedQaQuestions = useMemo(
+    () =>
+      [...qaQuestions].sort((a, b) => {
+        if (a.answered !== b.answered) return a.answered ? 1 : -1;
+        if (b.upvotes !== a.upvotes) return b.upvotes - a.upvotes;
+        return b.createdAt - a.createdAt;
+      }),
+    [qaQuestions]
+  );
+
+  const spotlightQuestion = useMemo(
+    () => qaQuestions.find((q) => q.id === spotlightQaId) ?? null,
+    [qaQuestions, spotlightQaId]
+  );
+
   if (!activeFrame) return null;
 
   const slideW = Math.max(240, activeFrame.width);
   const slideH = Math.max(180, activeFrame.height);
   const speakerNotesExtraW =
-    !isFullscreen && showSpeakerNotes && !followingPresenterName ? 320 : 0;
+    !isFullscreen &&
+    ((showSpeakerNotes && !followingPresenterName) || showQaPanel)
+      ? 320
+      : 0;
   const padX = isFullscreen ? 0 : 88 + speakerNotesExtraW;
   const padY = isFullscreen ? 0 : showFilmstrip ? 200 : 104;
   const slideScale = Math.max(
@@ -721,6 +816,78 @@ export default function SlidePresentationOverlay({
     }
   }
 
+  function handleSubmitQa(e: React.FormEvent) {
+    e.preventDefault();
+    const text = qaDraft.trim();
+    if (!text) return;
+    const question: LiveQaQuestion = {
+      id: generateUuid(),
+      text: text.slice(0, 280),
+      authorName: qaAnonymous ? "Anonymous" : currentPersonaName,
+      upvotes: 1,
+      answered: false,
+      createdAt: Date.now(),
+    };
+    setQaDraft("");
+    setQaQuestions((prev) => [question, ...prev]);
+    setUpvotedQaIds((prev) => [...prev, question.id]);
+    void qaChannelRef.current?.send({
+      type: "broadcast",
+      event: "qa",
+      payload: { kind: "ask", question },
+    });
+  }
+
+  function handleUpvoteQa(id: string) {
+    if (upvotedQaIds.includes(id)) return;
+    setUpvotedQaIds((prev) => [...prev, id]);
+    setQaQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, upvotes: q.upvotes + 1 } : q))
+    );
+    void qaChannelRef.current?.send({
+      type: "broadcast",
+      event: "qa",
+      payload: { kind: "upvote", id },
+    });
+  }
+
+  function handleToggleQaSpotlight(id: string) {
+    const nextId = spotlightQaId === id ? null : id;
+    setSpotlightQaId(nextId);
+    void qaChannelRef.current?.send({
+      type: "broadcast",
+      event: "qa",
+      payload: { kind: "spotlight", id: nextId },
+    });
+  }
+
+  function handleToggleQaAnswered(id: string) {
+    const target = qaQuestions.find((q) => q.id === id);
+    if (!target) return;
+    const nextAnswered = !target.answered;
+    setQaQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, answered: nextAnswered } : q))
+    );
+    if (nextAnswered && spotlightQaId === id) {
+      setSpotlightQaId(null);
+      void qaChannelRef.current?.send({
+        type: "broadcast",
+        event: "qa",
+        payload: { kind: "spotlight", id: null },
+      });
+    }
+    void qaChannelRef.current?.send({
+      type: "broadcast",
+      event: "qa",
+      payload: { kind: "answer", id, answered: nextAnswered },
+    });
+  }
+
+  const nextSlideFrame =
+    currentIndex + 1 < frames.length ? frames[currentIndex + 1] : null;
+  const openQaCount = qaQuestions.filter((q) => !q.answered).length;
+  const elapsedFormatted = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
+
   return (
     <motion.div
       ref={containerRef}
@@ -787,12 +954,42 @@ export default function SlidePresentationOverlay({
               </button>
             )}
 
-            {/* Private Speaker Notes Toggle (Hidden from followers!) */}
+            {/* Live Audience Q&A Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowQaPanel((v) => {
+                  if (!v) setShowSpeakerNotes(false);
+                  return !v;
+                });
+              }}
+              title="Live Audience Q&A & Upvotes"
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                showQaPanel
+                  ? "bg-[#3859ff] text-white font-bold"
+                  : "bg-white/[0.06] hover:bg-white/12 text-neutral-300"
+              }`}
+            >
+              <MessageSquareMore className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Q&amp;A</span>
+              {openQaCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-black text-[10px] font-black leading-tight">
+                  {openQaCount}
+                </span>
+              )}
+            </button>
+
+            {/* Private Speaker Notes & Teleprompter Toggle (Hidden from followers!) */}
             {!followingPresenterName && (
               <button
                 type="button"
-                onClick={() => setShowSpeakerNotes((v) => !v)}
-                title="Speaker Notes Pribadi Presenter (N) — Tidak terlihat oleh peserta lain"
+                onClick={() => {
+                  setShowSpeakerNotes((v) => {
+                    if (!v) setShowQaPanel(false);
+                    return !v;
+                  });
+                }}
+                title="Presenter Teleprompter & Speaker Notes (N)"
                 className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
                   showSpeakerNotes
                     ? "bg-[#ffd02f] text-black font-bold"
@@ -800,7 +997,7 @@ export default function SlidePresentationOverlay({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Notes</span>
+                <span className="hidden lg:inline">Teleprompter</span>
                 {Boolean(activeFrame.style.speakerNotes?.trim()) &&
                   !showSpeakerNotes && (
                     <span className="w-1.5 h-1.5 rounded-full bg-[#ffd02f]" />
@@ -1461,10 +1658,44 @@ export default function SlidePresentationOverlay({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="px-4 py-2 bg-amber-500/10 border-b border-white/10 text-[10.5px] text-amber-200/90">
-                Hanya terlihat di layar Anda — tersembunyi dari audiens saat Live ke Tim.
+              <div className="px-4 py-2 bg-amber-500/10 border-b border-white/10 flex items-center justify-between gap-2 text-[10.5px] text-amber-200/90">
+                <span className="inline-flex items-center gap-1.5 font-mono font-bold text-white">
+                  <Clock className="w-3 h-3 text-[#ffd02f]" />
+                  <button
+                    type="button"
+                    onClick={() => setTimerRunning((r) => !r)}
+                    title="Click to pause/resume stopwatch"
+                    className="cursor-pointer hover:text-[#ffd02f]"
+                  >
+                    {elapsedFormatted}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setElapsedSeconds(0)}
+                    title="Reset stopwatch"
+                    className="text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                </span>
+                <div className="flex items-center gap-1">
+                  {(["sm", "md", "lg"] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setTeleprompterSize(sz)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase cursor-pointer ${
+                        teleprompterSize === sz
+                          ? "bg-[#ffd02f] text-black"
+                          : "bg-white/10 text-neutral-300"
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex-1 p-3 flex flex-col">
+              <div className="flex-1 p-3 flex flex-col gap-3 min-h-0">
                 {canInteract && !activeFrame.is_locked ? (
                   <textarea
                     value={activeFrame.style.speakerNotes ?? ""}
@@ -1477,16 +1708,224 @@ export default function SlidePresentationOverlay({
                       })
                     }
                     placeholder="Write talking points, key metrics, or speaker notes for this slide..."
-                    className="w-full flex-1 resize-none bg-white/[0.04] border border-white/10 rounded-xl p-3 text-[13px] leading-relaxed text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-[#ffd02f]/70 select-text"
+                    className={`w-full flex-1 resize-none bg-white/[0.04] border border-white/10 rounded-xl p-3 leading-relaxed text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-[#ffd02f]/70 select-text ${
+                      teleprompterSize === "lg"
+                        ? "text-[17px]"
+                        : teleprompterSize === "sm"
+                          ? "text-[12px]"
+                          : "text-[14px]"
+                    }`}
                   />
                 ) : (
-                  <div className="w-full flex-1 overflow-y-auto rounded-xl bg-white/[0.03] border border-white/10 p-3 text-[13px] leading-relaxed text-neutral-200 whitespace-pre-wrap select-text">
+                  <div
+                    className={`w-full flex-1 overflow-y-auto rounded-xl bg-white/[0.03] border border-white/10 p-3 leading-relaxed text-neutral-200 whitespace-pre-wrap select-text ${
+                      teleprompterSize === "lg"
+                        ? "text-[17px]"
+                        : teleprompterSize === "sm"
+                          ? "text-[12px]"
+                          : "text-[14px]"
+                    }`}
+                  >
                     {activeFrame.style.speakerNotes?.trim() ||
-                      "Belum ada catatan pembicara untuk slide ini."}
+                      "No speaker notes for this slide yet."}
                   </div>
                 )}
+
+                {/* Up Next Slide Teleprompter Preview */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5 shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                    Up Next
+                  </p>
+                  {nextSlideFrame ? (
+                    <button
+                      type="button"
+                      onClick={goNext}
+                      className="mt-1 w-full text-left group cursor-pointer"
+                    >
+                      <p className="text-xs font-semibold text-white group-hover:text-[#ffd02f] truncate">
+                        Slide {currentIndex + 2}:{" "}
+                        {nextSlideFrame.content || `Frame ${currentIndex + 2}`}
+                      </p>
+                      <p className="text-[11px] text-neutral-400 truncate mt-0.5">
+                        {nextSlideFrame.style.speakerNotes?.trim() ||
+                          "Click to advance to next slide →"}
+                      </p>
+                    </button>
+                  ) : (
+                    <p className="mt-1 text-xs text-neutral-500">
+                      End of presentation deck
+                    </p>
+                  )}
+                </div>
               </div>
             </motion.aside>
+          )}
+
+          {/* Live Audience Q&A & Upvote Panel */}
+          {!isFullscreen && showQaPanel && (
+            <motion.aside
+              initial={{ opacity: 0, x: 40 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 40 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-0 top-0 bottom-0 w-80 bg-[#0d0d10]/95 backdrop-blur-md border-l border-white/12 flex flex-col z-40"
+            >
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <MessageSquareMore className="w-4 h-4 text-[#3859ff]" />
+                  <span className="text-xs font-bold text-white">
+                    Live Audience Q&amp;A
+                  </span>
+                  <span className="text-[10.5px] font-mono text-neutral-400">
+                    ({openQaCount} open)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQaPanel(false)}
+                  className="p-1 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {sortedQaQuestions.length === 0 ? (
+                  <p className="text-xs text-neutral-500 text-center py-8">
+                    No audience questions yet. Ask a question below!
+                  </p>
+                ) : (
+                  sortedQaQuestions.map((q) => {
+                    const isPinned = spotlightQaId === q.id;
+                    const alreadyUpvoted = upvotedQaIds.includes(q.id);
+                    return (
+                      <div
+                        key={q.id}
+                        className={`rounded-xl border p-2.5 space-y-2 transition ${
+                          isPinned
+                            ? "bg-[#3859ff]/20 border-[#3859ff]"
+                            : q.answered
+                              ? "bg-white/[0.02] border-white/8 opacity-55"
+                              : "bg-white/[0.05] border-white/10"
+                        }`}
+                      >
+                        <p className="text-xs text-white leading-relaxed select-text">
+                          {q.text}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className="text-neutral-400 truncate">
+                            {q.authorName}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleUpvoteQa(q.id)}
+                              className={`px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 font-bold cursor-pointer ${
+                                alreadyUpvoted
+                                  ? "bg-[#3859ff] text-white"
+                                  : "bg-white/10 hover:bg-white/20 text-neutral-200"
+                              }`}
+                            >
+                              <ThumbsUp className="w-2.5 h-2.5" />
+                              <span>{q.upvotes}</span>
+                            </button>
+                            {!followingPresenterName && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleQaSpotlight(q.id)}
+                                  title="Spotlight question on slide"
+                                  className={`px-1.5 py-0.5 rounded-md inline-flex items-center gap-1 font-semibold cursor-pointer ${
+                                    isPinned
+                                      ? "bg-[#ffd02f] text-black"
+                                      : "bg-white/10 hover:bg-white/20 text-neutral-200"
+                                  }`}
+                                >
+                                  <Pin className="w-2.5 h-2.5" />
+                                  <span>{isPinned ? "Live" : "Show"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleQaAnswered(q.id)}
+                                  title="Mark answered"
+                                  className="px-1.5 py-0.5 rounded-md bg-white/10 hover:bg-emerald-600 text-neutral-200 hover:text-white cursor-pointer"
+                                >
+                                  <Check className="w-2.5 h-2.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form
+                onSubmit={handleSubmitQa}
+                className="p-3 border-t border-white/10 space-y-2 bg-black/50"
+              >
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={qaDraft}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onChange={(e) => setQaDraft(e.target.value)}
+                    placeholder="Ask a question..."
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-white/[0.08] border border-white/15 text-xs text-white placeholder:text-neutral-400 focus:outline-none focus:border-[#3859ff]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!qaDraft.trim()}
+                    className="w-8 h-8 rounded-lg bg-[#3859ff] hover:bg-[#314cd9] disabled:opacity-40 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] text-neutral-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={qaAnonymous}
+                    onChange={(e) => setQaAnonymous(e.target.checked)}
+                    className="accent-[#3859ff]"
+                  />
+                  <span>Ask anonymously</span>
+                </label>
+              </form>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+
+        {/* Spotlighted Audience Q&A Card Overlaid on Slide Stage */}
+        <AnimatePresence>
+          {spotlightQuestion && (
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              className="absolute bottom-14 left-1/2 -translate-x-1/2 z-35 w-[min(560px,90%)] rounded-2xl bg-[#111218]/95 backdrop-blur-md border border-[#3859ff]/70 shadow-2xl px-5 py-3.5 text-white"
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#ffd02f]">
+                  <MessageSquareMore className="w-3.5 h-3.5" />
+                  Audience Q&amp;A · {spotlightQuestion.authorName}
+                </span>
+                {!followingPresenterName && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleQaSpotlight(spotlightQuestion.id)}
+                    className="text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <p className="text-[14.5px] font-semibold leading-snug">
+                &ldquo;{spotlightQuestion.text}&rdquo;
+              </p>
+            </motion.div>
           )}
         </AnimatePresence>
 

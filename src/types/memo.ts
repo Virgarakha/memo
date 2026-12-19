@@ -34,6 +34,10 @@ export type SyncedBlock =
   Database["public"]["Tables"]["synced_blocks"]["Row"];
 export type WorkspacePlugin =
   Database["public"]["Tables"]["workspace_plugins"]["Row"];
+export type BoardAuditLog =
+  Database["public"]["Tables"]["board_audit_logs"]["Row"];
+
+export type BoardThemeKey = "light" | "dark" | "blueprint" | "sepia" | "contrast";
 
 export interface BoardPageDef {
   id: string;
@@ -66,7 +70,8 @@ export type WidgetType =
   | "sticker"
   | "artifact"
   | "chart"
-  | "gantt";
+  | "gantt"
+  | "db_table";
 
 export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
 export type ConnectorRouting = "straight" | "curved" | "elbow";
@@ -364,6 +369,36 @@ export interface WidgetBacklink {
   label?: string;
 }
 
+export type DbColumnType =
+  | "uuid"
+  | "text"
+  | "int"
+  | "bigint"
+  | "numeric"
+  | "boolean"
+  | "jsonb"
+  | "timestamptz"
+  | "date";
+
+export interface DbColumnDef {
+  id: string;
+  name: string;
+  dataType: DbColumnType;
+  isPk?: boolean;
+  isFk?: boolean;
+  isNullable?: boolean;
+  isUnique?: boolean;
+  defaultValue?: string;
+  referencesTable?: string;
+}
+
+export interface DbTableWidgetData {
+  tableName: string;
+  schemaName?: string;
+  accentColor?: string;
+  columns: DbColumnDef[];
+}
+
 export interface EmbedWidgetData {
   rawUrl: string;
   embedUrl: string;
@@ -407,6 +442,7 @@ export interface WidgetStyle {
   penSmooth?: boolean;
   syncedBlockId?: string | null;
   backlinks?: WidgetBacklink[];
+  facilitatorLocked?: boolean;
   layerName?: string;
   groupName?: string;
   hidden?: boolean;
@@ -466,6 +502,7 @@ export interface WidgetStyle {
   artifactData?: ArtifactWidgetData;
   chartData?: ChartWidgetData;
   ganttData?: GanttWidgetData;
+  dbTableData?: DbTableWidgetData;
   githubRepo?: string;
   githubIssueNumber?: number;
   githubIssueUrl?: string;

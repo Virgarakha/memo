@@ -100,6 +100,13 @@ const QUICK_FORMATS: Array<{
     colorClass: "text-[#3859ff]",
   },
   {
+    category: "db_table",
+    preset: "users_projects",
+    label: "DB Schema Tables",
+    icon: Code2,
+    colorClass: "text-[#3859ff]",
+  },
+  {
     category: "table",
     preset: "simple",
     label: "Table",
@@ -210,6 +217,8 @@ function formatWidgetTypeName(type: CanvasWidget["type"]): string {
       return "Live Chart";
     case "gantt":
       return "Gantt Roadmap";
+    case "db_table":
+      return "DB Table";
     case "sticker":
       return "Reaction";
     case "embed":

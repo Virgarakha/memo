@@ -11,6 +11,9 @@ import {
   Code2,
   Columns3,
   Cpu,
+  Database,
+  Dices,
+  Download,
   FileText,
   Film,
   GitCompareArrows,
@@ -24,6 +27,7 @@ import {
   Presentation,
   Puzzle,
   Search,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Stamp,
@@ -95,6 +99,13 @@ const FORMAT_MENU_ENTRIES: FormatMenuEntry[] = [
     Icon: CalendarRange,
     simplePreset: { key: "sprint", label: "Engineering Sprint Gantt" },
     templates: [{ key: "launch", label: "Product Launch Timeline" }],
+  },
+  {
+    key: "db_table",
+    label: "DB Schema Table",
+    Icon: Database,
+    simplePreset: { key: "users_projects", label: "Users + Projects (1:N ERD)" },
+    templates: [{ key: "single", label: "Single DB Table Node" }],
   },
   {
     key: "table",
@@ -206,6 +217,10 @@ interface FormatsMenuProps {
   onOpenGlobalSearch?: () => void;
   onOpenTimelapse?: () => void;
   onOpenPluginSdk?: () => void;
+  onOpenExportStudio?: () => void;
+  onOpenSchemaExport?: () => void;
+  onOpenFacilitatorKit?: () => void;
+  onOpenAuditLog?: () => void;
   onClose: () => void;
 }
 
@@ -230,6 +245,10 @@ export default function FormatsMenu({
   onOpenGlobalSearch,
   onOpenTimelapse,
   onOpenPluginSdk,
+  onOpenExportStudio,
+  onOpenSchemaExport,
+  onOpenFacilitatorKit,
+  onOpenAuditLog,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -486,6 +505,66 @@ export default function FormatsMenu({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Puzzle className="w-4 h-4 shrink-0 text-[#3859ff]" />
                     <span className="truncate">Canvas Plugins (SDK)</span>
+                  </span>
+                </button>
+              )}
+              {onOpenExportStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenExportStudio();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Download className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Export Studio (.PPTX/TSX/PRD)</span>
+                  </span>
+                </button>
+              )}
+              {onOpenSchemaExport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSchemaExport();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Database className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">DB Designer (SQL/Prisma/Drizzle)</span>
+                  </span>
+                </button>
+              )}
+              {onOpenFacilitatorKit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenFacilitatorKit();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Dices className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span className="truncate">Wheel, Team Split &amp; Audio</span>
+                  </span>
+                </button>
+              )}
+              {onOpenAuditLog && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAuditLog();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <ShieldCheck className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Board Audit Log</span>
                   </span>
                 </button>
               )}

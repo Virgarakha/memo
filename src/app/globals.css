@@ -78,3 +78,66 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* Board Canvas Themes (Midnight Dark, Blueprint, Warm Paper, High Contrast) */
+.memo-theme-dark .miro-island,
+.memo-theme-dark .miro-popover {
+  background-color: #1f2128;
+  border-color: #303340;
+  color: #f3f4f6;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+}
+
+.memo-theme-dark .miro-island button:not([class*="bg-[#4262ff]"]):not([class*="bg-[#3859ff]"]):not([class*="bg-emerald"]):not([class*="bg-rose"]):hover,
+.memo-theme-dark .miro-popover button:not([class*="bg-[#4262ff]"]):not([class*="bg-[#3859ff]"]):hover {
+  background-color: #2b2e38;
+}
+
+.memo-theme-dark .miro-island [class*="text-[#1c1c1e]"],
+.memo-theme-dark .miro-popover [class*="text-[#1c1c1e]"] {
+  color: #f3f4f6;
+}
+
+.memo-theme-dark .miro-island [class*="text-[#555861]"],
+.memo-theme-dark .miro-popover [class*="text-[#555861]"] {
+  color: #b2b6c2;
+}
+
+.memo-theme-blueprint .miro-island,
+.memo-theme-blueprint .miro-popover {
+  background-color: #102a4e;
+  border-color: #264d82;
+  color: #eff6ff;
+  box-shadow: 0 8px 28px rgba(4, 14, 30, 0.52);
+}
+
+.memo-theme-blueprint .miro-island [class*="text-[#1c1c1e]"],
+.memo-theme-blueprint .miro-popover [class*="text-[#1c1c1e]"] {
+  color: #eff6ff;
+}
+
+.memo-theme-blueprint .miro-island [class*="text-[#555861]"],
+.memo-theme-blueprint .miro-popover [class*="text-[#555861]"] {
+  color: #bfdbfe;
+}
+
+.memo-theme-sepia .miro-island,
+.memo-theme-sepia .miro-popover {
+  background-color: #fbf8f1;
+  border-color: #dfd4c2;
+  color: #2c241b;
+}
+
+.memo-theme-contrast .miro-island,
+.memo-theme-contrast .miro-popover {
+  background-color: #09090b;
+  border-color: #ffd02f;
+  color: #ffffff;
+}
+
+.memo-theme-contrast .miro-island [class*="text-[#1c1c1e]"],
+.memo-theme-contrast .miro-popover [class*="text-[#1c1c1e]"],
+.memo-theme-contrast .miro-island [class*="text-[#555861]"],
+.memo-theme-contrast .miro-popover [class*="text-[#555861]"] {
+  color: #ffffff;
+}

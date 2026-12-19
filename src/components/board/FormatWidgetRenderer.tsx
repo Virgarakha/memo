@@ -9,6 +9,7 @@ import CodeBlockWidget from "@/components/board/CodeBlockWidget";
 import ArtifactSandboxWidget from "@/components/board/ArtifactSandboxWidget";
 import LiveChartWidget from "@/components/board/LiveChartWidget";
 import GanttTimelineWidget from "@/components/board/GanttTimelineWidget";
+import DbTableWidget from "@/components/board/DbTableWidget";
 import type {
   CanvasWidget,
   FlowTargetFormat,
@@ -67,6 +68,7 @@ interface FormatWidgetRendererProps {
   onAskAiForArtifact?: (widget: CanvasWidget) => void;
   onCreateLinkedChart?: (tableWidget: CanvasWidget) => void;
   onConvertGanttToKanban?: (ganttWidget: CanvasWidget) => void;
+  onOpenSchemaExport?: () => void;
   renderResizeHandle: () => React.ReactNode;
   renderAnchors: () => React.ReactNode;
 }
@@ -93,6 +95,7 @@ export default function FormatWidgetRenderer({
   onAskAiForArtifact,
   onCreateLinkedChart,
   onConvertGanttToKanban,
+  onOpenSchemaExport,
   renderResizeHandle,
   renderAnchors,
 }: FormatWidgetRendererProps) {
@@ -1847,6 +1850,23 @@ export default function FormatWidgetRenderer({
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}
         onConvertGanttToKanban={onConvertGanttToKanban}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
+    );
+  }
+
+  // 15. INTERACTIVE VISUAL DATABASE TABLE NODE (2-WAY ERD <-> SQL / PRISMA / DRIZZLE)
+  if (widget.type === "db_table") {
+    return (
+      <DbTableWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        onOpenSchemaExport={onOpenSchemaExport}
         renderAnchors={renderAnchors}
         renderResizeHandle={renderResizeHandle}
       />

@@ -96,6 +96,55 @@ export type Database = {
           },
         ]
       }
+      board_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          actor_name: string
+          board_id: string
+          created_at: string
+          id: string
+          summary: string
+          target_type: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_id?: string | null
+          actor_name?: string
+          board_id: string
+          created_at?: string
+          id?: string
+          summary?: string
+          target_type?: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          actor_name?: string
+          board_id?: string
+          created_at?: string
+          id?: string
+          summary?: string
+          target_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "board_audit_logs_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "board_audit_logs_board_id_fkey"
+            columns: ["board_id"]
+            isOneToOne: false
+            referencedRelation: "boards"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       board_comments: {
         Row: {
           author_color: string
@@ -443,6 +492,7 @@ export type Database = {
       boards: {
         Row: {
           background_style: string
+          canvas_theme: string
           created_at: string
           description: string
           id: string
@@ -464,6 +514,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           background_style?: string
+          canvas_theme?: string
           created_at?: string
           description?: string
           id?: string
@@ -484,6 +535,7 @@ export type Database = {
         }
         Update: {
           background_style?: string
+          canvas_theme?: string
           created_at?: string
           description?: string
           id?: string

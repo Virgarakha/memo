@@ -123,6 +123,8 @@ function LayerTypeIcon({ type }: { type: CanvasWidget["type"] }) {
       return <Grid2x2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
     case "gantt":
       return <GitCompareArrows className="w-3.5 h-3.5 text-[#3859ff] shrink-0" />;
+    case "db_table":
+      return <Table2 className="w-3.5 h-3.5 text-[#3859ff] shrink-0" />;
     case "sticker":
       return <Sparkles className={cls} />;
     default:

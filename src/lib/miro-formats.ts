@@ -19,6 +19,7 @@ export type FormatCategoryKey =
   | "artifact"
   | "chart"
   | "gantt"
+  | "db_table"
   | "table"
   | "timeline"
   | "kanban"
@@ -1143,6 +1144,121 @@ export function buildFormatPreset(
                 color: "#10b981",
                 dependsOnId: null,
               },
+            ],
+          },
+        },
+      }),
+    ];
+  }
+
+  // 16. INTERACTIVE VISUAL DATABASE TABLE (2-WAY ERD <-> SQL / PRISMA / DRIZZLE)
+  if (category === "db_table") {
+    if (presetKey === "users_projects") {
+      const usersId = generateUuid();
+      const projectsId = generateUuid();
+      return [
+        makeWidget(ctx, {
+          id: usersId,
+          parent_frame_id: null,
+          type: "db_table",
+          x,
+          y,
+          width: 310,
+          height: 230,
+          z_index: z + 1,
+          content: "users",
+          style: {
+            fill: "#ffffff",
+            dbTableData: {
+              tableName: "users",
+              schemaName: "public",
+              accentColor: "#3859ff",
+              columns: [
+                { id: generateUuid(), name: "id", dataType: "uuid", isPk: true, isNullable: false },
+                { id: generateUuid(), name: "email", dataType: "text", isUnique: true, isNullable: false },
+                { id: generateUuid(), name: "full_name", dataType: "text", isNullable: true },
+                { id: generateUuid(), name: "created_at", dataType: "timestamptz", isNullable: false },
+              ],
+            },
+          },
+        }),
+        makeWidget(ctx, {
+          id: projectsId,
+          parent_frame_id: null,
+          type: "db_table",
+          x: x + 390,
+          y,
+          width: 310,
+          height: 260,
+          z_index: z + 2,
+          content: "projects",
+          style: {
+            fill: "#ffffff",
+            dbTableData: {
+              tableName: "projects",
+              schemaName: "public",
+              accentColor: "#10b981",
+              columns: [
+                { id: generateUuid(), name: "id", dataType: "uuid", isPk: true, isNullable: false },
+                {
+                  id: generateUuid(),
+                  name: "owner_id",
+                  dataType: "uuid",
+                  isFk: true,
+                  referencesTable: "users",
+                  isNullable: false,
+                },
+                { id: generateUuid(), name: "title", dataType: "text", isNullable: false },
+                { id: generateUuid(), name: "metadata", dataType: "jsonb", isNullable: false },
+                { id: generateUuid(), name: "created_at", dataType: "timestamptz", isNullable: false },
+              ],
+            },
+          },
+        }),
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "connector",
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+          z_index: z + 3,
+          content: "1:N owner_id",
+          style: {
+            fromId: projectsId,
+            toId: usersId,
+            routing: "elbow",
+            stroke: "#3859ff",
+            strokeWidth: 2,
+            startArrowStyle: "crowfoot",
+            endArrowStyle: "circle",
+            lineStyle: "solid",
+          },
+        }),
+      ];
+    }
+
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "db_table",
+        x,
+        y,
+        width: 310,
+        height: 230,
+        z_index: z + 1,
+        content: "items",
+        style: {
+          fill: "#ffffff",
+          dbTableData: {
+            tableName: "items",
+            schemaName: "public",
+            accentColor: "#3859ff",
+            columns: [
+              { id: generateUuid(), name: "id", dataType: "uuid", isPk: true, isNullable: false },
+              { id: generateUuid(), name: "name", dataType: "text", isNullable: false },
+              { id: generateUuid(), name: "status", dataType: "text", isNullable: false },
+              { id: generateUuid(), name: "created_at", dataType: "timestamptz", isNullable: false },
             ],
           },
         },

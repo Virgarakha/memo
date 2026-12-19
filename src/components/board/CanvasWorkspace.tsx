@@ -107,6 +107,17 @@ import TalktrackCameraOverlay from "@/components/board/TalktrackCameraOverlay";
 import BoardTimelapseModal from "@/components/board/BoardTimelapseModal";
 import PluginSdkDrawer from "@/components/board/PluginSdkDrawer";
 import BoardLoadingScreen from "@/components/board/BoardLoadingScreen";
+import ExportStudioModal from "@/components/board/ExportStudioModal";
+import SchemaExportModal from "@/components/board/SchemaExportModal";
+import FacilitatorKitModal from "@/components/board/FacilitatorKitModal";
+import BoardAuditLogDrawer from "@/components/board/BoardAuditLogDrawer";
+import { BOARD_THEME_LIST, resolveBoardTheme } from "@/lib/board-themes";
+import {
+  computeSelectionMath,
+  explodeFormatToStickies,
+  transformStickiesToFormat,
+  type TransformTargetKind,
+} from "@/lib/object-transformer";
 import { captureWidgetsSketchSnapshot } from "@/lib/sketch-snapshot";
 import {
   applyFrameAutoLayout,
@@ -200,6 +211,7 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   ArrowRight,
+  ArrowRightLeft,
   ArrowUpRight,
   BarChart3,
   Blocks,
@@ -209,7 +221,9 @@ import {
   Columns3,
   Copy,
   Crop,
+  Database as DatabaseIcon,
   Diamond,
+  Dices,
   Download,
   Eye,
   EyeOff,
@@ -255,6 +269,7 @@ import {
   Search,
   Shapes,
   Share2,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -700,6 +715,10 @@ export default function CanvasWorkspace({
   >("search");
   const [showTimelapseModal, setShowTimelapseModal] = useState(false);
   const [showPluginSdkDrawer, setShowPluginSdkDrawer] = useState(false);
+  const [showExportStudio, setShowExportStudio] = useState(false);
+  const [showSchemaExport, setShowSchemaExport] = useState(false);
+  const [showFacilitatorKit, setShowFacilitatorKit] = useState(false);
+  const [showAuditLogDrawer, setShowAuditLogDrawer] = useState(false);
   const [makingReal, setMakingReal] = useState(false);
   const [talktrackCameraStream, setTalktrackCameraStream] =
     useState<MediaStream | null>(null);
@@ -3347,11 +3366,29 @@ export default function CanvasWorkspace({
       const after = before.map((w) => {
         if (!idSet.has(w.id)) return w;
         if (w.is_locked && persona.isVisitor) return w;
-        const updated: CanvasWidget = { ...w, is_locked: nextLocked };
+        if (w.style.facilitatorLocked && !nextLocked && !isOwnerOrAdmin) {
+          return w;
+        }
+        const updated: CanvasWidget = {
+          ...w,
+          is_locked: nextLocked,
+          style: nextLocked
+            ? w.style
+            : { ...w.style, facilitatorLocked: false },
+        };
         changed.push(updated);
         return updated;
       });
-      if (changed.length === 0) return;
+      if (changed.length === 0) {
+        if (
+          !nextLocked &&
+          !isOwnerOrAdmin &&
+          before.some((w) => idSet.has(w.id) && w.style.facilitatorLocked)
+        ) {
+          showClipboardFeedback("Protected by board facilitator (Owner only)");
+        }
+        return;
+      }
       setWidgets(after);
       pushHistory(nextLocked ? "Lock Layer" : "Unlock Layer", before, after);
       broadcastWidgetsUpsert(changed, true);
@@ -6896,6 +6933,130 @@ export default function CanvasWorkspace({
     }));
   }
 
+  // Feature 7B: Detailed Board Audit Log Recorder (fire-and-forget)
+  function recordBoardAudit(
+    action: string,
+    targetType: string,
+    summary: string
+  ) {
+    if (embedViewOnly || !canEdit) return;
+    void supabase
+      .from("board_audit_logs")
+      .insert({
+        board_id: board.id,
+        actor_id: persona.userId,
+        actor_name: persona.name,
+        action,
+        target_type: targetType,
+        summary: summary.slice(0, 240),
+      })
+      .then(() => {});
+  }
+
+  // Feature 5: Universal Object Transformer (Stickies <-> Table / Kanban / Mind Map / Gantt)
+  async function handleTransformSelection(target: TransformTargetKind) {
+    if (!canEdit || selectedWidgetsList.length === 0) return;
+    const created = transformStickiesToFormat(selectedWidgetsList, target, {
+      boardId: board.id,
+      pageId: resolvedActivePageId,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (created.length === 0) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const stamped = created.map((c, idx) => ({ ...c, z_index: baseZ + idx + 1 }));
+    const after = [...before, ...stamped];
+    widgetsRef.current = after;
+    setWidgets(after);
+    setSelectedIds(
+      stamped.filter((w) => w.type !== "connector").map((w) => w.id)
+    );
+    pushHistory(`Transform to ${target}`, before, after);
+    broadcastWidgetsUpsert(stamped, true);
+    await persistWidgetsUpsert(stamped);
+    showClipboardFeedback(
+      `Transformed ${selectedWidgetsList.length} item(s) → ${target.toUpperCase()} ✓`
+    );
+    recordBoardAudit(
+      "transform.applied",
+      target,
+      `Transformed ${selectedWidgetsList.length} item(s) into ${target}`
+    );
+  }
+
+  async function handleExplodeWidgetToStickies(source: CanvasWidget) {
+    if (!canEdit) return;
+    const stickies = explodeFormatToStickies(source, {
+      boardId: board.id,
+      pageId: resolvedActivePageId,
+      userId: persona.userId,
+      authorName: persona.name,
+    });
+    if (stickies.length === 0) {
+      showClipboardFeedback("No rows or cards to explode into stickies");
+      return;
+    }
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const stamped = stickies.map((s, idx) => ({ ...s, z_index: baseZ + idx + 1 }));
+    const after = [...before, ...stamped];
+    widgetsRef.current = after;
+    setWidgets(after);
+    setSelectedIds(stamped.map((w) => w.id));
+    pushHistory("Explode to Stickies", before, after);
+    broadcastWidgetsUpsert(stamped, true);
+    await persistWidgetsUpsert(stamped);
+    showClipboardFeedback(`Exploded into ${stamped.length} sticky note(s) ✓`);
+    recordBoardAudit(
+      "transform.explode",
+      source.type,
+      `Exploded "${source.content || source.type}" into ${stamped.length} stickies`
+    );
+  }
+
+  // Feature 7C: Facilitator-Only Protected Zone Toggle (Owner/Admin only)
+  async function handleToggleFacilitatorProtect() {
+    if (!isOwnerOrAdmin || selectedIds.length === 0) return;
+    const before = widgetsRef.current;
+    const idSet = new Set(selectedIds);
+    const allProtected = selectedWidgetsList.every(
+      (w) => w.style.facilitatorLocked
+    );
+    const nextProtect = !allProtected;
+    const changed: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      if (!idSet.has(w.id)) return w;
+      const updated: CanvasWidget = {
+        ...w,
+        is_locked: nextProtect,
+        style: { ...w.style, facilitatorLocked: nextProtect },
+      };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length === 0) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory(
+      nextProtect ? "Protect Zone (Facilitator)" : "Unprotect Zone",
+      before,
+      after
+    );
+    broadcastWidgetsUpsert(changed, true);
+    await persistWidgetsUpsert(changed);
+    showClipboardFeedback(
+      nextProtect
+        ? `Protected ${changed.length} object(s) (Facilitator-only lock) ✓`
+        : `Removed Facilitator protection from ${changed.length} object(s)`
+    );
+    recordBoardAudit(
+      nextProtect ? "zone.protected" : "zone.unprotected",
+      "frame",
+      `${nextProtect ? "Protected" : "Unprotected"} ${changed.length} object(s)`
+    );
+  }
+
   function getViewportSpawnOrigin(): { x: number; y: number } {
     const cam = cameraRef.current;
     return {
@@ -8755,6 +8916,16 @@ export default function CanvasWorkspace({
     [selectedIds, widgetMap]
   );
 
+  const activeBoardTheme = useMemo(
+    () => resolveBoardTheme(board.canvas_theme),
+    [board.canvas_theme]
+  );
+
+  const selectionMath = useMemo(
+    () => computeSelectionMath(selectedWidgetsList),
+    [selectedWidgetsList]
+  );
+
   const hasGroupedInSelection = useMemo(
     () => selectedIds.some((id) => Boolean(widgetMap.get(id)?.style.groupId)),
     [selectedIds, widgetMap]
@@ -8772,7 +8943,10 @@ export default function CanvasWorkspace({
   const peerList = Object.values(peers);
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#f2f2f2] text-[#1c1c1e] select-none flex flex-col">
+    <div
+      style={{ backgroundColor: activeBoardTheme.canvasBg }}
+      className={`fixed inset-0 overflow-hidden text-[#1c1c1e] select-none flex flex-col transition-colors duration-200 ${activeBoardTheme.rootClass}`}
+    >
       {/* Miro-Style Seamless Board Loading & Hydration Reveal Transition */}
       <AnimatePresence>
         {boardRevealStage !== "done" && (
@@ -9064,6 +9238,46 @@ export default function CanvasWorkspace({
                           )}
                         </button>
                       ))}
+
+                      <div className="my-1.5 border-t border-[#ecece9]" />
+                      <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#787b86]">
+                        Canvas Theme
+                      </p>
+                      <div className="px-2 pb-1.5 grid grid-cols-5 gap-1.5">
+                        {BOARD_THEME_LIST.map((th) => {
+                          const isCurrent = activeBoardTheme.id === th.id;
+                          return (
+                            <button
+                              key={th.id}
+                              type="button"
+                              title={th.label}
+                              onClick={() => {
+                                void handlePatchBoard({ canvas_theme: th.id });
+                                recordBoardAudit(
+                                  "theme.changed",
+                                  "board",
+                                  `Switched canvas theme to ${th.label}`
+                                );
+                              }}
+                              style={{
+                                backgroundColor: th.swatchBg,
+                                borderColor: isCurrent
+                                  ? "#4262ff"
+                                  : th.swatchBorder,
+                              }}
+                              className={`h-7 rounded-lg border-2 transition cursor-pointer flex items-center justify-center ${
+                                isCurrent ? "ring-2 ring-[#4262ff]/35" : ""
+                              }`}
+                            >
+                              {isCurrent && (
+                                <Check
+                                  className={`w-3.5 h-3.5 ${th.isDark ? "text-white" : "text-[#4262ff]"}`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -9327,6 +9541,28 @@ export default function CanvasWorkspace({
                     <p className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
                       Export
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowExportStudio(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] bg-[#eef2ff]/70 hover:bg-[#e1e8ff] text-[#3859ff] font-semibold cursor-pointer"
+                    >
+                      <Presentation className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Export Studio (.PPTX / TSX / PRD)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowAuditLogDrawer(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span className="truncate">Board Audit Log (.CSV)</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleExportPdf()}
@@ -10626,6 +10862,64 @@ export default function CanvasWorkspace({
                     type="button"
                     onClick={() => {
                       setShowMobileBoardMenu(false);
+                      setShowExportStudio(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <Presentation className="w-4 h-4 text-[#3859ff] shrink-0" />
+                    <span className="font-medium">
+                      Export Studio (.PPTX / TSX / PRD)
+                    </span>
+                  </button>
+
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowSchemaExport(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <DatabaseIcon className="w-4 h-4 text-[#555861] shrink-0" />
+                        <span className="font-medium">
+                          DB Schema Designer (SQL / Prisma)
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowFacilitatorKit(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#eef2ff] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <Dices className="w-4 h-4 text-[#3859ff] shrink-0" />
+                        <span className="font-medium">
+                          Spin-the-Wheel &amp; Focus Audio
+                        </span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setShowAuditLogDrawer(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-[#555861] shrink-0" />
+                    <span className="font-medium">Board Audit Log</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
                       setShowFramesPanel(false);
                       setShowCommentsPanel(false);
                       setShowMinimap(false);
@@ -10935,6 +11229,10 @@ export default function CanvasWorkspace({
                 ? () => setShowPluginSdkDrawer(true)
                 : undefined
             }
+            onOpenExportStudio={() => setShowExportStudio(true)}
+            onOpenSchemaExport={() => setShowSchemaExport(true)}
+            onOpenFacilitatorKit={() => setShowFacilitatorKit(true)}
+            onOpenAuditLog={() => setShowAuditLogDrawer(true)}
             onClose={() => setShowFormatsMenu(false)}
           />
         )}
@@ -11691,6 +11989,83 @@ export default function CanvasWorkspace({
                   className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-[#555861] hover:text-[#3859ff] flex items-center justify-center cursor-pointer"
                 >
                   <Link2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {/* Feature 5A: Instant Live Selection Math Pill (Excel-style Sum/Avg/Story Points) */}
+              {selectionMath && (
+                <span
+                  title={`Min: ${selectionMath.min} · Max: ${selectionMath.max} · Votes: ${selectionMath.votesSum}`}
+                  className="h-7 px-2 rounded-[7px] bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {selectionMath.numericCount > 0 && (
+                    <span>
+                      Σ {selectionMath.sum.toLocaleString("en-US")} · avg{" "}
+                      {selectionMath.avg.toLocaleString("en-US")}
+                    </span>
+                  )}
+                  {selectionMath.storyPointsSum > 0 && (
+                    <span>{selectionMath.storyPointsSum} pts</span>
+                  )}
+                </span>
+              )}
+
+              {/* Feature 5B: 1-Click Universal Object Transformer */}
+              {selectedWidgetsList.filter(
+                (w) => w.type === "sticky" || w.type === "shape" || w.type === "text"
+              ).length >= 2 && (
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value as TransformTargetKind | "";
+                    e.target.value = "";
+                    if (val) void handleTransformSelection(val);
+                  }}
+                  title="1-Click Transform selected items into Table, Kanban, Mind Map, or Gantt"
+                  className="h-7 px-1.5 rounded-[7px] bg-[#f3f3f1] hover:bg-[#e8e8e5] text-[#1c1c1e] text-[11px] font-semibold cursor-pointer focus:outline-none"
+                >
+                  <option value="" disabled>
+                    ⇄ Transform
+                  </option>
+                  <option value="table">→ Table</option>
+                  <option value="kanban">→ Kanban</option>
+                  <option value="mindmap">→ Mind Map</option>
+                  <option value="gantt">→ Gantt Roadmap</option>
+                </select>
+              )}
+
+              {selectedIds.length === 1 &&
+                (primarySelected.type === "table" ||
+                  primarySelected.type === "kanban" ||
+                  primarySelected.type === "gantt") && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExplodeWidgetToStickies(primarySelected)}
+                    title="Explode rows/cards into individual Sticky Notes"
+                    className="h-7 px-2 rounded-[7px] hover:bg-[#f2f2f3] text-[#555861] hover:text-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-3 h-3" />
+                    <span className="hidden sm:inline">→ Stickies</span>
+                  </button>
+                )}
+
+              {/* Feature 7: Facilitator-Only Protected Zone Lock (Owner/Admin only) */}
+              {isOwnerOrAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFacilitatorProtect()}
+                  title={
+                    primarySelected.style.facilitatorLocked
+                      ? "Facilitator Protected (Click to unprotect)"
+                      : "Protect Zone (Only Board Owner can unlock/edit)"
+                  }
+                  className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                    primarySelected.style.facilitatorLocked
+                      ? "bg-amber-100 text-amber-800"
+                      : "hover:bg-[#f2f2f3] text-[#555861] hover:text-amber-700"
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
                 </button>
               )}
 
@@ -12581,7 +12956,7 @@ export default function CanvasWorkspace({
                     ref={bgGridPathRef}
                     d="M 48 0 L 0 0 0 48"
                     fill="none"
-                    stroke="rgba(5, 0, 56, 0.09)"
+                    stroke={activeBoardTheme.gridMajor}
                     strokeWidth={1 / Math.max(0.18, Math.min(2.5, camera.zoom))}
                   />
                 ) : (
@@ -12590,7 +12965,7 @@ export default function CanvasWorkspace({
                     cx={12}
                     cy={12}
                     r={1.25 / Math.max(0.32, Math.min(2, Math.sqrt(camera.zoom)))}
-                    fill="rgba(5, 0, 56, 0.22)"
+                    fill={activeBoardTheme.dotColor}
                   />
                 )}
               </pattern>
@@ -13527,6 +13902,7 @@ export default function CanvasWorkspace({
                   onConvertGanttToKanban={(gw) =>
                     void handleConvertGanttToKanban(gw)
                   }
+                  onOpenSchemaExport={() => setShowSchemaExport(true)}
                   onOpenPrototypePlayer={(pw) => {
                     setPrototypeTargetId(pw.id);
                     setShowPrototypePlayer(true);
@@ -15789,6 +16165,89 @@ export default function CanvasWorkspace({
             onUpdateSelectionStyle={handleUpdateSelectionStyleFromPlugin}
             onNotify={(msg) => showClipboardFeedback(msg)}
             onClose={() => setShowPluginSdkDrawer(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 2: Multi-Target Export Studio (.PPTX, React/TSX, PRD .md) */}
+      <AnimatePresence>
+        {showExportStudio && (
+          <ExportStudioModal
+            open={showExportStudio}
+            boardTitle={board.title}
+            pages={boardPages}
+            allWidgets={widgets}
+            pageWidgets={pageWidgets}
+            selectedWidgets={selectedWidgetsList}
+            onExported={(fmt) => {
+              showClipboardFeedback(`Exported ${fmt.toUpperCase()} ✓`);
+              recordBoardAudit(
+                `export.${fmt}`,
+                "board",
+                `Exported board "${board.title}" as .${fmt}`
+              );
+            }}
+            onClose={() => setShowExportStudio(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 4: 2-Way Visual Database Designer (SQL / Prisma / Drizzle) */}
+      <AnimatePresence>
+        {showSchemaExport && (
+          <SchemaExportModal
+            open={showSchemaExport}
+            boardId={board.id}
+            activePageId={resolvedActivePageId}
+            userId={persona.userId}
+            authorName={persona.name}
+            widgets={pageWidgets}
+            canEdit={canEdit}
+            onImportDbWidgets={(items, label) => {
+              void insertWidgetsAtViewportCenter(items, label);
+              recordBoardAudit("schema.imported", "db_table", label);
+            }}
+            onClose={() => setShowSchemaExport(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 6: Facilitator Icebreaker Kit (Spin-the-Wheel, Team Split & Focus Audio) */}
+      <AnimatePresence>
+        {showFacilitatorKit && (
+          <FacilitatorKitModal
+            open={showFacilitatorKit}
+            boardId={board.id}
+            activePageId={resolvedActivePageId}
+            userId={persona.userId}
+            authorName={persona.name}
+            peerNames={peerList.map((p) => p.name)}
+            selectedStickies={selectedWidgetsList.filter(
+              (w) => w.type === "sticky" || w.type === "shape"
+            )}
+            canEdit={canEdit}
+            onStartBoardTimer={handleStartTimer}
+            onHighlightWidget={(wId) => {
+              focusWidgetOnMount(wId);
+              setSelectedIds([wId]);
+            }}
+            onDropTeamGroups={(items, label) => {
+              void insertWidgetsAtViewportCenter(items, label);
+              recordBoardAudit("facilitator.split", "frame", label);
+            }}
+            onClose={() => setShowFacilitatorKit(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 7: Board Audit Log Trail Drawer */}
+      <AnimatePresence>
+        {showAuditLogDrawer && (
+          <BoardAuditLogDrawer
+            open={showAuditLogDrawer}
+            boardId={board.id}
+            boardTitle={board.title}
+            onClose={() => setShowAuditLogDrawer(false)}
           />
         )}
       </AnimatePresence>
