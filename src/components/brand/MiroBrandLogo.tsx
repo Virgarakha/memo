@@ -1,28 +1,72 @@
 import React from "react";
 
+interface MemoBirdMarkProps {
+  size?: number;
+  withTile?: boolean;
+  className?: string;
+}
+
+/**
+ * Original Memo Brand Mark (#12 Origami Paper Bird):
+ * 3-facet origami paper crane whose folded wings subtly form an 'M'.
+ */
+export function MemoBirdMark({
+  size = 28,
+  withTile = false,
+  className = "",
+}: MemoBirdMarkProps) {
+  if (withTile) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 64 64"
+        fill="none"
+        aria-hidden="true"
+        className={`shrink-0 ${className}`}
+      >
+        <rect width="64" height="64" rx="16" fill="#0D2A2E" />
+        <g transform="translate(5 5) scale(0.84)">
+          <path d="M8 22L28 48L32 31L8 22Z" fill="#0F766E" />
+          <path d="M56 16L32 31L40 49L56 16Z" fill="#14B8A6" />
+          <path d="M28 48L40 49L32 31L28 48Z" fill="#115E59" />
+          <path d="M8 22L24 14L32 31L8 22Z" fill="#5EEAD4" />
+          <circle cx="51.5" cy="18" r="2.2" fill="#FFFFFF" />
+        </g>
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className={`shrink-0 ${className}`}
+    >
+      <path d="M8 22L28 48L32 31L8 22Z" fill="#0F766E" />
+      <path d="M56 16L32 31L40 49L56 16Z" fill="#14B8A6" />
+      <path d="M28 48L40 49L32 31L28 48Z" fill="#0D2A2E" />
+      <path d="M8 22L24 14L32 31L8 22Z" fill="#5EEAD4" />
+      <circle cx="51.5" cy="18" r="2.2" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
 interface MiroBrandLogoProps {
   showWordmark?: boolean;
   darkText?: boolean;
   size?: "sm" | "md" | "lg";
 }
 
-/**
- * Iconic Miro-inspired Brand Mark (#ffd02f sunshine yellow tile with slanted #050038 M-strokes)
- * paired with geometric tight-tracked Roobert/Figtree wordmark.
- */
 export default function MiroBrandLogo({
   showWordmark = true,
   darkText = true,
   size = "md",
 }: MiroBrandLogoProps) {
-  const boxClass =
-    size === "sm"
-      ? "w-7 h-7 rounded-[7px]"
-      : size === "lg"
-        ? "w-10 h-10 rounded-[10px]"
-        : "w-8 h-8 rounded-[8px]";
-
-  const svgSize = size === "sm" ? 16 : size === "lg" ? 22 : 18;
+  const iconSize = size === "sm" ? 28 : size === "lg" ? 40 : 32;
   const textClass =
     size === "sm"
       ? "text-[17px]"
@@ -32,27 +76,11 @@ export default function MiroBrandLogo({
 
   return (
     <span className="inline-flex items-center gap-2 select-none">
-      <span
-        className={`${boxClass} bg-[#ffd02f] flex items-center justify-center shrink-0 shadow-[inset_0_-1px_0_rgba(5,0,56,0.12)]`}
-      >
-        <svg
-          width={svgSize}
-          height={svgSize}
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-        >
-          {/* Miro-style 3 slanted forward pillars forming 'M' */}
-          <path
-            d="M16.9 3.5H13.8L16.1 8.4L11.2 3.5H8.1L10.6 9.3L5.6 3.5H2.5L5.3 10.6L2.5 20.5H5.6L10.6 11.4L8.1 20.5H11.2L16.1 10.5L13.8 20.5H16.9L21.5 8.2L16.9 3.5Z"
-            fill="#050038"
-          />
-        </svg>
-      </span>
+      <MemoBirdMark size={iconSize} />
       {showWordmark && (
         <span
           className={`font-miro-display font-extrabold tracking-[-0.04em] leading-none ${textClass} ${
-            darkText ? "text-[#050038]" : "text-white"
+            darkText ? "text-[#0D2A2E]" : "text-white"
           }`}
         >
           memo

@@ -49,7 +49,12 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "Memo — The Innovation Workspace",
   description:
-    "Infinite collaborative whiteboard with Teams, Spaces, Smart Connectors, Miro Formats, Slides Presentation, and Live Multiplayer Cursors.",
+    "Infinite collaborative whiteboard with Teams, Spaces, Smart Connectors, Visual Diagrams, Slides Presentation, and Live Multiplayer Cursors.",
+  icons: {
+    icon: "/memo-icon.svg",
+    shortcut: "/memo-icon.svg",
+    apple: "/memo-icon.svg",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

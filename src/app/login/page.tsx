@@ -1,8 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import Script from "next/script";
 import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import { getSupabaseEnv } from "@/lib/supabase/env";
@@ -17,6 +25,71 @@ import {
   Loader2,
   X,
 } from "lucide-react";
+
+const GOOGLE_CLIENT_ID =
+  process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+  "655658701241-tqeqieias8npau8fufra9t4a3h8q08g3.apps.googleusercontent.com";
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleAccountsIdApi {
+  initialize: (config: {
+    client_id: string;
+    nonce?: string;
+    callback: (response: GoogleCredentialResponse) => void;
+    ux_mode?: "popup" | "redirect";
+    context?: "signin" | "signup" | "use";
+    use_fedcm_for_prompt?: boolean;
+  }) => void;
+  renderButton: (
+    parent: HTMLElement,
+    options: {
+      theme?: "outline" | "filled_blue" | "filled_black";
+      size?: "large" | "medium" | "small";
+      text?: "signin_with" | "signup_with" | "continue_with" | "signin";
+      shape?: "rectangular" | "pill" | "circle" | "square";
+      width?: number;
+      logo_alignment?: "left" | "center";
+    }
+  ) => void;
+  cancel?: () => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: GoogleAccountsIdApi;
+      };
+    };
+  }
+}
+
+async function createCryptoNoncePair(): Promise<{
+  rawNonce: string;
+  hashedNonce: string;
+} | null> {
+  if (
+    typeof window === "undefined" ||
+    !window.crypto ||
+    !window.crypto.subtle
+  ) {
+    return null;
+  }
+  const randomBytes = new Uint8Array(24);
+  window.crypto.getRandomValues(randomBytes);
+  const rawNonce = Array.from(randomBytes, (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
+  const encoded = new TextEncoder().encode(rawNonce);
+  const digest = await window.crypto.subtle.digest("SHA-256", encoded);
+  const hashedNonce = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
+  return { rawNonce, hashedNonce };
+}
 
 function GoogleLogoSvg() {
   return (
@@ -139,6 +212,10 @@ function LoginForm() {
   >(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [gsiScriptLoaded, setGsiScriptLoaded] = useState(false);
+  const [gsiButtonRendered, setGsiButtonRendered] = useState(false);
+  const gsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const rawNonceRef = useRef<string | null>(null);
   const [showGoogleSetupGuide, setShowGoogleSetupGuide] = useState(
     initialUrlStatus.needsGoogleSetup
   );
@@ -195,6 +272,126 @@ function LoginForm() {
       );
     }
   }, [nextPath, router, searchParams]);
+
+  // Handle Google Identity Services ID Token directly on memoco.online (shows "Lanjutkan ke memoco" instead of *.supabase.co)
+  const handleGoogleIdTokenCredential = useCallback(
+    async (response: GoogleCredentialResponse) => {
+      const idToken = response.credential;
+      if (!idToken) return;
+
+      setError(null);
+      setNotice(null);
+      setGoogleLoading(true);
+      try {
+        const supabase = createClient();
+        const { data, error: idTokenErr } =
+          await supabase.auth.signInWithIdToken({
+            provider: "google",
+            token: idToken,
+            nonce: rawNonceRef.current ?? undefined,
+          });
+
+        if (idTokenErr) {
+          throw idTokenErr;
+        }
+
+        // Sync Google display name & avatar into public.profiles
+        const authUser = data.user;
+        if (authUser) {
+          const meta = (authUser.user_metadata ?? {}) as Record<
+            string,
+            unknown
+          >;
+          const googleAvatar =
+            (typeof meta.avatar_url === "string" && meta.avatar_url.trim()) ||
+            (typeof meta.picture === "string" && meta.picture.trim()) ||
+            null;
+          const googleName =
+            (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+            (typeof meta.name === "string" && meta.name.trim()) ||
+            null;
+
+          if (googleAvatar || googleName) {
+            const patch: { avatar_url?: string; full_name?: string } = {};
+            if (googleAvatar) patch.avatar_url = googleAvatar;
+            if (googleName) patch.full_name = googleName;
+            await supabase
+              .from("profiles")
+              .update(patch)
+              .eq("id", authUser.id);
+          }
+        }
+
+        const safeNext = nextPath.startsWith("/") ? nextPath : "/dashboard";
+        router.push(safeNext);
+        router.refresh();
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Google sign-in failed. Please try again.";
+        setError(msg);
+        setGoogleLoading(false);
+      }
+    },
+    [nextPath, router]
+  );
+
+  // Initialize official Google Identity Services button once script is available
+  useEffect(() => {
+    if (typeof window === "undefined" || !GOOGLE_CLIENT_ID) return;
+    const gsi = window.google?.accounts?.id;
+    const container = gsiContainerRef.current;
+    if (!gsi || !container) return;
+
+    // Only use GSI on secure origins or localhost (GSI rejects plain HTTP LAN IPs)
+    const isSecureOrLocal =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    if (!isSecureOrLocal) return;
+
+    let cancelled = false;
+    async function initGsi() {
+      const noncePair = await createCryptoNoncePair();
+      if (cancelled || !window.google?.accounts?.id || !gsiContainerRef.current) {
+        return;
+      }
+      rawNonceRef.current = noncePair?.rawNonce ?? null;
+
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        nonce: noncePair?.hashedNonce,
+        callback: (res) => {
+          void handleGoogleIdTokenCredential(res);
+        },
+        ux_mode: "popup",
+        context: mode === "signup" ? "signup" : "signin",
+        use_fedcm_for_prompt: true,
+      });
+
+      gsiContainerRef.current.innerHTML = "";
+      const targetWidth = Math.max(
+        260,
+        Math.min(348, Math.floor(gsiContainerRef.current.clientWidth || 348))
+      );
+      window.google.accounts.id.renderButton(gsiContainerRef.current, {
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width: targetWidth,
+        logo_alignment: "center",
+      });
+      setGsiButtonRendered(true);
+    }
+
+    void initGsi();
+    return () => {
+      cancelled = true;
+      window.google?.accounts?.id?.cancel?.();
+    };
+  }, [gsiScriptLoaded, handleGoogleIdTokenCredential, mode]);
 
   async function handleGoogleSignIn(bypassPreflight = false) {
     if (googleLoading || loading) return;
@@ -436,20 +633,61 @@ function LoginForm() {
             ))}
           </div>
 
-          {/* Google OAuth */}
-          <button
-            type="button"
-            disabled={googleLoading || loading}
-            onClick={() => void handleGoogleSignIn(false)}
-            className="w-full h-9.5 px-3.5 rounded-[8px] border border-[#dcdcd8] bg-white hover:bg-[#f7f7f5] disabled:opacity-60 text-[#1c1c1e] font-medium text-[13.5px] flex items-center justify-center gap-2.5 transition cursor-pointer"
-          >
-            {googleLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
+          {/* Google Identity Services Direct Sign-In (shows "Lanjutkan ke memoco" on memoco.online) */}
+          <Script
+            src="https://accounts.google.com/gsi/client"
+            strategy="afterInteractive"
+            onLoad={() => setGsiScriptLoaded(true)}
+            onReady={() => setGsiScriptLoaded(true)}
+          />
+
+          <div className="space-y-2">
+            {/* Official Google GSI Button Container (renders on HTTPS / localhost) */}
+            <div
+              className={`relative w-full flex justify-center ${
+                gsiButtonRendered ? "min-h-[42px]" : "h-0 overflow-hidden"
+              }`}
+            >
+              <div
+                ref={gsiContainerRef}
+                className="w-full flex justify-center"
+              />
+              {googleLoading && gsiButtonRendered && (
+                <div className="absolute inset-0 bg-white/80 backdrop-blur-[1px] rounded-[8px] flex items-center justify-center gap-2 text-xs font-medium text-[#1c1c1e]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
+                  <span>Signing in with Google...</span>
+                </div>
+              )}
+            </div>
+
+            {/* Fallback OAuth Button (shown if GSI blocked/LAN HTTP, or as subtle fallback link) */}
+            {!gsiButtonRendered ? (
+              <button
+                type="button"
+                disabled={googleLoading || loading}
+                onClick={() => void handleGoogleSignIn(false)}
+                className="w-full h-9.5 px-3.5 rounded-[8px] border border-[#dcdcd8] bg-white hover:bg-[#f7f7f5] disabled:opacity-60 text-[#1c1c1e] font-medium text-[13.5px] flex items-center justify-center gap-2.5 transition cursor-pointer"
+              >
+                {googleLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />
+                ) : (
+                  <GoogleLogoSvg />
+                )}
+                <span>Continue with Google</span>
+              </button>
             ) : (
-              <GoogleLogoSvg />
+              <div className="text-center">
+                <button
+                  type="button"
+                  disabled={googleLoading || loading}
+                  onClick={() => void handleGoogleSignIn(false)}
+                  className="text-[11px] text-[#8e8e93] hover:text-[#4262ff] transition cursor-pointer"
+                >
+                  Popup blocked? Use standard redirect
+                </button>
+              </div>
             )}
-            <span>Continue with Google</span>
-          </button>
+          </div>
 
           <AnimatePresence>
             {showGoogleSetupGuide && (

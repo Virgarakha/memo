@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
+import { MemoBirdMark } from "@/components/brand/MiroBrandLogo";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
 import {
   buildConnectorSvgPath,
@@ -902,9 +903,7 @@ export default function SlidePresentationOverlay({
       {!isFullscreen && (
         <header className="h-13 px-5 border-b border-white/10 bg-[#080808] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#ffd02f] text-black font-black text-xs flex items-center justify-center shrink-0">
-              m
-            </div>
+            <MemoBirdMark size={26} />
             <span className="text-xs font-semibold text-neutral-400 truncate max-w-[180px]">
               {boardTitle}
             </span>

@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
+import { MemoBirdMark } from "@/components/brand/MiroBrandLogo";
 
 interface BoardLoadingScreenProps {
   boardTitle?: string | null;
@@ -57,14 +58,7 @@ export default function BoardLoadingScreen({
         <>
           {/* Top-Left Board Title Island Skeleton */}
           <div className="absolute left-2 sm:left-3 top-2 sm:top-3 miro-island rounded-[10px] h-10 sm:h-11 px-2 sm:px-2.5 flex items-center gap-2">
-            <div className="w-7 h-7 rounded-[7px] bg-[#ffd02f] flex items-center justify-center shrink-0">
-              <svg width={15} height={15} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M16.9 3.5H13.8L16.1 8.4L11.2 3.5H8.1L10.6 9.3L5.6 3.5H2.5L5.3 10.6L2.5 20.5H5.6L10.6 11.4L8.1 20.5H11.2L16.1 10.5L13.8 20.5H16.9L21.5 8.2L16.9 3.5Z"
-                  fill="#050038"
-                />
-              </svg>
-            </div>
+            <MemoBirdMark size={26} />
             <div className="h-3.5 w-24 sm:w-36 rounded-md bg-[#e8e8e6] animate-pulse" />
             <div className="hidden sm:block h-4 w-px bg-[#ecece9]" />
             <div className="hidden sm:block h-3 w-14 rounded-md bg-[#efefec] animate-pulse" />
@@ -117,57 +111,46 @@ export default function BoardLoadingScreen({
         >
           {/* Floating Animated Brand Emblem */}
           <div className="relative flex items-center justify-center">
-            {/* Soft breathing cobalt halo ring */}
+            {/* Soft breathing teal halo ring */}
             <motion.div
               animate={{
-                scale: phase === "finishing" ? [1, 1.24] : [0.96, 1.14, 0.96],
-                opacity: phase === "finishing" ? [0.25, 0] : [0.16, 0.3, 0.16],
+                scale: phase === "finishing" ? [1, 1.24] : [0.96, 1.16, 0.96],
+                opacity: phase === "finishing" ? [0.28, 0] : [0.16, 0.34, 0.16],
               }}
               transition={{
                 duration: phase === "finishing" ? 0.28 : 1.9,
                 repeat: phase === "finishing" ? 0 : Infinity,
                 ease: "easeInOut",
               }}
-              className="absolute w-16 h-16 rounded-[18px] bg-[#4262ff]/25"
+              className="absolute w-18 h-18 rounded-full bg-[#14b8a6]/25"
             />
 
-            {/* Signature Yellow Memo Tile */}
+            {/* Signature Origami Paper Bird Emblem */}
             <motion.div
               animate={
                 phase === "finishing"
-                  ? { scale: 1.05 }
-                  : { y: [0, -3, 0] }
+                  ? { scale: 1.06 }
+                  : { y: [0, -4, 0] }
               }
               transition={
                 phase === "finishing"
                   ? { duration: 0.2, ease: "easeOut" }
                   : { duration: 1.8, repeat: Infinity, ease: "easeInOut" }
               }
-              className="relative w-14 h-14 rounded-[14px] bg-[#ffd02f] shadow-[0_10px_28px_rgba(5,0,56,0.12),inset_0_-2px_0_rgba(5,0,56,0.12)] flex items-center justify-center"
+              className="relative flex items-center justify-center drop-shadow-[0_10px_22px_rgba(13,42,46,0.18)]"
             >
-              <svg
-                width={30}
-                height={30}
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M16.9 3.5H13.8L16.1 8.4L11.2 3.5H8.1L10.6 9.3L5.6 3.5H2.5L5.3 10.6L2.5 20.5H5.6L10.6 11.4L8.1 20.5H11.2L16.1 10.5L13.8 20.5H16.9L21.5 8.2L16.9 3.5Z"
-                  fill="#050038"
-                />
-              </svg>
+              <MemoBirdMark size={60} />
             </motion.div>
           </div>
 
-          {/* Sleek Miro-Style Cobalt Progress Bar */}
+          {/* Sleek Teal Progress Bar */}
           <div className="w-44 h-[3.5px] rounded-full bg-[#dfdfdc] overflow-hidden relative">
             {phase === "finishing" ? (
               <motion.div
                 initial={{ width: "68%" }}
                 animate={{ width: "100%" }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full rounded-full bg-[#4262ff]"
+                className="h-full rounded-full bg-[#0f766e]"
               />
             ) : (
               <motion.div
@@ -178,7 +161,7 @@ export default function BoardLoadingScreen({
                   repeat: Infinity,
                   ease: [0.4, 0, 0.2, 1],
                 }}
-                className="h-full w-20 rounded-full bg-[#4262ff]"
+                className="h-full w-20 rounded-full bg-[#0f766e]"
               />
             )}
           </div>
