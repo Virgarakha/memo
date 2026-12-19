@@ -9620,7 +9620,7 @@ export default function CanvasWorkspace({
               exit={{ opacity: 0, y: -6, scale: 0.97 }}
               transition={{ type: "spring", stiffness: 500, damping: 32 }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-16px)] flex flex-col items-center"
+              className="absolute top-[54px] sm:top-16 left-[52px] right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 sm:max-w-[calc(100vw-16px)] flex flex-col items-start sm:items-center"
             >
               <div className="max-w-full miro-popover rounded-[11px] px-1.5 py-1 flex flex-nowrap items-center justify-start sm:justify-center gap-1 text-xs overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
               {/* 1. Single Color Swatch Button (Popover renders outside scroll strip below) */}
@@ -10572,8 +10572,8 @@ export default function CanvasWorkspace({
             if (!info) return null;
             const offsetTop =
               canEdit && primarySelected && !editingWidgetId
-                ? "top-[106px] sm:top-[112px]"
-                : "top-14 sm:top-16";
+                ? "top-[104px] sm:top-[112px]"
+                : "top-[54px] sm:top-16";
             return (
               <motion.div
                 initial={{ opacity: 0, y: -6, scale: 0.96 }}
@@ -10581,7 +10581,7 @@ export default function CanvasWorkspace({
                 exit={{ opacity: 0, y: -6, scale: 0.96 }}
                 transition={{ duration: 0.14 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className={`absolute ${offsetTop} left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] px-3 py-1.5 rounded-full bg-[#1c1c1e]/95 text-white shadow-[0_8px_24px_rgba(0,0,0,0.2)] flex items-center gap-2 text-[11.5px]`}
+                className={`absolute ${offsetTop} left-[52px] sm:left-1/2 sm:-translate-x-1/2 z-30 max-w-[calc(100vw-60px)] sm:max-w-[calc(100vw-24px)] px-3 py-1.5 rounded-full bg-[#1c1c1e]/95 text-white shadow-[0_8px_24px_rgba(0,0,0,0.2)] flex items-center gap-2 text-[11.5px]`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-[#4262ff] shrink-0" />
                 <span className="font-semibold whitespace-nowrap">

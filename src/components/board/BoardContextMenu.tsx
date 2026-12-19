@@ -49,6 +49,7 @@ import {
   Unlock,
   Vote,
   Workflow,
+  X,
   ZoomIn,
 } from "lucide-react";
 
@@ -372,11 +373,13 @@ export default function BoardContextMenu({
     left: number;
     top: number;
     flipSubmenuLeft: boolean;
-  }>({
+    isMobile: boolean;
+  }>(() => ({
     left: screenX,
     top: screenY,
     flipSubmenuLeft: false,
-  });
+    isMobile: typeof window !== "undefined" ? window.innerWidth < 640 : false,
+  }));
   const [openSubmenu, setOpenSubmenu] = useState<
     "formats" | "slide_add" | "add_frame" | "frame_style" | null
   >(null);
@@ -393,18 +396,27 @@ export default function BoardContextMenu({
     const rect = el.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const clampedLeft = Math.max(12, Math.min(screenX, vw - rect.width - 12));
-    const clampedTop = Math.max(12, Math.min(screenY, vh - rect.height - 12));
-    const flipSubmenuLeft = clampedLeft + rect.width + 220 > vw;
+    const isMobile = vw < 640;
+    const clampedLeft = isMobile
+      ? 8
+      : Math.max(12, Math.min(screenX, vw - rect.width - 12));
+    const clampedTop = isMobile
+      ? 8
+      : Math.max(12, Math.min(screenY, vh - rect.height - 12));
+    const flipSubmenuLeft = isMobile
+      ? false
+      : clampedLeft + rect.width + 220 > vw;
     setPos((prev) =>
       prev.left === clampedLeft &&
       prev.top === clampedTop &&
-      prev.flipSubmenuLeft === flipSubmenuLeft
+      prev.flipSubmenuLeft === flipSubmenuLeft &&
+      prev.isMobile === isMobile
         ? prev
         : {
             left: clampedLeft,
             top: clampedTop,
             flipSubmenuLeft,
+            isMobile,
           }
     );
   }, [screenX, screenY, targetWidget]);
@@ -418,23 +430,65 @@ export default function BoardContextMenu({
   const canMutateTarget = canEdit && !isLocked;
 
   return (
-    <motion.div
-      ref={menuRef}
-      initial={{ opacity: 0, scale: 0.94, y: 4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.96 }}
-      transition={{ type: "spring", stiffness: 520, damping: 32 }}
-      style={{ left: pos.left, top: pos.top, transformOrigin: "top left" }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      className="fixed z-50 w-56 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.14)] py-1 text-[12.5px] text-[#1c1c1e] select-none"
-    >
+    <>
+      {pos.isMobile && (
+        <div
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          className="fixed inset-0 z-40 bg-black/25"
+        />
+      )}
+      <motion.div
+        ref={menuRef}
+        initial={pos.isMobile ? { opacity: 0, y: 24 } : { opacity: 0, scale: 0.94, y: 4 }}
+        animate={pos.isMobile ? { opacity: 1, y: 0 } : { opacity: 1, scale: 1, y: 0 }}
+        exit={pos.isMobile ? { opacity: 0, y: 18 } : { opacity: 0, scale: 0.96 }}
+        transition={{ type: "spring", stiffness: 520, damping: 34 }}
+        style={
+          pos.isMobile
+            ? undefined
+            : { left: pos.left, top: pos.top, transformOrigin: "top left" }
+        }
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        className={
+          pos.isMobile
+            ? "fixed inset-x-2 bottom-2 z-50 max-h-[72dvh] overflow-y-auto rounded-[18px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(0,0,0,0.22)] pb-2 text-[13.5px] text-[#1c1c1e] select-none"
+            : "fixed z-50 w-56 rounded-[10px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.14)] py-1 text-[12.5px] text-[#1c1c1e] select-none"
+        }
+      >
+      {pos.isMobile && (
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs pt-2 pb-1.5 px-3 border-b border-[#ecece9] flex flex-col gap-1.5">
+          <div className="w-10 h-1 rounded-full bg-[#dcdcd8] mx-auto" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1c1c1e] truncate">
+              {targetWidget
+                ? selectedCount > 1
+                  ? `${selectedCount} selected`
+                  : formatWidgetTypeName(targetWidget.type)
+                : "Board actions"}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close"
+              className="w-7 h-7 rounded-full hover:bg-[#f2f2f0] flex items-center justify-center text-[#656871] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
       {targetWidget ? (
         <>
+          {!pos.isMobile && (
           <div className="px-3 py-1 flex items-center justify-between border-b border-[#ecece9]">
             <span className="text-[11px] font-medium text-[#6e6e73] truncate">
               {selectedCount > 1
@@ -448,6 +502,7 @@ export default function BoardContextMenu({
               </span>
             )}
           </div>
+          )}
 
           {/* Quick + Custom Color Swatches for Sticky / Shape / Frame */}
           {canMutateTarget &&
@@ -584,8 +639,12 @@ export default function BoardContextMenu({
                   {!isLocked && onUpdateFrameStyle && (
                     <div
                       className="relative"
-                      onMouseEnter={() => setOpenSubmenu("frame_style")}
-                      onMouseLeave={() => setOpenSubmenu(null)}
+                      onMouseEnter={() => {
+                        if (!pos.isMobile) setOpenSubmenu("frame_style");
+                      }}
+                      onMouseLeave={() => {
+                        if (!pos.isMobile) setOpenSubmenu(null);
+                      }}
                     >
                       <button
                         type="button"
@@ -594,7 +653,7 @@ export default function BoardContextMenu({
                             s === "frame_style" ? null : "frame_style"
                           )
                         }
-                        className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                        className="w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5">
                           <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
@@ -605,21 +664,31 @@ export default function BoardContextMenu({
                             {targetWidget.style.framePadding ?? 32} • R
                             {targetWidget.style.borderRadius ?? 8}
                           </span>
-                          <ChevronRight className="w-3.5 h-3.5" />
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 transition-transform ${
+                              pos.isMobile && openSubmenu === "frame_style"
+                                ? "rotate-90"
+                                : ""
+                            }`}
+                          />
                         </span>
                       </button>
 
                       {openSubmenu === "frame_style" && (
                         <div
-                          className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
-                            pos.flipSubmenuLeft
-                              ? "right-full mr-1.5"
-                              : "left-full ml-1.5"
-                          }`}
+                          className={
+                            pos.isMobile
+                              ? "mx-2 my-1 rounded-[12px] bg-[#fafaf9] border border-[#ecece9] p-3 space-y-3"
+                              : `absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                                  pos.flipSubmenuLeft
+                                    ? "right-full mr-1.5"
+                                    : "left-full ml-1.5"
+                                }`
+                          }
                         >
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-                              <span>Padding Frame</span>
+                              <span>Frame Padding</span>
                               <span className="text-[#4262ff] font-mono">
                                 {targetWidget.style.framePadding ?? 32}px
                               </span>
@@ -762,8 +831,12 @@ export default function BoardContextMenu({
 
                   <div
                     className="relative"
-                    onMouseEnter={() => setOpenSubmenu("slide_add")}
-                    onMouseLeave={() => setOpenSubmenu(null)}
+                    onMouseEnter={() => {
+                      if (!pos.isMobile) setOpenSubmenu("slide_add");
+                    }}
+                    onMouseLeave={() => {
+                      if (!pos.isMobile) setOpenSubmenu(null);
+                    }}
                   >
                     <button
                       type="button"
@@ -772,22 +845,32 @@ export default function BoardContextMenu({
                           s === "slide_add" ? null : "slide_add"
                         )
                       }
-                      className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                      className="w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5">
                         <StickyNote className="w-3.5 h-3.5 text-amber-500" />
                         <span>Insert</span>
                       </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                          pos.isMobile && openSubmenu === "slide_add"
+                            ? "rotate-90"
+                            : ""
+                        }`}
+                      />
                     </button>
 
                     {openSubmenu === "slide_add" && (
                       <div
-                        className={`absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
-                          pos.flipSubmenuLeft
-                            ? "right-full mr-1.5"
-                            : "left-full ml-1.5"
-                        }`}
+                        className={
+                          pos.isMobile
+                            ? "mx-2 my-1 rounded-[12px] bg-[#fafaf9] border border-[#ecece9] py-1"
+                            : `absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
+                                pos.flipSubmenuLeft
+                                  ? "right-full mr-1.5"
+                                  : "left-full ml-1.5"
+                              }`
+                        }
                       >
                         <MenuRow
                           icon={<StickyNote className="w-3.5 h-3.5 text-amber-500" />}
@@ -890,39 +973,59 @@ export default function BoardContextMenu({
             {canEdit && targetWidget.type !== "frame" && onWrapInFrame && (
               <div
                 className="relative"
-                onMouseEnter={() => setOpenSubmenu("add_frame")}
-                onMouseLeave={() => setOpenSubmenu(null)}
+                onMouseEnter={() => {
+                  if (!pos.isMobile) setOpenSubmenu("add_frame");
+                }}
+                onMouseLeave={() => {
+                  if (!pos.isMobile) setOpenSubmenu(null);
+                }}
               >
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    if (pos.isMobile) {
+                      setOpenSubmenu((s) =>
+                        s === "add_frame" ? null : "add_frame"
+                      );
+                      return;
+                    }
                     runAndClose(() =>
                       onWrapInFrame(draftFramePadding, draftFrameRadius)
-                    )
-                  }
-                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-[#eef2ff]/60 font-semibold text-[#1c1c1e] cursor-pointer"
+                    );
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between hover:bg-[#eef2ff]/60 font-semibold text-[#1c1c1e] cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
                     <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
                     <span>Add Frame</span>
                   </span>
                   <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
-                    <span>Ctrl+Alt+G</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ctrl+Alt+G</span>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        pos.isMobile && openSubmenu === "add_frame"
+                          ? "rotate-90"
+                          : ""
+                      }`}
+                    />
                   </span>
                 </button>
 
                 {openSubmenu === "add_frame" && (
                   <div
-                    className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
-                      pos.flipSubmenuLeft
-                        ? "right-full mr-1.5"
-                        : "left-full ml-1.5"
-                    }`}
+                    className={
+                      pos.isMobile
+                        ? "mx-2 my-1 rounded-[12px] bg-[#fafaf9] border border-[#ecece9] p-3 space-y-3"
+                        : `absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                            pos.flipSubmenuLeft
+                              ? "right-full mr-1.5"
+                              : "left-full ml-1.5"
+                          }`
+                    }
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-                        <span>Padding Frame</span>
+                        <span>Frame Padding</span>
                         <span className="text-[#4262ff] font-mono">
                           {draftFramePadding}px
                         </span>
@@ -1301,12 +1404,22 @@ export default function BoardContextMenu({
               {/* Add Frame on Empty Canvas (with Padding & Rounded Submenu) */}
               <div
                 className="relative"
-                onMouseEnter={() => setOpenSubmenu("add_frame")}
-                onMouseLeave={() => setOpenSubmenu(null)}
+                onMouseEnter={() => {
+                  if (!pos.isMobile) setOpenSubmenu("add_frame");
+                }}
+                onMouseLeave={() => {
+                  if (!pos.isMobile) setOpenSubmenu(null);
+                }}
               >
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    if (pos.isMobile) {
+                      setOpenSubmenu((s) =>
+                        s === "add_frame" ? null : "add_frame"
+                      );
+                      return;
+                    }
                     runAndClose(() =>
                       onCreateCustomFrameAt
                         ? onCreateCustomFrameAt(
@@ -1316,31 +1429,41 @@ export default function BoardContextMenu({
                             draftFrameRadius
                           )
                         : onCreateSlideFrameAt(worldX, worldY)
-                    )
-                  }
-                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-semibold text-slate-800 cursor-pointer"
+                    );
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between hover:bg-slate-100 font-semibold text-slate-800 cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
                     <FrameIcon className="w-3.5 h-3.5 text-[#4262ff]" />
                     <span>Add Frame</span>
                   </span>
                   <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
-                    <span>F</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">F</span>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        pos.isMobile && openSubmenu === "add_frame"
+                          ? "rotate-90"
+                          : ""
+                      }`}
+                    />
                   </span>
                 </button>
 
                 {openSubmenu === "add_frame" && (
                   <div
-                    className={`absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
-                      pos.flipSubmenuLeft
-                        ? "right-full mr-1.5"
-                        : "left-full ml-1.5"
-                    }`}
+                    className={
+                      pos.isMobile
+                        ? "mx-2 my-1 rounded-[12px] bg-[#fafaf9] border border-[#ecece9] p-3 space-y-3"
+                        : `absolute top-0 w-60 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 z-50 space-y-3 ${
+                            pos.flipSubmenuLeft
+                              ? "right-full mr-1.5"
+                              : "left-full ml-1.5"
+                          }`
+                    }
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
-                        <span>Padding Frame</span>
+                        <span>Frame Padding</span>
                         <span className="text-[#4262ff] font-mono">
                           {draftFramePadding}px
                         </span>
@@ -1437,30 +1560,44 @@ export default function BoardContextMenu({
               {/* Submenu: Miro Structured Formats */}
               <div
                 className="relative"
-                onMouseEnter={() => setOpenSubmenu("formats")}
-                onMouseLeave={() => setOpenSubmenu(null)}
+                onMouseEnter={() => {
+                  if (!pos.isMobile) setOpenSubmenu("formats");
+                }}
+                onMouseLeave={() => {
+                  if (!pos.isMobile) setOpenSubmenu(null);
+                }}
               >
                 <button
                   type="button"
                   onClick={() =>
                     setOpenSubmenu((s) => (s === "formats" ? null : "formats"))
                   }
-                  className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
+                  className="w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between hover:bg-slate-100 font-medium text-slate-700 cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5">
                     <Table2 className="w-3.5 h-3.5 text-emerald-600" />
                     <span>Formats</span>
                   </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      pos.isMobile && openSubmenu === "formats"
+                        ? "rotate-90"
+                        : ""
+                    }`}
+                  />
                 </button>
 
                 {openSubmenu === "formats" && (
                   <div
-                    className={`absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
-                      pos.flipSubmenuLeft
-                        ? "right-full mr-1.5"
-                        : "left-full ml-1.5"
-                    }`}
+                    className={
+                      pos.isMobile
+                        ? "mx-2 my-1 rounded-[12px] bg-[#fafaf9] border border-[#ecece9] py-1"
+                        : `absolute top-0 w-52 rounded-2xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 ${
+                            pos.flipSubmenuLeft
+                              ? "right-full mr-1.5"
+                              : "left-full ml-1.5"
+                          }`
+                    }
                   >
                     {QUICK_FORMATS.map((fmt) => {
                       const Icon = fmt.icon;
@@ -1638,6 +1775,7 @@ export default function BoardContextMenu({
         </>
       )}
     </motion.div>
+    </>
   );
 }
 
@@ -1663,7 +1801,7 @@ function MenuRow({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`w-full px-3 py-1.5 flex items-center justify-between gap-3 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+      className={`w-full px-3 py-2.5 sm:py-1.5 flex items-center justify-between gap-3 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
         danger
           ? "text-rose-600 hover:bg-rose-50 font-medium"
           : accent
@@ -1676,7 +1814,7 @@ function MenuRow({
         <span className="truncate">{label}</span>
       </span>
       {shortcut && (
-        <span className="text-[10px] font-mono text-slate-400 shrink-0">
+        <span className="hidden sm:inline text-[10px] font-mono text-slate-400 shrink-0">
           {shortcut}
         </span>
       )}
