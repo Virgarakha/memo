@@ -119,6 +119,10 @@ function LayerTypeIcon({ type }: { type: CanvasWidget["type"] }) {
       return <Code2 className={cls} />;
     case "artifact":
       return <Play className="w-3.5 h-3.5 text-[#3859ff] shrink-0" />;
+    case "chart":
+      return <Grid2x2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />;
+    case "gantt":
+      return <GitCompareArrows className="w-3.5 h-3.5 text-[#3859ff] shrink-0" />;
     case "sticker":
       return <Sparkles className={cls} />;
     default:

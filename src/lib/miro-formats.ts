@@ -17,6 +17,8 @@ export type FormatCategoryKey =
   | "diagram"
   | "code"
   | "artifact"
+  | "chart"
+  | "gantt"
   | "table"
   | "timeline"
   | "kanban"
@@ -963,6 +965,185 @@ export function buildFormatPreset(
               : isLanding
                 ? DEFAULT_ARTIFACT_LANDING_HTML
                 : DEFAULT_ARTIFACT_DASHBOARD_HTML,
+          },
+        },
+      }),
+    ];
+  }
+
+  // 14. DATA-LINKED LIVE CHARTS (AND FORMULA TABLE + CHART BUNDLE)
+  if (category === "chart") {
+    if (presetKey === "linked_bundle") {
+      const tableId = generateUuid();
+      const chartId = generateUuid();
+      return [
+        makeWidget(ctx, {
+          id: tableId,
+          parent_frame_id: null,
+          type: "table",
+          x,
+          y,
+          width: 500,
+          height: 320,
+          z_index: z + 1,
+          content: "Quarterly Growth Metrics (Formulas)",
+          style: {
+            fill: "#ffffff",
+            tableData: {
+              columns: [
+                { id: "c1", name: "Quarter", kind: "text" },
+                { id: "c2", name: "Revenue ($k)", kind: "text" },
+                { id: "c3", name: "Active Users", kind: "text" },
+              ],
+              rows: [
+                { id: "r1", c1: "Q1", c2: "48", c3: "1200" },
+                { id: "r2", c1: "Q2", c2: "74", c3: "2150" },
+                { id: "r3", c1: "Q3", c2: "105", c3: "3400" },
+                { id: "r4", c1: "Q4", c2: "142", c3: "4900" },
+                { id: "r5", c1: "Total", c2: "=SUM(B1:B4)", c3: "=SUM(C1:C4)" },
+              ],
+            },
+          },
+        }),
+        makeWidget(ctx, {
+          id: chartId,
+          parent_frame_id: null,
+          type: "chart",
+          x: x + 530,
+          y,
+          width: 460,
+          height: 320,
+          z_index: z + 2,
+          content: "Live Quarterly Revenue",
+          style: {
+            fill: "#ffffff",
+            chartData: {
+              title: "Live Quarterly Revenue",
+              chartType: "bar",
+              sourceTableWidgetId: tableId,
+              labelColumnId: "c1",
+              valueColumnId: "c2",
+            },
+          },
+        }),
+      ];
+    }
+
+    const chartType =
+      presetKey === "line" || presetKey === "donut" || presetKey === "funnel"
+        ? presetKey
+        : "bar";
+
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "chart",
+        x,
+        y,
+        width: 460,
+        height: 320,
+        z_index: z + 1,
+        content:
+          chartType === "donut"
+            ? "Channel Distribution"
+            : chartType === "line"
+              ? "Monthly Growth Trend"
+              : chartType === "funnel"
+                ? "Conversion Funnel"
+                : "KPI Bar Chart",
+        style: {
+          fill: "#ffffff",
+          chartData: {
+            title: "Live Metrics Chart",
+            chartType,
+            sourceTableWidgetId: null,
+            fallbackRows:
+              chartType === "funnel"
+                ? [
+                    { label: "Visited", value: 1200 },
+                    { label: "Signed Up", value: 640 },
+                    { label: "Activated", value: 390 },
+                    { label: "Retained", value: 245 },
+                  ]
+                : [
+                    { label: "Q1", value: 48 },
+                    { label: "Q2", value: 74 },
+                    { label: "Q3", value: 105 },
+                    { label: "Q4", value: 142 },
+                  ],
+          },
+        },
+      }),
+    ];
+  }
+
+  // 15. INTERACTIVE GANTT ROADMAP & TIMELINE
+  if (category === "gantt") {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "gantt",
+        x,
+        y,
+        width: 780,
+        height: 340,
+        z_index: z + 1,
+        content:
+          presetKey === "launch"
+            ? "Product Launch Gantt"
+            : "Engineering Sprint Roadmap",
+        style: {
+          fill: "#ffffff",
+          ganttData: {
+            startDateIso: todayIso,
+            totalDays: 28,
+            tasks: [
+              {
+                id: generateUuid(),
+                title: "Discovery & Architecture",
+                lane: "Design",
+                owner: "Product",
+                startDay: 0,
+                durationDays: 5,
+                progress: 100,
+                color: "#8b5cf6",
+                dependsOnId: null,
+              },
+              {
+                id: generateUuid(),
+                title: "Core Canvas Implementation",
+                lane: "Engineering",
+                owner: "Frontend",
+                startDay: 4,
+                durationDays: 9,
+                progress: 50,
+                color: "#3859ff",
+                dependsOnId: null,
+              },
+              {
+                id: generateUuid(),
+                title: "API & Realtime Sync",
+                lane: "Engineering",
+                owner: "Backend",
+                startDay: 6,
+                durationDays: 8,
+                progress: 25,
+                color: "#0ea5e9",
+                dependsOnId: null,
+              },
+              {
+                id: generateUuid(),
+                title: "QA Testing & Release",
+                lane: "Launch",
+                owner: "QA Lead",
+                startDay: 14,
+                durationDays: 6,
+                progress: 0,
+                color: "#10b981",
+                dependsOnId: null,
+              },
+            ],
           },
         },
       }),

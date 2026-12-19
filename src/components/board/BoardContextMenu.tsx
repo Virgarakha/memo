@@ -79,6 +79,27 @@ const QUICK_FORMATS: Array<{
   colorClass: string;
 }> = [
   {
+    category: "artifact",
+    preset: "dashboard",
+    label: "Live UI Sandbox",
+    icon: Play,
+    colorClass: "text-[#3859ff]",
+  },
+  {
+    category: "chart",
+    preset: "linked_bundle",
+    label: "Formula Table + Live Chart",
+    icon: Grid2x2,
+    colorClass: "text-emerald-600",
+  },
+  {
+    category: "gantt",
+    preset: "sprint",
+    label: "Gantt Roadmap",
+    icon: GitCompareArrows,
+    colorClass: "text-[#3859ff]",
+  },
+  {
     category: "table",
     preset: "simple",
     label: "Table",
@@ -185,6 +206,10 @@ function formatWidgetTypeName(type: CanvasWidget["type"]): string {
       return "Code block";
     case "artifact":
       return "Live UI Sandbox";
+    case "chart":
+      return "Live Chart";
+    case "gantt":
+      return "Gantt Roadmap";
     case "sticker":
       return "Reaction";
     case "embed":

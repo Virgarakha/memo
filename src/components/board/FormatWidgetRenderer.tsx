@@ -7,6 +7,8 @@ import MiroDiagramCardWidget, {
 import MiroTableViewWidget from "@/components/board/MiroTableViewWidget";
 import CodeBlockWidget from "@/components/board/CodeBlockWidget";
 import ArtifactSandboxWidget from "@/components/board/ArtifactSandboxWidget";
+import LiveChartWidget from "@/components/board/LiveChartWidget";
+import GanttTimelineWidget from "@/components/board/GanttTimelineWidget";
 import type {
   CanvasWidget,
   FlowTargetFormat,
@@ -43,6 +45,7 @@ import {
 
 interface FormatWidgetRendererProps {
   widget: CanvasWidget;
+  allWidgets?: CanvasWidget[];
   canEdit: boolean;
   isSelected: boolean;
   peerSelectionColor?: string;
@@ -62,6 +65,8 @@ interface FormatWidgetRendererProps {
   ) => void;
   onGenerateErdFromCode?: (widget: CanvasWidget, code: string) => void;
   onAskAiForArtifact?: (widget: CanvasWidget) => void;
+  onCreateLinkedChart?: (tableWidget: CanvasWidget) => void;
+  onConvertGanttToKanban?: (ganttWidget: CanvasWidget) => void;
   renderResizeHandle: () => React.ReactNode;
   renderAnchors: () => React.ReactNode;
 }
@@ -72,6 +77,7 @@ function stopCanvasEvents(e: React.SyntheticEvent) {
 
 export default function FormatWidgetRenderer({
   widget,
+  allWidgets = [],
   canEdit,
   isSelected,
   peerSelectionColor,
@@ -85,6 +91,8 @@ export default function FormatWidgetRenderer({
   onOpenDiagramFocus,
   onGenerateErdFromCode,
   onAskAiForArtifact,
+  onCreateLinkedChart,
+  onConvertGanttToKanban,
   renderResizeHandle,
   renderAnchors,
 }: FormatWidgetRendererProps) {
@@ -194,6 +202,7 @@ export default function FormatWidgetRenderer({
         peerSelectionColor={peerSelectionColor}
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}
+        onCreateLinkedChart={onCreateLinkedChart}
         renderResizeHandle={renderResizeHandle}
         renderAnchors={renderAnchors}
       />
@@ -1804,6 +1813,40 @@ export default function FormatWidgetRenderer({
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}
         onAskAiForArtifact={onAskAiForArtifact}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
+    );
+  }
+
+  // 13. DATA-LINKED LIVE CHARTS (BAR / LINE / DONUT / FUNNEL)
+  if (widget.type === "chart") {
+    return (
+      <LiveChartWidget
+        widget={widget}
+        allWidgets={allWidgets}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
+    );
+  }
+
+  // 14. INTERACTIVE GANTT ROADMAP & TIMELINE
+  if (widget.type === "gantt") {
+    return (
+      <GanttTimelineWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        onConvertGanttToKanban={onConvertGanttToKanban}
         renderAnchors={renderAnchors}
         renderResizeHandle={renderResizeHandle}
       />

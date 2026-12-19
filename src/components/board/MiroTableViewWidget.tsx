@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { downloadCsvContent, serializeWidgetToCsv } from "@/lib/csv-board";
+import { evaluateTableCell } from "@/lib/table-formulas";
 import { generateUuid } from "@/lib/id";
 import type {
   CanvasWidget,
@@ -12,6 +13,7 @@ import type {
 } from "@/types/memo";
 import {
   ArrowUpDown,
+  BarChart3,
   Check,
   Copy,
   Filter,
@@ -47,6 +49,7 @@ interface MiroTableViewWidgetProps {
       height?: number;
     }
   ) => void;
+  onCreateLinkedChart?: (tableWidget: CanvasWidget) => void;
   renderResizeHandle: () => React.ReactNode;
   renderAnchors: () => React.ReactNode;
 }
@@ -89,6 +92,7 @@ export default function MiroTableViewWidget({
   peerSelectionColor,
   onPointerDownHeader,
   onUpdateWidget,
+  onCreateLinkedChart,
   renderResizeHandle,
   renderAnchors,
 }: MiroTableViewWidgetProps) {
@@ -771,15 +775,28 @@ export default function MiroTableViewWidget({
               )}
             </div>
 
-            {/* Icon 8: Share / Export CSV (Up-Arrow in Rounded Box) */}
+            {/* Icon 8: Share / Export CSV */}
             <button
               type="button"
               onClick={handleExportCsv}
-              title="Export Tabel ke .CSV"
+              title="Export Table to .CSV"
               className="w-8 h-8 rounded-[7px] hover:bg-[#f2f2f4] text-[#1c1c1e] flex items-center justify-center transition cursor-pointer"
             >
               <Share className="w-[16px] h-[16px]" strokeWidth={1.85} />
             </button>
+
+            {/* Icon 8B: Create Data-Linked Live Chart */}
+            {onCreateLinkedChart && editable && (
+              <button
+                type="button"
+                onClick={() => onCreateLinkedChart(widget)}
+                title="Visualize Table as Live Chart (auto-updates with formulas)"
+                className="h-8 px-2 rounded-[7px] bg-[#eef2ff] hover:bg-[#e1e8ff] text-[#3859ff] text-[11.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Chart</span>
+              </button>
+            )}
 
             {/* Icon 9: Inline Table Search */}
             <div className="flex items-center">
@@ -1115,7 +1132,8 @@ export default function MiroTableViewWidget({
                         );
                       }
 
-                      // Inactive Clean White Cell
+                      // Inactive Clean White Cell (supports =SUM, =AVG, =COUNT, =MIN, =MAX, =B1*C1 formulas!)
+                      const evaluated = evaluateTableCell(val, data, originalIndex);
                       return (
                         <div
                           key={col.id}
@@ -1125,10 +1143,26 @@ export default function MiroTableViewWidget({
                               setActiveCell({ rowId: row.id, colId: col.id });
                             }
                           }}
-                          className="h-full px-4 flex items-center cursor-text min-w-0"
+                          title={
+                            evaluated.isFormula
+                              ? `Formula: ${val} → ${evaluated.display}`
+                              : undefined
+                          }
+                          className="h-full px-4 flex items-center gap-1.5 cursor-text min-w-0"
                         >
-                          <span className="text-[13.5px] text-[#1c1c1e] truncate">
-                            {val}
+                          {evaluated.isFormula && (
+                            <span className="px-1 py-0.2 rounded bg-[#eef2ff] text-[#3859ff] text-[9.5px] font-bold shrink-0">
+                              fx
+                            </span>
+                          )}
+                          <span
+                            className={`text-[13.5px] truncate ${
+                              evaluated.isFormula
+                                ? "font-semibold text-[#1c1c1e] tabular-nums"
+                                : "text-[#1c1c1e]"
+                            }`}
+                          >
+                            {evaluated.display}
                           </span>
                         </div>
                       );

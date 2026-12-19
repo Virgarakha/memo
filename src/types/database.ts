@@ -1019,6 +1019,58 @@ export type Database = {
           },
         ]
       }
+      synced_blocks: {
+        Row: {
+          content: string
+          created_at: string
+          id: string
+          source_type: string
+          style: NonNullable<Json>
+          team_id: string
+          title: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          content?: string
+          created_at?: string
+          id?: string
+          source_type?: string
+          style?: NonNullable<Json>
+          team_id: string
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          id?: string
+          source_type?: string
+          style?: NonNullable<Json>
+          team_id?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "synced_blocks_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "synced_blocks_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       team_invitations: {
         Row: {
           created_at: string
@@ -1236,6 +1288,64 @@ export type Database = {
           },
         ]
       }
+      workspace_plugins: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          description: string
+          html_source: string | null
+          icon: string
+          id: string
+          is_enabled: boolean
+          manifest_url: string
+          name: string
+          permissions: string[]
+          team_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          html_source?: string | null
+          icon?: string
+          id?: string
+          is_enabled?: boolean
+          manifest_url?: string
+          name: string
+          permissions?: string[]
+          team_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          html_source?: string | null
+          icon?: string
+          id?: string
+          is_enabled?: boolean
+          manifest_url?: string
+          name?: string
+          permissions?: string[]
+          team_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_plugins_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_plugins_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1382,4 +1492,3 @@ export const Constants = {
     Enums: {},
   },
 } as const
-

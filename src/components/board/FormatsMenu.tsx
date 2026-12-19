@@ -6,11 +6,13 @@ import type { FormatCategoryKey } from "@/lib/miro-formats";
 import {
   BarChart3,
   Blocks,
+  CalendarRange,
   ChevronRight,
   Code2,
   Columns3,
   Cpu,
   FileText,
+  Film,
   GitCompareArrows,
   GitFork,
   Grid2x2,
@@ -20,6 +22,8 @@ import {
   Network,
   Play,
   Presentation,
+  Puzzle,
+  Search,
   Smartphone,
   Sparkles,
   Stamp,
@@ -72,6 +76,25 @@ const FORMAT_MENU_ENTRIES: FormatMenuEntry[] = [
       { key: "calculator", label: "ROI Calculator" },
       { key: "landing", label: "Interactive Concept" },
     ],
+  },
+  {
+    key: "chart",
+    label: "Live Chart",
+    Icon: BarChart3,
+    simplePreset: { key: "linked_bundle", label: "Formula Table + Live Chart" },
+    templates: [
+      { key: "bar", label: "Bar Chart" },
+      { key: "line", label: "Line Trend Chart" },
+      { key: "donut", label: "Donut Breakdown" },
+      { key: "funnel", label: "Conversion Funnel" },
+    ],
+  },
+  {
+    key: "gantt",
+    label: "Gantt Roadmap",
+    Icon: CalendarRange,
+    simplePreset: { key: "sprint", label: "Engineering Sprint Gantt" },
+    templates: [{ key: "launch", label: "Product Launch Timeline" }],
   },
   {
     key: "table",
@@ -180,6 +203,9 @@ interface FormatsMenuProps {
   onOpenComponentLibrary?: () => void;
   onOpenMeetingSynthesizer?: () => void;
   onOpenWebhooks?: () => void;
+  onOpenGlobalSearch?: () => void;
+  onOpenTimelapse?: () => void;
+  onOpenPluginSdk?: () => void;
   onClose: () => void;
 }
 
@@ -201,6 +227,9 @@ export default function FormatsMenu({
   onOpenComponentLibrary,
   onOpenMeetingSynthesizer,
   onOpenWebhooks,
+  onOpenGlobalSearch,
+  onOpenTimelapse,
+  onOpenPluginSdk,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -412,6 +441,51 @@ export default function FormatsMenu({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Webhook className="w-4 h-4 shrink-0 text-[#555861]" />
                     <span className="truncate">Webhooks &amp; GitHub Push</span>
+                  </span>
+                </button>
+              )}
+              {onOpenGlobalSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenGlobalSearch();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Search className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Global Search &amp; Backlinks</span>
+                  </span>
+                </button>
+              )}
+              {onOpenTimelapse && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenTimelapse();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Film className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Board Timelapse Replay</span>
+                  </span>
+                </button>
+              )}
+              {onOpenPluginSdk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPluginSdk();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Puzzle className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span className="truncate">Canvas Plugins (SDK)</span>
                   </span>
                 </button>
               )}

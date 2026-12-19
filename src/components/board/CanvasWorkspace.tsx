@@ -102,6 +102,16 @@ import WorkshopSuiteModal from "@/components/board/WorkshopSuiteModal";
 import ComponentLibraryDrawer from "@/components/board/ComponentLibraryDrawer";
 import MeetingToBoardModal from "@/components/board/MeetingToBoardModal";
 import BoardWebhooksModal from "@/components/board/BoardWebhooksModal";
+import GlobalSearchAndBacklinksModal from "@/components/board/GlobalSearchAndBacklinksModal";
+import TalktrackCameraOverlay from "@/components/board/TalktrackCameraOverlay";
+import BoardTimelapseModal from "@/components/board/BoardTimelapseModal";
+import PluginSdkDrawer from "@/components/board/PluginSdkDrawer";
+import { captureWidgetsSketchSnapshot } from "@/lib/sketch-snapshot";
+import {
+  applyFrameAutoLayout,
+  buildSmoothSvgPath,
+  resolveWidgetShadowCss,
+} from "@/lib/auto-layout";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import {
   applyMultiSelectLayout,
@@ -169,13 +179,17 @@ import type {
   ConnectorLineStyle,
   ConnectorRouting,
   FlowTransitionType,
+  FrameAutoLayout,
   HistoryCommand,
   LivePresenceUser,
   MarketplaceTemplate,
   Profile,
   ShapeVariant,
   Space,
+  SyncedBlock,
   Team,
+  WidgetBacklink,
+  WidgetStyle,
 } from "@/types/memo";
 import {
   AlignCenterHorizontal,
@@ -200,6 +214,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  Film,
   Frame as FrameIcon,
   GitFork,
   Grid3x3,
@@ -233,7 +248,9 @@ import {
   Play,
   Plus,
   Presentation,
+  Puzzle,
   Redo2,
+  RefreshCw,
   Search,
   Shapes,
   Share2,
@@ -255,6 +272,7 @@ import {
   Upload,
   Video,
   Vote,
+  Wand2,
   Webhook,
   WifiOff,
   Workflow,
@@ -675,6 +693,15 @@ export default function CanvasWorkspace({
   const [webhooksInitialTab, setWebhooksInitialTab] = useState<
     "webhooks" | "github_push"
   >("webhooks");
+  const [showGlobalSearchModal, setShowGlobalSearchModal] = useState(false);
+  const [globalSearchTab, setGlobalSearchTab] = useState<
+    "search" | "backlinks" | "synced"
+  >("search");
+  const [showTimelapseModal, setShowTimelapseModal] = useState(false);
+  const [showPluginSdkDrawer, setShowPluginSdkDrawer] = useState(false);
+  const [makingReal, setMakingReal] = useState(false);
+  const [talktrackCameraStream, setTalktrackCameraStream] =
+    useState<MediaStream | null>(null);
   const [showPrototypePlayer, setShowPrototypePlayer] =
     useState(initialPrototypeMode);
   const [prototypeTargetId, setPrototypeTargetId] = useState<string | null>(
@@ -772,6 +799,7 @@ export default function CanvasWorkspace({
     mediaRecorder: MediaRecorder | null;
     audioChunks: Blob[];
     stream: MediaStream | null;
+    hasVideo?: boolean;
   } | null>(null);
   const talktrackPlayerRef = useRef<{
     rafId: number | null;
@@ -1772,89 +1800,110 @@ export default function CanvasWorkspace({
     void applyHistoryDiff(cmd.before, cmd.after);
   }, [applyHistoryDiff, canEdit, redoStack]);
 
-  // Recompute bounds for any Frame that has Figma Auto-Hug (`style.autoHug === true`)
+  // Recompute bounds for Figma Auto-Layout Flex Frames AND Auto-Hug Frames
   const fitAutoHugFrames = useCallback(
     (
       list: CanvasWidget[]
     ): { list: CanvasWidget[]; updatedFrames: CanvasWidget[] } => {
-      const hugFrames = list.filter(
+      let working = list;
+      const allUpdated = new Map<string, CanvasWidget>();
+
+      // Pass 1: Figma-style Horizontal/Vertical Auto-Layout Flex Frames
+      const flexFrames = working.filter(
         (w) =>
           w.type === "frame" &&
-          Boolean(w.style.autoHug) &&
+          w.style.autoLayout &&
+          w.style.autoLayout.mode !== "none" &&
           !w.is_locked &&
           !w.style.hidden
       );
-      if (hugFrames.length === 0) {
-        return { list, updatedFrames: [] };
+      for (const ff of flexFrames) {
+        const res = applyFrameAutoLayout(ff.id, working);
+        if (res.changedWidgets.length > 0) {
+          working = res.nextWidgets;
+          for (const cw of res.changedWidgets) {
+            allUpdated.set(cw.id, cw);
+          }
+        }
       }
 
-      const map = new Map(list.map((w) => [w.id, w]));
-      const frameUpdates = new Map<string, CanvasWidget>();
+      // Pass 2: Standard Auto-Hug Frames (not controlled by Auto-Layout)
+      const hugFrames = working.filter(
+        (w) =>
+          w.type === "frame" &&
+          Boolean(w.style.autoHug) &&
+          (!w.style.autoLayout || w.style.autoLayout.mode === "none") &&
+          !w.is_locked &&
+          !w.style.hidden
+      );
 
-      for (const frame of hugFrames) {
-        const children = list.filter(
-          (w) =>
-            w.id !== frame.id &&
-            w.type !== "frame" &&
-            !w.style.hidden &&
-            w.parent_frame_id === frame.id
-        );
-        if (children.length === 0) continue;
-
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-
-        for (const ch of children) {
-          if (
-            children.length > 1 &&
-            ch.type === "connector" &&
-            ch.style.fromId &&
-            ch.style.toId
-          ) {
-            continue;
-          }
-          const b = getWidgetBounds(ch, map);
-          minX = Math.min(minX, b.x);
-          minY = Math.min(minY, b.y);
-          maxX = Math.max(maxX, b.x + b.width);
-          maxY = Math.max(maxY, b.y + b.height);
-        }
-
-        if (minX < Infinity) {
-          const pad = Math.max(
-            0,
-            Math.min(160, Math.round(frame.style.framePadding ?? 32))
+      if (hugFrames.length > 0) {
+        const map = new Map(working.map((w) => [w.id, w]));
+        for (const frame of hugFrames) {
+          const children = working.filter(
+            (w) =>
+              w.id !== frame.id &&
+              w.type !== "frame" &&
+              !w.style.hidden &&
+              w.parent_frame_id === frame.id
           );
-          const nextX = Math.round(minX - pad);
-          const nextY = Math.round(minY - pad);
-          const nextW = Math.max(96, Math.round(maxX - minX + pad * 2));
-          const nextH = Math.max(72, Math.round(maxY - minY + pad * 2));
-          if (
-            nextX !== frame.x ||
-            nextY !== frame.y ||
-            nextW !== frame.width ||
-            nextH !== frame.height
-          ) {
-            frameUpdates.set(frame.id, {
-              ...frame,
-              x: nextX,
-              y: nextY,
-              width: nextW,
-              height: nextH,
-            });
+          if (children.length === 0) continue;
+
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+
+          for (const ch of children) {
+            if (
+              children.length > 1 &&
+              ch.type === "connector" &&
+              ch.style.fromId &&
+              ch.style.toId
+            ) {
+              continue;
+            }
+            const b = getWidgetBounds(ch, map);
+            minX = Math.min(minX, b.x);
+            minY = Math.min(minY, b.y);
+            maxX = Math.max(maxX, b.x + b.width);
+            maxY = Math.max(maxY, b.y + b.height);
+          }
+
+          if (minX < Infinity) {
+            const pad = Math.max(
+              0,
+              Math.min(160, Math.round(frame.style.framePadding ?? 32))
+            );
+            const nextX = Math.round(minX - pad);
+            const nextY = Math.round(minY - pad);
+            const nextW = Math.max(96, Math.round(maxX - minX + pad * 2));
+            const nextH = Math.max(72, Math.round(maxY - minY + pad * 2));
+            if (
+              nextX !== frame.x ||
+              nextY !== frame.y ||
+              nextW !== frame.width ||
+              nextH !== frame.height
+            ) {
+              allUpdated.set(frame.id, {
+                ...frame,
+                x: nextX,
+                y: nextY,
+                width: nextW,
+                height: nextH,
+              });
+            }
           }
         }
       }
 
-      if (frameUpdates.size === 0) {
-        return { list, updatedFrames: [] };
+      if (allUpdated.size === 0) {
+        return { list: working, updatedFrames: [] };
       }
 
       return {
-        list: list.map((w) => frameUpdates.get(w.id) ?? w),
-        updatedFrames: Array.from(frameUpdates.values()),
+        list: working.map((w) => allUpdated.get(w.id) ?? w),
+        updatedFrames: Array.from(allUpdated.values()),
       };
     },
     []
@@ -3458,7 +3507,12 @@ export default function CanvasWorkspace({
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setShowCommandPalette((prev) => !prev);
+        if (e.shiftKey && !persona.isVisitor) {
+          setGlobalSearchTab("search");
+          setShowGlobalSearchModal((prev) => !prev);
+        } else {
+          setShowCommandPalette((prev) => !prev);
+        }
         return;
       }
 
@@ -6037,6 +6091,9 @@ export default function CanvasWorkspace({
           : [target, ...updatedFrames];
       broadcastWidgetsUpsert(toSave, true);
       void persistWidgetsUpsert(toSave);
+      if (target.style.syncedBlockId) {
+        void syncWidgetToMasterBlock(target);
+      }
     }
   }
 
@@ -6459,6 +6516,352 @@ export default function CanvasWorkspace({
       "github.pushed",
       `${persona.name} created ${created.length} GitHub issue(s) in ${repo}`
     );
+  }
+
+  // Feature 1: Make Real (Sketch-to-Live-UI AI)
+  async function handleMakeRealFromSelection() {
+    if (!canEdit || makingReal || selectedWidgetsList.length === 0) return;
+    const capture = captureWidgetsSketchSnapshot(
+      selectedWidgetsList,
+      pageWidgets
+    );
+    if (!capture) {
+      showClipboardFeedback("Select a frame, shape, sticky, or pen sketch first");
+      return;
+    }
+
+    setMakingReal(true);
+    setAiCursor({
+      x: capture.bounds.x + capture.bounds.width + 60,
+      y: capture.bounds.y + 40,
+      status: "building",
+      label: "Make Real: Converting sketch to interactive UI...",
+    });
+
+    try {
+      const res = await fetch("/api/ai/make-real", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: capture.imageBase64,
+          layoutSummary: capture.layoutSummary,
+        }),
+      });
+      const json = (await res.json()) as {
+        title?: string;
+        html?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.html) {
+        throw new Error(json.error || "Could not convert sketch.");
+      }
+
+      const before = widgetsRef.current;
+      const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+      const artifactWidget: CanvasWidget = {
+        id: generateUuid(),
+        board_id: board.id,
+        page_id: resolvedActivePageId,
+        parent_frame_id: null,
+        type: "artifact",
+        x: Math.round(capture.bounds.x + capture.bounds.width + 48),
+        y: Math.round(capture.bounds.y),
+        width: Math.max(480, Math.min(680, capture.bounds.width + 60)),
+        height: Math.max(420, Math.min(580, capture.bounds.height + 60)),
+        rotation: 0,
+        z_index: baseZ + 1,
+        content: json.title || "Make Real Live Prototype",
+        style: {
+          artifactData: {
+            preset: "custom",
+            theme: "light",
+            html: json.html,
+          },
+        },
+        is_locked: false,
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const after = [...before, artifactWidget];
+      widgetsRef.current = after;
+      setWidgets(after);
+      setSelectedIds([artifactWidget.id]);
+      pushHistory("Make Real (Sketch → Live UI)", before, after);
+      broadcastWidgetsUpsert([artifactWidget], true);
+      await persistWidgetsUpsert([artifactWidget]);
+      showClipboardFeedback(`Make Real created "${artifactWidget.content}" ✓`);
+    } catch (err) {
+      showClipboardFeedback(
+        err instanceof Error ? err.message : "Make Real failed"
+      );
+    } finally {
+      setMakingReal(false);
+      setAiCursor(null);
+    }
+  }
+
+  // Feature 2: Cross-Board [[Backlinks]] & Bi-Directional Synced Blocks
+  async function syncWidgetToMasterBlock(source: CanvasWidget) {
+    const syncId = source.style.syncedBlockId;
+    if (!syncId || persona.isVisitor) return;
+
+    const nowIso = new Date().toISOString();
+    // Mirror onto any other local copies on this board (across pages too)
+    const mirrored: CanvasWidget[] = [];
+    const next = widgetsRef.current.map((w) => {
+      if (w.id === source.id || w.style.syncedBlockId !== syncId) return w;
+      const updated: CanvasWidget = {
+        ...w,
+        content: source.content,
+        style: {
+          ...w.style,
+          fill: source.style.fill,
+          textColor: source.style.textColor,
+          tableData: source.style.tableData,
+          kanbanData: source.style.kanbanData,
+          docData: source.style.docData,
+          syncedBlockId: syncId,
+        },
+        updated_at: nowIso,
+      };
+      mirrored.push(updated);
+      return updated;
+    });
+    if (mirrored.length > 0) {
+      widgetsRef.current = next;
+      setWidgets(next);
+      broadcastWidgetsUpsert(mirrored, true);
+      void persistWidgetsUpsert(mirrored);
+    }
+
+    await supabase
+      .from("synced_blocks")
+      .update({
+        content: source.content,
+        style: source.style as unknown as NonNullable<Json>,
+        updated_by: persona.userId,
+        updated_at: nowIso,
+      })
+      .eq("id", syncId);
+  }
+
+  async function handleAttachBacklink(
+    widgetId: string,
+    backlink: WidgetBacklink
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    let changed: CanvasWidget | null = null;
+    const after = before.map((w) => {
+      if (w.id !== widgetId) return w;
+      const existing = w.style.backlinks ?? [];
+      if (
+        existing.some(
+          (b) => b.boardId === backlink.boardId && b.widgetId === backlink.widgetId
+        )
+      ) {
+        return w;
+      }
+      changed = {
+        ...w,
+        style: { ...w.style, backlinks: [...existing, backlink] },
+      };
+      return changed;
+    });
+    if (!changed) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Attach [[Backlink]]", before, after);
+    broadcastWidgetsUpsert([changed], true);
+    await persistWidgetsUpsert([changed]);
+  }
+
+  async function handleRemoveBacklink(widgetId: string, targetBoardId: string) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    let changed: CanvasWidget | null = null;
+    const after = before.map((w) => {
+      if (w.id !== widgetId) return w;
+      const filtered = (w.style.backlinks ?? []).filter(
+        (b) => b.boardId !== targetBoardId
+      );
+      changed = { ...w, style: { ...w.style, backlinks: filtered } };
+      return changed;
+    });
+    if (!changed) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Remove [[Backlink]]", before, after);
+    broadcastWidgetsUpsert([changed], true);
+    await persistWidgetsUpsert([changed]);
+  }
+
+  async function handleLinkWidgetToSyncedBlock(
+    widgetId: string,
+    block: SyncedBlock
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    let changed: CanvasWidget | null = null;
+    const after = before.map((w) => {
+      if (w.id !== widgetId) return w;
+      changed = { ...w, style: { ...w.style, syncedBlockId: block.id } };
+      return changed;
+    });
+    if (!changed) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Convert to Synced Block", before, after);
+    broadcastWidgetsUpsert([changed], true);
+    await persistWidgetsUpsert([changed]);
+  }
+
+  // Feature 3: Spawn Data-Linked Live Chart from Table
+  async function handleCreateLinkedChartFromTable(tableWidget: CanvasWidget) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const chartWidget: CanvasWidget = {
+      id: generateUuid(),
+      board_id: board.id,
+      page_id: resolvedActivePageId,
+      parent_frame_id: null,
+      type: "chart",
+      x: Math.round(tableWidget.x + tableWidget.width + 36),
+      y: Math.round(tableWidget.y),
+      width: 460,
+      height: 320,
+      rotation: 0,
+      z_index: baseZ + 1,
+      content: `${tableWidget.content || "Table"} — Live Chart`,
+      style: {
+        fill: "#ffffff",
+        chartData: {
+          title: `${tableWidget.content || "Table"} Chart`,
+          chartType: "bar",
+          sourceTableWidgetId: tableWidget.id,
+        },
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+    const after = [...before, chartWidget];
+    widgetsRef.current = after;
+    setWidgets(after);
+    setSelectedIds([chartWidget.id]);
+    pushHistory("Create Linked Live Chart", before, after);
+    broadcastWidgetsUpsert([chartWidget], true);
+    await persistWidgetsUpsert([chartWidget]);
+    showClipboardFeedback("Created Live Chart linked to Table ✓");
+  }
+
+  // Feature 4: Figma Auto-Layout Frame Controls
+  async function handleUpdateFrameAutoLayout(
+    frameId: string,
+    patch: Partial<FrameAutoLayout>
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const frame = before.find((w) => w.id === frameId && w.type === "frame");
+    if (!frame) return;
+    const current: FrameAutoLayout = frame.style.autoLayout ?? {
+      mode: "none",
+      gap: 16,
+      align: "start",
+    };
+    const nextLayout: FrameAutoLayout = { ...current, ...patch };
+    const updatedBase = before.map((w) =>
+      w.id === frameId
+        ? { ...w, style: { ...w.style, autoLayout: nextLayout } }
+        : w
+    );
+    const { nextWidgets, changedWidgets } =
+      nextLayout.mode !== "none"
+        ? applyFrameAutoLayout(frameId, updatedBase, nextLayout)
+        : {
+            nextWidgets: updatedBase,
+            changedWidgets: [updatedBase.find((w) => w.id === frameId)!],
+          };
+
+    widgetsRef.current = nextWidgets;
+    setWidgets(nextWidgets);
+    pushHistory("Update Frame Auto-Layout", before, nextWidgets);
+    broadcastWidgetsUpsert(changedWidgets, true);
+    await persistWidgetsUpsert(changedWidgets);
+  }
+
+  // Feature 5: Convert Gantt Roadmap -> Kanban Board
+  async function handleConvertGanttToKanban(ganttWidget: CanvasWidget) {
+    if (!canEdit) return;
+    const tasks = ganttWidget.style.ganttData?.tasks ?? [];
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+
+    const todoCards = tasks
+      .filter((t) => t.progress === 0)
+      .map((t) => ({ id: generateUuid(), text: t.title, tag: t.lane }));
+    const doingCards = tasks
+      .filter((t) => t.progress > 0 && t.progress < 100)
+      .map((t) => ({
+        id: generateUuid(),
+        text: `${t.title} (${t.progress}%)`,
+        tag: t.lane,
+      }));
+    const doneCards = tasks
+      .filter((t) => t.progress >= 100)
+      .map((t) => ({ id: generateUuid(), text: t.title, tag: t.lane }));
+
+    const kanbanWidget: CanvasWidget = {
+      id: generateUuid(),
+      board_id: board.id,
+      page_id: resolvedActivePageId,
+      parent_frame_id: null,
+      type: "kanban",
+      x: Math.round(ganttWidget.x),
+      y: Math.round(ganttWidget.y + ganttWidget.height + 36),
+      width: 680,
+      height: 330,
+      rotation: 0,
+      z_index: baseZ + 1,
+      content: `${ganttWidget.content || "Roadmap"} — Kanban`,
+      style: {
+        kanbanData: {
+          columns: [
+            { id: "col-todo", title: "To Do", color: "#64748b", cards: todoCards },
+            {
+              id: "col-doing",
+              title: "In Progress",
+              color: "#3859ff",
+              cards: doingCards,
+            },
+            { id: "col-done", title: "Done", color: "#10b981", cards: doneCards },
+          ],
+        },
+      },
+      is_locked: false,
+      created_by: persona.userId,
+      author_name: persona.name,
+    };
+
+    const after = [...before, kanbanWidget];
+    widgetsRef.current = after;
+    setWidgets(after);
+    setSelectedIds([kanbanWidget.id]);
+    pushHistory("Convert Gantt to Kanban", before, after);
+    broadcastWidgetsUpsert([kanbanWidget], true);
+    await persistWidgetsUpsert([kanbanWidget]);
+    showClipboardFeedback("Converted Gantt Roadmap to Kanban Board ✓");
+  }
+
+  // Feature 7: Canvas Plugin SDK Style Update Handler
+  function handleUpdateSelectionStyleFromPlugin(patch: Partial<WidgetStyle>) {
+    if (!canEdit || selectedIds.length === 0) return;
+    mutateSelectedWidgets("Plugin Style Update", (w) => ({
+      ...w,
+      style: { ...w.style, ...patch },
+    }));
   }
 
   function getViewportSpawnOrigin(): { x: number; y: number } {
@@ -7065,11 +7468,23 @@ export default function CanvasWorkspace({
     if (!canEdit || isRecordingTalktrack) return;
     let stream: MediaStream | null = null;
     let mediaRecorder: MediaRecorder | null = null;
+    let hasVideo = false;
     const audioChunks: Blob[] = [];
 
     try {
       if (typeof navigator !== "undefined" && navigator.mediaDevices) {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        try {
+          // Try Loom-style circular Camera Bubble + Mic first
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 320, height: 320, facingMode: "user" },
+            audio: true,
+          });
+          hasVideo = stream.getVideoTracks().length > 0;
+        } catch {
+          // Gracefully fall back to audio-only if camera permission/hardware is unavailable
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          hasVideo = false;
+        }
         mediaRecorder = new MediaRecorder(stream);
         mediaRecorder.ondataavailable = (ev) => {
           if (ev.data.size > 0) audioChunks.push(ev.data);
@@ -7077,9 +7492,14 @@ export default function CanvasWorkspace({
         mediaRecorder.start();
       }
     } catch {
-      // Microphone is optional; gracefully record visual camera tour without mic
+      // Microphone & camera are optional; still record visual camera tour
       stream = null;
       mediaRecorder = null;
+      hasVideo = false;
+    }
+
+    if (hasVideo && stream) {
+      setTalktrackCameraStream(stream);
     }
 
     const startedAt = performance.now();
@@ -7107,6 +7527,7 @@ export default function CanvasWorkspace({
       mediaRecorder,
       audioChunks,
       stream,
+      hasVideo,
     };
     setTalktrackElapsedSec(0);
     setIsRecordingTalktrack(true);
@@ -7116,21 +7537,24 @@ export default function CanvasWorkspace({
     const rec = talktrackRecordingRef.current;
     talktrackRecordingRef.current = null;
     setIsRecordingTalktrack(false);
+    setTalktrackCameraStream(null);
     if (!rec) return;
 
     if (rec.samplerId !== null) window.clearInterval(rec.samplerId);
 
     let audioDataUrl: string | null = null;
+    let videoDataUrl: string | null = null;
     if (rec.mediaRecorder && rec.mediaRecorder.state !== "inactive") {
-      audioDataUrl = await new Promise<string | null>((resolve) => {
+      const capturedUrl = await new Promise<string | null>((resolve) => {
         rec.mediaRecorder!.onstop = () => {
           if (!save || rec.audioChunks.length === 0) {
             resolve(null);
             return;
           }
-          const blob = new Blob(rec.audioChunks, { type: "audio/webm" });
-          // Cap inline audio storage to ~450KB so JSONB payload stays fast
-          if (blob.size > 450_000) {
+          const mime = rec.hasVideo ? "video/webm" : "audio/webm";
+          const blob = new Blob(rec.audioChunks, { type: mime });
+          const maxBytes = rec.hasVideo ? 1_600_000 : 450_000;
+          if (blob.size > maxBytes) {
             resolve(null);
             return;
           }
@@ -7141,6 +7565,11 @@ export default function CanvasWorkspace({
         };
         rec.mediaRecorder!.stop();
       });
+      if (rec.hasVideo) {
+        videoDataUrl = capturedUrl;
+      } else {
+        audioDataUrl = capturedUrl;
+      }
     }
     rec.stream?.getTracks().forEach((tr) => tr.stop());
 
@@ -7154,6 +7583,7 @@ export default function CanvasWorkspace({
     const talktrackCard: CanvasWidget = {
       id: generateUuid(),
       board_id: board.id,
+      page_id: resolvedActivePageId,
       parent_frame_id: null,
       type: "talktrack",
       x: spawn.x,
@@ -7169,6 +7599,7 @@ export default function CanvasWorkspace({
           recordedBy: persona.name,
           createdAt: new Date().toISOString(),
           audioDataUrl,
+          videoDataUrl,
           keyframes: rec.keyframes,
         },
       },
@@ -10104,6 +10535,49 @@ export default function CanvasWorkspace({
                     </button>
                   )}
 
+                  {!persona.isVisitor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        setGlobalSearchTab("search");
+                        setShowGlobalSearchModal(true);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Link2 className="w-4 h-4 text-[#555861] shrink-0" />
+                      <span className="font-medium">
+                        Global Search &amp; [[Backlinks]]
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setShowTimelapseModal(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                  >
+                    <Film className="w-4 h-4 text-[#555861] shrink-0" />
+                    <span className="font-medium">Board Timelapse Replay</span>
+                  </button>
+
+                  {!persona.isVisitor && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        setShowPluginSdkDrawer(true);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#eef2ff] flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Puzzle className="w-4 h-4 text-[#3859ff] shrink-0" />
+                      <span className="font-medium">Canvas Plugins (SDK)</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -10401,6 +10875,20 @@ export default function CanvasWorkspace({
                     setWebhooksInitialTab("webhooks");
                     setShowWebhooksModal(true);
                   }
+                : undefined
+            }
+            onOpenGlobalSearch={
+              !persona.isVisitor
+                ? () => {
+                    setGlobalSearchTab("search");
+                    setShowGlobalSearchModal(true);
+                  }
+                : undefined
+            }
+            onOpenTimelapse={() => setShowTimelapseModal(true)}
+            onOpenPluginSdk={
+              !persona.isVisitor
+                ? () => setShowPluginSdkDrawer(true)
                 : undefined
             }
             onClose={() => setShowFormatsMenu(false)}
@@ -11127,6 +11615,41 @@ export default function CanvasWorkspace({
                   </button>
                 )}
 
+              {/* Feature 1: Make Real (Sketch-to-Live-UI AI) */}
+              {selectedWidgetsList.some((w) =>
+                ["frame", "shape", "sticky", "text", "pen"].includes(w.type)
+              ) && (
+                <button
+                  type="button"
+                  disabled={makingReal}
+                  onClick={() => void handleMakeRealFromSelection()}
+                  title="Make Real: Turn selected sketch/wireframe into interactive HTML/Tailwind UI"
+                  className="h-7 px-2 rounded-[7px] bg-[#eef2ff] hover:bg-[#dfe7ff] disabled:opacity-50 text-[#3859ff] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {makingReal ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Wand2 className="w-3 h-3" />
+                  )}
+                  <span className="hidden sm:inline">Make Real</span>
+                </button>
+              )}
+
+              {/* Feature 2: Attach [[Backlink]] or Convert to Synced Block */}
+              {!persona.isVisitor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGlobalSearchTab("backlinks");
+                    setShowGlobalSearchModal(true);
+                  }}
+                  title="Attach [[Backlink]] or Synced Block (Ctrl+Shift+K)"
+                  className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-[#555861] hover:text-[#3859ff] flex items-center justify-center cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               {/* 7B. Unlink Interactive Hotspot button when widget has a hotspot target */}
               {primarySelected.type !== "frame" &&
                 !primarySelected.is_locked &&
@@ -11460,6 +11983,70 @@ export default function CanvasWorkspace({
                           className="flex-1 px-2 py-1 rounded-[7px] border border-slate-200 bg-slate-50 focus:bg-white focus:border-[#4262ff] focus:outline-none font-mono text-[11px] font-semibold text-slate-800 uppercase select-text"
                         />
                       </div>
+
+                      {/* Feature 4: Opacity & Drop Shadow Inspector */}
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] font-semibold text-slate-600">
+                            <span>Opacity</span>
+                            <span className="font-mono text-[#3859ff]">
+                              {Math.round((primarySelected.style.opacity ?? 1) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={20}
+                            max={100}
+                            step={5}
+                            value={Math.round(
+                              (primarySelected.style.opacity ?? 1) * 100
+                            )}
+                            onChange={(e) => {
+                              const nextOp = Number(e.target.value) / 100;
+                              mutateSelectedWidgets("Opacity", (w) => ({
+                                ...w,
+                                style: { ...w.style, opacity: nextOp },
+                              }));
+                            }}
+                            className="w-full accent-[#3859ff] cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10.5px] font-semibold text-slate-600">
+                            Shadow
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                { id: "none", label: "Off" },
+                                { id: "sm", label: "Soft" },
+                                { id: "md", label: "Med" },
+                                { id: "lg", label: "Deep" },
+                              ] as const
+                            ).map((sh) => (
+                              <button
+                                key={sh.id}
+                                type="button"
+                                onClick={() =>
+                                  mutateSelectedWidgets("Drop Shadow", (w) => ({
+                                    ...w,
+                                    style: { ...w.style, shadow: sh.id },
+                                  }))
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                  (primarySelected.style.shadow ?? "none") ===
+                                  sh.id
+                                    ? "bg-[#eef2ff] border-[#3859ff] text-[#3859ff]"
+                                    : "bg-slate-50 border-slate-200 text-slate-600"
+                                }`}
+                              >
+                                {sh.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     </motion.div>
                   )}
 
@@ -11554,6 +12141,86 @@ export default function CanvasWorkspace({
                         >
                           Clip
                         </button>
+                      </div>
+
+                      {/* Feature 4: Figma Auto-Layout Flex Container */}
+                      <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                          <span>Auto-Layout</span>
+                          <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-[6px]">
+                            {(
+                              [
+                                { id: "none", label: "Off" },
+                                { id: "horizontal", label: "Row →" },
+                                { id: "vertical", label: "Col ↓" },
+                              ] as const
+                            ).map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() =>
+                                  void handleUpdateFrameAutoLayout(
+                                    primarySelected.id,
+                                    { mode: m.id }
+                                  )
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                  (primarySelected.style.autoLayout?.mode ??
+                                    "none") === m.id
+                                    ? "bg-white text-[#3859ff] shadow-2xs"
+                                    : "text-slate-600"
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        {primarySelected.style.autoLayout &&
+                          primarySelected.style.autoLayout.mode !== "none" && (
+                            <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                              <label className="text-[10.5px] text-slate-600 font-medium flex items-center gap-1">
+                                <span>Gap</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={64}
+                                  step={4}
+                                  value={
+                                    primarySelected.style.autoLayout.gap ?? 16
+                                  }
+                                  onChange={(e) =>
+                                    void handleUpdateFrameAutoLayout(
+                                      primarySelected.id,
+                                      { gap: Number(e.target.value) }
+                                    )
+                                  }
+                                  className="w-12 h-6 px-1 rounded border border-slate-200 text-[10.5px] font-mono text-center"
+                                />
+                              </label>
+                              <select
+                                value={
+                                  primarySelected.style.autoLayout.align ??
+                                  "start"
+                                }
+                                onChange={(e) =>
+                                  void handleUpdateFrameAutoLayout(
+                                    primarySelected.id,
+                                    {
+                                      align: e.target
+                                        .value as FrameAutoLayout["align"],
+                                    }
+                                  )
+                                }
+                                className="h-6 px-1.5 rounded border border-slate-200 text-[10.5px] bg-white cursor-pointer"
+                              >
+                                <option value="start">Start</option>
+                                <option value="center">Center</option>
+                                <option value="end">End</option>
+                                <option value="stretch">Stretch</option>
+                              </select>
+                            </div>
+                          )}
                       </div>
 
                       <div className="pt-2 border-t border-slate-100 space-y-1.5">
@@ -12205,6 +12872,8 @@ export default function CanvasWorkspace({
                     fontSize: w.style.fontSize || 15,
                     fontFamily: resolveWidgetFontFamily(w.style.fontFamily),
                     clipPath: childClip.clipPath,
+                    opacity: w.style.opacity ?? 1,
+                    boxShadow: resolveWidgetShadowCss(w.style.shadow),
                     outline: isSelected
                       ? "2px solid #4262ff"
                       : peerSel
@@ -12262,6 +12931,32 @@ export default function CanvasWorkspace({
                       {isMaskedByPrivateMode ? "Anonim" : w.author_name}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
+                      {w.style.syncedBlockId && (
+                        <span
+                          title="Bi-Directional Synced Block"
+                          className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[9px] leading-none inline-flex items-center gap-0.5"
+                        >
+                          <RefreshCw className="w-2 h-2" />
+                        </span>
+                      )}
+                      {(w.style.backlinks ?? []).slice(0, 1).map((bl) => (
+                        <button
+                          key={`${bl.boardId}-${bl.widgetId ?? "b"}`}
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const qs = bl.widgetId
+                              ? `?widget=${encodeURIComponent(bl.widgetId)}`
+                              : "";
+                            router.push(`/board/${bl.boardId}${qs}`);
+                          }}
+                          title={`Jump to [[${bl.label || bl.boardTitle}]]`}
+                          className="px-1.5 py-0.5 rounded-full bg-white/85 border border-black/15 text-[#3859ff] font-bold text-[9px] leading-none max-w-[78px] truncate hover:bg-[#eef2ff] cursor-pointer"
+                        >
+                          [[{bl.boardTitle}]]
+                        </button>
+                      ))}
                       {w.style.storyPoints && (
                         <span
                           title="Planning Poker Story Points"
@@ -12328,6 +13023,15 @@ export default function CanvasWorkspace({
                     width: w.width,
                     height: w.height,
                     clipPath: childClip.clipPath,
+                    opacity: w.style.opacity ?? 1,
+                    filter:
+                      w.style.shadow === "lg"
+                        ? "drop-shadow(0 16px 24px rgba(15,23,42,0.22))"
+                        : w.style.shadow === "md"
+                          ? "drop-shadow(0 8px 14px rgba(15,23,42,0.14))"
+                          : w.style.shadow === "sm"
+                            ? "drop-shadow(0 2px 6px rgba(15,23,42,0.10))"
+                            : undefined,
                     outline: isSelected
                       ? "2px solid #4262ff"
                       : peerSel
@@ -12381,8 +13085,36 @@ export default function CanvasWorkspace({
                     )}
                   </svg>
 
-                  {(w.style.storyPoints || w.style.githubIssueNumber) && (
+                  {(w.style.storyPoints ||
+                    w.style.githubIssueNumber ||
+                    w.style.syncedBlockId ||
+                    (w.style.backlinks && w.style.backlinks.length > 0)) && (
                     <div className="absolute -top-2.5 right-2 z-20 flex items-center gap-1">
+                      {w.style.syncedBlockId && (
+                        <span
+                          title="Bi-Directional Synced Block"
+                          className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[9px] shadow-xs inline-flex items-center"
+                        >
+                          <RefreshCw className="w-2 h-2" />
+                        </span>
+                      )}
+                      {(w.style.backlinks ?? []).slice(0, 1).map((bl) => (
+                        <button
+                          key={`${bl.boardId}-${bl.widgetId ?? "b"}`}
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const qs = bl.widgetId
+                              ? `?widget=${encodeURIComponent(bl.widgetId)}`
+                              : "";
+                            router.push(`/board/${bl.boardId}${qs}`);
+                          }}
+                          className="px-1.5 py-0.5 rounded-full bg-white border border-slate-300 text-[#3859ff] font-bold text-[9px] shadow-xs max-w-[90px] truncate cursor-pointer"
+                        >
+                          [[{bl.boardTitle}]]
+                        </button>
+                      ))}
                       {w.style.storyPoints && (
                         <span className="px-1.5 py-0.5 rounded-full bg-[#3859ff] text-white font-bold text-[9.5px] shadow-xs">
                           {w.style.storyPoints} pt
@@ -12734,6 +13466,7 @@ export default function CanvasWorkspace({
               >
                 <FormatWidgetRenderer
                   widget={w}
+                  allWidgets={pageWidgets}
                   canEdit={canEdit}
                   isSelected={isSelected}
                   peerSelectionColor={peerSel?.color}
@@ -12744,6 +13477,12 @@ export default function CanvasWorkspace({
                     void handleRunFlowNode(fw, runPipeline ?? true)
                   }
                   onTogglePlayTalktrack={handleTogglePlayTalktrack}
+                  onCreateLinkedChart={(tw) =>
+                    void handleCreateLinkedChartFromTable(tw)
+                  }
+                  onConvertGanttToKanban={(gw) =>
+                    void handleConvertGanttToKanban(gw)
+                  }
                   onOpenPrototypePlayer={(pw) => {
                     setPrototypeTargetId(pw.id);
                     setShowPrototypePlayer(true);
@@ -13004,14 +13743,24 @@ export default function CanvasWorkspace({
                 w.style.points &&
                 w.style.points.length > 0
               ) {
-                const d = w.style.points
-                  .map(
-                    (pt, idx) =>
-                      `${idx === 0 ? "M" : "L"} ${w.x + pt[0]} ${w.y + pt[1]}`
-                  )
-                  .join(" ");
+                const absPoints: Array<[number, number]> = w.style.points.map(
+                  ([px, py]) => [w.x + px, w.y + py]
+                );
+                const d =
+                  w.style.penSmooth === false
+                    ? absPoints
+                        .map(
+                          (pt, idx) =>
+                            `${idx === 0 ? "M" : "L"} ${pt[0]} ${pt[1]}`
+                        )
+                        .join(" ")
+                    : buildSmoothSvgPath(absPoints);
                 return (
-                  <g key={w.id} className="pointer-events-auto cursor-pointer">
+                  <g
+                    key={w.id}
+                    opacity={w.style.opacity ?? 1}
+                    className="pointer-events-auto cursor-pointer"
+                  >
                     <path
                       d={d}
                       fill="none"
@@ -14898,6 +15647,107 @@ export default function CanvasWorkspace({
           onClose={() => setShowWebhooksModal(false)}
         />
       )}
+
+      {/* Feature 2: Global Workspace Search, [[Backlinks]] & Synced Blocks */}
+      {!embedViewOnly && !persona.isVisitor && showGlobalSearchModal && (
+        <GlobalSearchAndBacklinksModal
+          key={globalSearchTab}
+          open={showGlobalSearchModal}
+          initialTab={globalSearchTab}
+          teamId={board.team_id}
+          currentBoardId={board.id}
+          activePageId={resolvedActivePageId}
+          userId={persona.userId}
+          authorName={persona.name}
+          widgets={widgets}
+          selectedWidget={primarySelected}
+          canEdit={canEdit}
+          onFocusLocalWidget={(wId, pageId) => {
+            if (pageId && pageId !== resolvedActivePageId) {
+              setActivePageId(pageId);
+            }
+            focusWidgetOnMount(wId);
+            setSelectedIds([wId]);
+          }}
+          onAttachBacklink={(wId, bl) => void handleAttachBacklink(wId, bl)}
+          onRemoveBacklink={(wId, bId) => void handleRemoveBacklink(wId, bId)}
+          onLinkWidgetToSyncedBlock={(wId, blk) =>
+            void handleLinkWidgetToSyncedBlock(wId, blk)
+          }
+          onDropSyncedBlockWidget={(w, lbl) =>
+            void insertWidgetsAtViewportCenter([w], lbl)
+          }
+          onNotify={(msg) => showClipboardFeedback(msg)}
+          onClose={() => setShowGlobalSearchModal(false)}
+        />
+      )}
+
+      {/* Feature 6A: Loom-Style Talktrack Picture-in-Picture Camera Bubble */}
+      <AnimatePresence>
+        {isRecordingTalktrack && talktrackCameraStream && (
+          <TalktrackCameraOverlay
+            mode="recording"
+            liveStream={talktrackCameraStream}
+            elapsedSec={talktrackElapsedSec}
+            speakerName={persona.name}
+            onStop={() => void handleFinishTalktrackRecording(true)}
+          />
+        )}
+        {!isRecordingTalktrack &&
+          playingTalktrackId &&
+          (() => {
+            const activeTt = widgets.find((w) => w.id === playingTalktrackId);
+            const vUrl = activeTt?.style.talktrackData?.videoDataUrl;
+            if (!activeTt || !vUrl) return null;
+            return (
+              <TalktrackCameraOverlay
+                mode="playing"
+                videoUrl={vUrl}
+                speakerName={
+                  activeTt.style.talktrackData?.recordedBy || persona.name
+                }
+                onStop={() => handleTogglePlayTalktrack(activeTt)}
+              />
+            );
+          })()}
+      </AnimatePresence>
+
+      {/* Feature 6B: Time-Travel Board Timelapse Replay & .WebM Video Export */}
+      <AnimatePresence>
+        {showTimelapseModal && (
+          <BoardTimelapseModal
+            open={showTimelapseModal}
+            boardId={board.id}
+            boardTitle={board.title}
+            widgets={pageWidgets}
+            onClose={() => setShowTimelapseModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 7: Open Canvas Plugin SDK Drawer (postMessage Bridge) */}
+      <AnimatePresence>
+        {showPluginSdkDrawer && !persona.isVisitor && (
+          <PluginSdkDrawer
+            open={showPluginSdkDrawer}
+            teamId={board.team_id}
+            boardId={board.id}
+            boardTitle={board.title}
+            activePageId={resolvedActivePageId}
+            userId={persona.userId}
+            authorName={persona.name}
+            widgets={pageWidgets}
+            selectedWidgets={selectedWidgetsList}
+            canEdit={canEdit}
+            onInsertWidgets={(items, label) =>
+              void insertWidgetsAtViewportCenter(items, label)
+            }
+            onUpdateSelectionStyle={handleUpdateSelectionStyleFromPlugin}
+            onNotify={(msg) => showClipboardFeedback(msg)}
+            onClose={() => setShowPluginSdkDrawer(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

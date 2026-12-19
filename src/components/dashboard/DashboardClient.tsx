@@ -16,6 +16,7 @@ import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import TeamMembersModal from "@/components/dashboard/TeamMembersModal";
 import McpAgentsModal, { AntigravityMark } from "@/components/mcp/McpAgentsModal";
+import WorkspaceBackupAndPwa from "@/components/dashboard/WorkspaceBackupAndPwa";
 import type {
   Board,
   CanvasWidget,
@@ -1147,6 +1148,16 @@ export default function DashboardClient({
               )}
             </div>
           </div>
+
+          {activeTeam && (
+            <WorkspaceBackupAndPwa
+              teamId={activeTeam.id}
+              teamName={activeTeam.name}
+              userId={profile.id}
+              authorName={profile.full_name || profile.email || "Memo User"}
+              onRestored={() => router.refresh()}
+            />
+          )}
         </div>
 
         {/* Bottom Account Row */}

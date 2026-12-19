@@ -30,6 +30,10 @@ export type WorkspaceComponent =
   Database["public"]["Tables"]["workspace_components"]["Row"];
 export type BoardWebhook =
   Database["public"]["Tables"]["board_webhooks"]["Row"];
+export type SyncedBlock =
+  Database["public"]["Tables"]["synced_blocks"]["Row"];
+export type WorkspacePlugin =
+  Database["public"]["Tables"]["workspace_plugins"]["Row"];
 
 export interface BoardPageDef {
   id: string;
@@ -60,7 +64,9 @@ export type WidgetType =
   | "diagram"
   | "code"
   | "sticker"
-  | "artifact";
+  | "artifact"
+  | "chart"
+  | "gantt";
 
 export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
 export type ConnectorRouting = "straight" | "curved" | "elbow";
@@ -194,6 +200,7 @@ export interface TalktrackWidgetData {
   recordedBy: string;
   createdAt: string;
   audioDataUrl?: string | null;
+  videoDataUrl?: string | null;
   keyframes: TalktrackKeyframe[];
 }
 
@@ -313,6 +320,50 @@ export interface ArtifactWidgetData {
   theme?: "light" | "dark";
 }
 
+export type LiveChartKind = "bar" | "line" | "donut" | "funnel";
+
+export interface ChartWidgetData {
+  title: string;
+  chartType: LiveChartKind;
+  sourceTableWidgetId?: string | null;
+  labelColumnId?: string | null;
+  valueColumnId?: string | null;
+  accentColor?: string;
+  fallbackRows?: Array<{ label: string; value: number }>;
+}
+
+export interface GanttTaskItem {
+  id: string;
+  title: string;
+  lane: string;
+  owner: string;
+  startDay: number;
+  durationDays: number;
+  progress: number;
+  color: string;
+  dependsOnId?: string | null;
+}
+
+export interface GanttWidgetData {
+  startDateIso: string;
+  totalDays: number;
+  tasks: GanttTaskItem[];
+}
+
+export interface FrameAutoLayout {
+  mode: "none" | "horizontal" | "vertical";
+  gap: number;
+  align: "start" | "center" | "end" | "stretch";
+}
+
+export interface WidgetBacklink {
+  boardId: string;
+  boardTitle: string;
+  widgetId?: string | null;
+  pageId?: string | null;
+  label?: string;
+}
+
 export interface EmbedWidgetData {
   rawUrl: string;
   embedUrl: string;
@@ -350,6 +401,12 @@ export interface WidgetStyle {
   borderRadius?: number;
   clipContent?: boolean;
   autoHug?: boolean;
+  autoLayout?: FrameAutoLayout;
+  opacity?: number;
+  shadow?: "none" | "sm" | "md" | "lg";
+  penSmooth?: boolean;
+  syncedBlockId?: string | null;
+  backlinks?: WidgetBacklink[];
   layerName?: string;
   groupName?: string;
   hidden?: boolean;
@@ -407,6 +464,8 @@ export interface WidgetStyle {
   codeData?: CodeWidgetData;
   stickerData?: StickerWidgetData;
   artifactData?: ArtifactWidgetData;
+  chartData?: ChartWidgetData;
+  ganttData?: GanttWidgetData;
   githubRepo?: string;
   githubIssueNumber?: number;
   githubIssueUrl?: string;
