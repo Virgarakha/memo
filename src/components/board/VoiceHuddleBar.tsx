@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -18,6 +19,7 @@ import {
   PhoneOff,
   Radio,
   Volume2,
+  X,
 } from "lucide-react";
 
 interface HuddleParticipant {
@@ -612,18 +614,21 @@ export default function VoiceHuddleBar({
           )}
         </button>
       ) : (
-        <div className="inline-flex items-center rounded-[8px] bg-emerald-600 text-white h-8 px-1.5 gap-1 shadow-xs">
+        <div className="inline-flex items-center rounded-[8px] bg-emerald-600 text-white h-8 px-1 sm:px-1.5 gap-0.5 sm:gap-1 shadow-xs shrink-0">
           <button
             type="button"
             onClick={() => setPopoverOpen((v) => !v)}
-            className="px-1.5 py-0.5 rounded-[6px] hover:bg-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-1 sm:px-1.5 py-0.5 rounded-[6px] hover:bg-emerald-700 text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer"
           >
             <Radio
-              className={`w-3.5 h-3.5 ${
+              className={`w-3.5 h-3.5 shrink-0 ${
                 speakingMap[persona.clientId] ? "animate-pulse text-[#ffd02f]" : ""
               }`}
             />
-            <span>{activeCount} Live</span>
+            <span>
+              {activeCount}
+              <span className="hidden sm:inline"> Live</span>
+            </span>
           </button>
 
           <button
@@ -661,189 +666,210 @@ export default function VoiceHuddleBar({
         </div>
       )}
 
-      {/* Expanded Huddle Participants & Controls Popover */}
-      <AnimatePresence>
-        {inHuddle && popoverOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={{ type: "spring", stiffness: 480, damping: 30 }}
-            className="absolute right-0 top-11 z-50 w-76 rounded-[18px] miro-popover p-4 text-xs space-y-3 select-text"
-          >
-            <div className="flex items-center justify-between border-b border-[#ecece8] pb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <div>
-                  <p className="font-bold text-[#050038]">
-                    Live Voice Huddle (WebRTC)
-                  </p>
-                  <p className="text-[10.5px] text-[#656b81]">
-                    Encrypted P2P audio with board collaborators
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPopoverOpen(false)}
-                className="text-[11px] font-semibold text-[#4262ff] hover:underline cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-
-            {statusNotice && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
-                {statusNotice}
-              </div>
-            )}
-
-            {/* Participants List */}
-            <div className="space-y-2 max-h-48 overflow-y-auto">
-              {(activeList.length > 0
-                ? activeList
-                : [
-                    {
-                      clientId: persona.clientId,
-                      userId: persona.userId,
-                      name: persona.name,
-                      color: persona.color,
-                      avatarUrl,
-                      inHuddle: true,
-                      muted: isMuted,
-                      listenOnly,
-                    },
-                  ]
-              ).map((p) => {
-                const isMe = p.clientId === persona.clientId;
-                const speaking = Boolean(speakingMap[p.clientId]);
-                const connectedAudio =
-                  isMe || Boolean(remoteStreams[p.clientId]);
-
-                return (
-                  <div
-                    key={p.clientId}
-                    className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#f8f9fc] border border-[#eceef5]"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className={`relative w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 transition ${
-                          speaking
-                            ? "ring-3 ring-emerald-500 scale-105"
-                            : "ring-1 ring-white"
-                        }`}
-                        style={{ backgroundColor: p.color }}
-                      >
-                        {p.avatarUrl ? (
-                          /* eslint-disable-next-line @next/next/no-img-element */
-                          <img
-                            src={p.avatarUrl}
-                            alt={p.name}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full rounded-full object-cover"
-                          />
-                        ) : (
-                          p.name[0]?.toUpperCase()
-                        )}
-                      </div>
+      {/* Expanded Huddle Participants & Controls — Portaled to body so it is never clipped or covered by Left Toolbar */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {inHuddle && popoverOpen && (
+              <>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.14 }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setPopoverOpen(false);
+                  }}
+                  className="sm:hidden fixed inset-0 z-40 bg-black/25"
+                />
+                <motion.div
+                  initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 12, scale: 0.98 }}
+                  transition={{ type: "spring", stiffness: 480, damping: 32 }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  className="fixed inset-x-2 bottom-2 sm:inset-x-auto sm:bottom-auto sm:top-15 sm:right-3 z-50 sm:w-80 max-h-[72dvh] overflow-y-auto rounded-[18px] sm:rounded-[16px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(0,0,0,0.22)] sm:shadow-[0_14px_40px_rgba(15,23,42,0.16)] p-4 text-xs space-y-3 select-text"
+                >
+                  <div className="sm:hidden w-10 h-1 rounded-full bg-[#dcdcd8] mx-auto -mt-1.5 mb-1" />
+                  <div className="flex items-center justify-between gap-2 border-b border-[#ecece8] pb-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                       <div className="min-w-0">
-                        <p className="font-bold text-[#050038] truncate">
-                          {p.name} {isMe ? "(You)" : ""}
+                        <p className="font-bold text-[#1c1c1e] truncate">
+                          Live Voice Huddle (WebRTC)
                         </p>
-                        <p className="text-[10.5px] text-[#656b81]">
-                          {p.listenOnly
-                            ? "Mode Dengar"
-                            : speaking
-                              ? "Sedang berbicara..."
-                              : connectedAudio
-                                ? "Terhubung"
-                                : "Menghubungkan WebRTC..."}
+                        <p className="text-[11px] text-[#656871] truncate">
+                          Encrypted P2P audio with collaborators
                         </p>
                       </div>
                     </div>
-
-                    <div className="shrink-0">
-                      {p.muted || p.listenOnly ? (
-                        <span className="p-1.5 rounded-lg bg-rose-100 text-rose-600 inline-flex">
-                          <MicOff className="w-3.5 h-3.5" />
-                        </span>
-                      ) : (
-                        <span
-                          className={`p-1.5 rounded-lg inline-flex ${
-                            speaking
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </span>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPopoverOpen(false)}
+                      title="Close"
+                      className="w-7 h-7 rounded-full hover:bg-[#f2f2f0] flex items-center justify-center text-[#656871] shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
-                );
-              })}
-            </div>
 
-            {/* Bottom Controls */}
-            <div className="pt-2 border-t border-[#ecece8] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={listenOnly}
-                  onClick={() => void handleToggleMute()}
-                  className={`px-2.5 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-                    isMuted
-                      ? "bg-rose-100 text-rose-700 hover:bg-rose-200"
-                      : "bg-[#f2f2f3] text-[#1c1c1e] hover:bg-[#e5e5e8]"
-                  }`}
-                >
-                  {isMuted ? (
-                    <>
-                      <MicOff className="w-3.5 h-3.5" />
-                      <span>Unmute</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="w-3.5 h-3.5" />
-                      <span>Mute</span>
-                    </>
+                  {statusNotice && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
+                      {statusNotice}
+                    </div>
                   )}
-                </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsDeafened((d) => !d)}
-                  title={
-                    isDeafened
-                      ? "Unmute teammate audio"
-                      : "Bisukan speaker Huddle"
-                  }
-                  className={`p-1.5 rounded-xl transition cursor-pointer ${
-                    isDeafened
-                      ? "bg-amber-100 text-amber-800"
-                      : "bg-[#f2f2f3] text-[#1c1c1e] hover:bg-[#e5e5e8]"
-                  }`}
-                >
-                  {isDeafened ? (
-                    <HeadphoneOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <Headphones className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
+                  {/* Participants List */}
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {(activeList.length > 0
+                      ? activeList
+                      : [
+                          {
+                            clientId: persona.clientId,
+                            userId: persona.userId,
+                            name: persona.name,
+                            color: persona.color,
+                            avatarUrl,
+                            inHuddle: true,
+                            muted: isMuted,
+                            listenOnly,
+                          },
+                        ]
+                    ).map((p) => {
+                      const isMe = p.clientId === persona.clientId;
+                      const speaking = Boolean(speakingMap[p.clientId]);
+                      const connectedAudio =
+                        isMe || Boolean(remoteStreams[p.clientId]);
 
-              <button
-                type="button"
-                onClick={() => void handleLeaveHuddle()}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <PhoneOff className="w-3.5 h-3.5" />
-                <span>Keluar</span>
-              </button>
-            </div>
-          </motion.div>
+                      return (
+                        <div
+                          key={p.clientId}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#fafaf9] border border-[#ecece9]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`relative w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 transition ${
+                                speaking
+                                  ? "ring-3 ring-emerald-500 scale-105"
+                                  : "ring-1 ring-white"
+                              }`}
+                              style={{ backgroundColor: p.color }}
+                            >
+                              {p.avatarUrl ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={p.avatarUrl}
+                                  alt={p.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full rounded-full object-cover"
+                                />
+                              ) : (
+                                p.name[0]?.toUpperCase()
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#1c1c1e] truncate">
+                                {p.name} {isMe ? "(You)" : ""}
+                              </p>
+                              <p className="text-[11px] text-[#656871]">
+                                {p.listenOnly
+                                  ? "Listen-only"
+                                  : speaking
+                                    ? "Speaking..."
+                                    : connectedAudio
+                                      ? "Connected"
+                                      : "Connecting WebRTC..."}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {p.muted || p.listenOnly ? (
+                              <span className="p-1.5 rounded-lg bg-rose-100 text-rose-600 inline-flex">
+                                <MicOff className="w-3.5 h-3.5" />
+                              </span>
+                            ) : (
+                              <span
+                                className={`p-1.5 rounded-lg inline-flex ${
+                                  speaking
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : "bg-[#f2f2f0] text-[#555861]"
+                                }`}
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Bottom Controls */}
+                  <div className="pt-2.5 border-t border-[#ecece8] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={listenOnly}
+                        onClick={() => void handleToggleMute()}
+                        className={`h-9 sm:h-8 px-3 rounded-xl font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                          isMuted
+                            ? "bg-rose-100 text-rose-700 hover:bg-rose-200"
+                            : "bg-[#f2f2f3] text-[#1c1c1e] hover:bg-[#e5e5e8]"
+                        }`}
+                      >
+                        {isMuted ? (
+                          <>
+                            <MicOff className="w-3.5 h-3.5" />
+                            <span>Unmute</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="w-3.5 h-3.5" />
+                            <span>Mute</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsDeafened((d) => !d)}
+                        title={
+                          isDeafened
+                            ? "Unmute teammate audio"
+                            : "Deafen Huddle speaker"
+                        }
+                        className={`w-9 h-9 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                          isDeafened
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-[#f2f2f3] text-[#1c1c1e] hover:bg-[#e5e5e8]"
+                        }`}
+                      >
+                        {isDeafened ? (
+                          <HeadphoneOff className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        ) : (
+                          <Headphones className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleLeaveHuddle()}
+                      className="h-9 sm:h-8 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <PhoneOff className="w-3.5 h-3.5" />
+                      <span>Leave</span>
+                    </button>
+                  </div>
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 }
