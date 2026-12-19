@@ -208,14 +208,14 @@ export default function FormatsMenu({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className={`absolute top-1/2 -translate-y-1/2 ${leftOffsetClass} z-40 flex items-center gap-2`}
+        className={`absolute left-14 right-2 sm:right-auto top-15 sm:top-1/2 sm:-translate-y-1/2 ${leftOffsetClass} z-40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-h-[calc(100dvh-124px)] pointer-events-none`}
       >
         <motion.div
           initial={{ opacity: 0, x: -8 }}
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -6 }}
           transition={{ duration: 0.14 }}
-          className="w-56 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1.5 space-y-0.5"
+          className="pointer-events-auto w-full sm:w-56 max-h-[54dvh] sm:max-h-[calc(100dvh-124px)] overflow-y-auto rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1.5 space-y-0.5"
         >
           {FORMAT_MENU_ENTRIES.map((entry) => {
             const hasSubmenu = Boolean(entry.simplePreset || entry.templates);
@@ -295,7 +295,7 @@ export default function FormatsMenu({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -4 }}
               transition={{ duration: 0.12 }}
-              className="w-54 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1.5 space-y-0.5"
+              className="pointer-events-auto w-full sm:w-54 max-h-[34dvh] sm:max-h-[calc(100dvh-124px)] overflow-y-auto rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-1.5 space-y-0.5"
             >
               {activeSubmenuEntry.simplePreset && (
                 <button

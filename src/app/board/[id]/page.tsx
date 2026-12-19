@@ -27,6 +27,8 @@ export default async function BoardPage({
   searchParams: Promise<{
     moveToWidget?: string;
     embedMode?: string;
+    mode?: string;
+    proto?: string;
   }>;
 }) {
   const { id } = await params;
@@ -187,6 +189,8 @@ export default async function BoardPage({
       )}
       focusWidgetId={query.moveToWidget ?? null}
       embedViewOnly={query.embedMode === "view_only_without_ui"}
+      initialPrototypeMode={query.mode === "prototype"}
+      initialPrototypeTargetId={query.proto ?? null}
     />
   );
 }

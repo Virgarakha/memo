@@ -9,6 +9,8 @@ import { ArrowRight, ArrowUp, Mic, Plus } from "lucide-react";
 import MiroCustomerLogos from "./MiroCustomerLogos";
 
 const AGENT_PROMPTS: Record<string, string> = {
+  antigravity:
+    "Connect Antigravity via MCP to turn our codebase and SQL schema into live architecture diagrams",
   claude:
     "Map this process as a workflow diagram so the whole team can follow it",
   cursor:
@@ -30,15 +32,13 @@ function CollaboratorPill({
   cursorSide?: "bottom-right" | "top-left";
 }) {
   return (
-    <div
-      className="inline-flex items-center gap-1.5 rounded-full bg-white/95 pl-1 pr-2.5 py-1 shadow-[0_4px_12px_rgba(0,0,0,0.10)] border border-[#191812]/10 select-none pointer-events-none relative"
-    >
+    <div className="inline-flex items-center gap-1.5 rounded-full bg-white/95 pl-1 pr-2.5 py-0.5 sm:py-1 shadow-[0_4px_12px_rgba(0,0,0,0.10)] border border-[#191812]/10 select-none pointer-events-none relative">
       <img
         src={avatarUrl}
         alt={name}
-        className="size-6 rounded-full object-cover"
+        className="size-5 sm:size-6 rounded-full object-cover"
       />
-      <span className="text-[12.5px] font-medium text-[#191812] leading-none">
+      <span className="text-[11.5px] sm:text-[12.5px] font-medium text-[#191812] leading-none">
         {name}
       </span>
       <svg
@@ -99,23 +99,23 @@ export default function MiroHeroStage({
   }
 
   return (
-    <section id="hero" className="w-full px-4 py-2">
-      <div className="relative w-full bg-white rounded-[32px] min-h-[750px] pt-[50px] sm:pt-[58px] pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-10">
+    <section id="hero" className="w-full px-2.5 sm:px-4 py-1.5 sm:py-2">
+      <div className="relative w-full bg-white rounded-[24px] sm:rounded-[32px] min-h-0 sm:min-h-[750px] pt-8 sm:pt-[58px] pb-6 sm:pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-6 sm:gap-10">
         {/* Top Centered Heading + Signup Block */}
-        <div className="relative z-20 w-full max-w-[760px] px-6 flex flex-col items-center text-center">
-          <h1 className="font-miro-apris text-[40px] sm:text-[56px] leading-[1.05] tracking-[-0.02em] text-[#191812] text-balance">
+        <div className="relative z-20 w-full max-w-[760px] px-4 sm:px-6 flex flex-col items-center text-center">
+          <h1 className="font-miro-apris text-[34px] min-[390px]:text-[38px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance">
             Human collaboration at the speed of AI
           </h1>
 
-          <p className="mt-4 text-[16px] sm:text-[18px] leading-[1.5] text-[#555a6a] max-w-[540px] text-balance">
+          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#555a6a] max-w-[540px] text-balance">
             The Intelligent Canvas where your team and agents think, plan, and
             build together
           </p>
 
           {/* Dynamic Signup Block */}
-          <div className="mt-7 w-full max-w-[400px]">
+          <div className="mt-6 sm:mt-7 w-full max-w-[400px]">
             {isLoggedIn ? (
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <div className="flex flex-col min-[380px]:flex-row items-stretch min-[380px]:items-center justify-center gap-2.5">
                 <Link
                   href="/dashboard"
                   className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-[#2a2923] hover:bg-[#191812] text-white text-[15px] font-medium transition-colors"
@@ -141,11 +141,11 @@ export default function MiroHeroStage({
                   onChange={(e) => setWorkEmail(e.target.value)}
                   placeholder="Enter your work email"
                   aria-label="Enter your work email"
-                  className="flex-1 h-12 rounded-xl border border-[#d8dae2] bg-white px-4 text-[14.5px] text-[#191812] placeholder:text-[#6c6b65] focus:outline-none focus:border-[#3859ff] focus:ring-2 focus:ring-[#3859ff]/15 transition"
+                  className="w-full sm:flex-1 h-12 rounded-xl border border-[#d8dae2] bg-white px-4 text-[16px] sm:text-[14.5px] text-[#191812] placeholder:text-[#6c6b65] focus:outline-none focus:border-[#3859ff] focus:ring-2 focus:ring-[#3859ff]/15 transition"
                 />
                 <button
                   type="submit"
-                  className="h-12 px-5 rounded-xl bg-[#2a2923] hover:bg-[#191812] active:bg-[#0d0c07] text-white text-[14.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
+                  className="h-12 px-5 rounded-xl bg-[#2a2923] hover:bg-[#191812] active:bg-[#0d0c07] text-white text-[15px] sm:text-[14.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
                 >
                   Sign up free
                 </button>
@@ -154,63 +154,63 @@ export default function MiroHeroStage({
           </div>
         </div>
 
-        {/* Interactive Visual Stage */}
-        <div className="relative z-10 w-full max-w-[1380px] h-[350px] sm:h-[430px] lg:h-[450px]">
+        {/* Interactive Visual Stage (Mobile & Desktop Layered Composition matching Miro Framer breakpoints) */}
+        <div className="relative z-10 w-full max-w-[1380px] h-[390px] sm:h-[430px] lg:h-[450px]">
           {/* Blurred Warm Yellow & Magenta Ambient Glow */}
           <div
             aria-hidden="true"
-            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] sm:w-[540px] h-[240px] sm:h-[300px] opacity-80"
+            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[290px] sm:w-[540px] h-[230px] sm:h-[300px] opacity-80"
           />
 
-          {/* Left-Top Draggable Table Card */}
+          {/* Left-Top Draggable Table Card (Peeks top-left on mobile, full card on desktop) */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="hidden md:block absolute -left-16 xl:left-6 -top-4 w-[320px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow"
+            className="absolute -left-20 sm:-left-16 xl:left-6 -top-6 sm:-top-4 w-[240px] sm:w-[320px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow opacity-90 md:opacity-100"
           >
             <img
               src="https://framerusercontent.com/images/X9P9B9t1LdPrXWW794yPzZbWK58.svg?width=520&height=370"
               alt="Interactive sprint planning table"
               draggable={false}
-              className="w-full h-auto rounded-2xl shadow-[0_10px_30px_rgba(25,24,18,0.08)] select-none pointer-events-none"
+              className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_10px_30px_rgba(25,24,18,0.08)] select-none pointer-events-none"
             />
           </motion.div>
 
-          {/* Left-Bottom Draggable Doc Card */}
+          {/* Draggable Doc Card (Peeks top-right on mobile/tablet, bottom-left on desktop — exact Miro mobile rule!) */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="hidden lg:block absolute left-14 xl:left-32 -bottom-3 w-[225px] xl:w-[255px] cursor-grab z-20 animate-miro-float-alt"
+            className="absolute -right-12 -top-5 w-[178px] sm:w-[210px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-3 lg:w-[225px] xl:w-[255px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-90 md:opacity-100"
           >
             <img
               src="https://framerusercontent.com/images/QeyLBoPrWkgQgRWBRSNHgjvygE.svg?width=347&height=292"
               alt="Product specification doc card"
               draggable={false}
-              className="w-full h-auto rounded-2xl shadow-[0_12px_32px_rgba(25,24,18,0.09)] select-none pointer-events-none"
+              className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_12px_32px_rgba(25,24,18,0.09)] select-none pointer-events-none"
             />
           </motion.div>
 
-          {/* Right Draggable Workflow Diagram Card + Live Collaborator Cursors */}
+          {/* Draggable Workflow Diagram Card + Live Collaborator Cursors (Peeks bottom-center on mobile, right on desktop) */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="hidden md:block absolute -right-32 xl:-right-16 top-6 w-[430px] xl:w-[560px] cursor-grab z-10 animate-miro-float-alt"
+            className="absolute -bottom-8 left-1/2 -translate-x-1/2 w-[350px] sm:w-[420px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-32 xl:-right-16 md:top-6 md:w-[430px] xl:w-[560px] cursor-grab z-10 animate-miro-float-alt"
           >
             <div className="relative">
               <img
                 src="https://framerusercontent.com/images/0vI8qnLAcRrcJnR1mD6Zvz1Juqo.svg?width=784&height=418"
                 alt="Collaborative workflow diagram"
                 draggable={false}
-                className="w-full h-auto rounded-2xl shadow-[0_12px_34px_rgba(25,24,18,0.08)] select-none pointer-events-none"
+                className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_12px_34px_rgba(25,24,18,0.08)] select-none pointer-events-none"
               />
               {/* Collaborator Rad */}
-              <div className="absolute -top-4 left-12">
+              <div className="absolute -top-3.5 left-8 sm:left-12">
                 <CollaboratorPill
                   name="Rad"
                   avatarUrl="https://framerusercontent.com/images/hxmGIee0j4wLp4wcDyiGOm9PY.png?width=543&height=543"
@@ -219,7 +219,7 @@ export default function MiroHeroStage({
                 />
               </div>
               {/* Collaborator Brie */}
-              <div className="absolute bottom-6 left-28">
+              <div className="hidden sm:block absolute bottom-6 left-28">
                 <CollaboratorPill
                   name="Brie"
                   avatarUrl="https://framerusercontent.com/images/N9yF3kgyckNB0yHBBJHC73oYtg4.png?width=543&height=543"
@@ -231,9 +231,67 @@ export default function MiroHeroStage({
           </motion.div>
 
           {/* Center AI Agent Icons + Glassmorphic Prompt Widget */}
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-8 sm:bottom-12 z-30 w-[340px] sm:w-[392px] flex flex-col items-center gap-4">
-            {/* 4 Draggable Frosted-Glass AI Agent Squares (Claude, Cursor, Codex, Kiro) */}
-            <div className="flex items-center justify-center gap-2.5">
+          <div className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 md:top-auto md:translate-y-0 md:bottom-12 z-30 w-[calc(100%-24px)] max-w-[356px] sm:w-[392px] sm:max-w-none flex flex-col items-center gap-3 sm:gap-4">
+            {/* 5 Draggable Frosted-Glass AI Agent Squares (Antigravity, Claude, Cursor, Codex, Kiro) */}
+            <div className="flex items-center justify-center gap-1.5 sm:gap-2.5">
+              {/* Google Antigravity */}
+              <motion.button
+                type="button"
+                drag
+                dragMomentum={false}
+                dragSnapToOrigin
+                onClick={() => {
+                  setActiveAgent("antigravity");
+                  setPromptText(AGENT_PROMPTS.antigravity);
+                }}
+                style={{ rotate: -8 }}
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.96 }}
+                title="Google Antigravity MCP agent prompt"
+                className={`size-11 min-[390px]:size-12 sm:size-[54px] rounded-[11px] sm:rounded-[12px] backdrop-blur-md bg-white/85 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
+                  activeAgent === "antigravity"
+                    ? "border-[#4285F4]"
+                    : "border-white/80"
+                }`}
+              >
+                <svg
+                  viewBox="0 0 28 28"
+                  fill="none"
+                  className="size-6 sm:size-7"
+                  aria-label="Google Antigravity"
+                >
+                  <defs>
+                    <linearGradient
+                      id="miro-hero-agy-grad"
+                      x1="3"
+                      y1="3"
+                      x2="25"
+                      y2="25"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop offset="0%" stopColor="#4285F4" />
+                      <stop offset="52%" stopColor="#6366F1" />
+                      <stop offset="100%" stopColor="#06B6D4" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    d="M14 2.5C14.7 8.4 19.6 13.3 25.5 14C19.6 14.7 14.7 19.6 14 25.5C13.3 19.6 8.4 14.7 2.5 14C8.4 13.3 13.3 8.4 14 2.5Z"
+                    fill="url(#miro-hero-agy-grad)"
+                  />
+                  <ellipse
+                    cx="14"
+                    cy="14"
+                    rx="11.5"
+                    ry="4.6"
+                    transform="rotate(-28 14 14)"
+                    stroke="url(#miro-hero-agy-grad)"
+                    strokeWidth="1.6"
+                    strokeOpacity="0.72"
+                  />
+                  <circle cx="22.4" cy="7.2" r="1.7" fill="#4285F4" />
+                </svg>
+              </motion.button>
+
               {/* Claude */}
               <motion.button
                 type="button"
@@ -244,11 +302,11 @@ export default function MiroHeroStage({
                   setActiveAgent("claude");
                   setPromptText(AGENT_PROMPTS.claude);
                 }}
-                style={{ rotate: -6 }}
+                style={{ rotate: -4 }}
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.96 }}
                 title="Claude agent prompt"
-                className={`size-[56px] rounded-[12px] backdrop-blur-md bg-white/75 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
+                className={`size-11 min-[390px]:size-12 sm:size-[54px] rounded-[11px] sm:rounded-[12px] backdrop-blur-md bg-white/80 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
                   activeAgent === "claude"
                     ? "border-[#d97757]"
                     : "border-white/80"
@@ -256,7 +314,7 @@ export default function MiroHeroStage({
               >
                 <svg
                   viewBox="0 0 29.036 28.551"
-                  className="size-7"
+                  className="size-6 sm:size-7"
                   aria-label="Claude"
                 >
                   <path
@@ -280,7 +338,7 @@ export default function MiroHeroStage({
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.96 }}
                 title="Cursor agent prompt"
-                className={`size-[56px] rounded-[12px] backdrop-blur-md bg-white/75 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
+                className={`size-11 min-[390px]:size-12 sm:size-[54px] rounded-[11px] sm:rounded-[12px] backdrop-blur-md bg-white/80 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
                   activeAgent === "cursor"
                     ? "border-[#191812]"
                     : "border-white/80"
@@ -288,7 +346,7 @@ export default function MiroHeroStage({
               >
                 <svg
                   viewBox="0 0 29.228 29.141"
-                  className="size-7"
+                  className="size-6 sm:size-7"
                   aria-label="Cursor"
                 >
                   <path
@@ -312,7 +370,7 @@ export default function MiroHeroStage({
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.96 }}
                 title="Codex agent prompt"
-                className={`size-[56px] rounded-[12px] backdrop-blur-md bg-white/75 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
+                className={`size-11 min-[390px]:size-12 sm:size-[54px] rounded-[11px] sm:rounded-[12px] backdrop-blur-md bg-white/80 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
                   activeAgent === "codex"
                     ? "border-[#3941ff]"
                     : "border-white/80"
@@ -320,7 +378,7 @@ export default function MiroHeroStage({
               >
                 <svg
                   viewBox="0 0 29.228 29.141"
-                  className="size-7"
+                  className="size-6 sm:size-7"
                   aria-label="Codex"
                 >
                   <defs>
@@ -356,7 +414,7 @@ export default function MiroHeroStage({
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.96 }}
                 title="Kiro agent prompt"
-                className={`size-[56px] rounded-[12px] backdrop-blur-md bg-white/75 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
+                className={`size-11 min-[390px]:size-12 sm:size-[54px] rounded-[11px] sm:rounded-[12px] backdrop-blur-md bg-white/80 border flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] cursor-grab active:cursor-grabbing transition-colors ${
                   activeAgent === "kiro"
                     ? "border-[#9047ff]"
                     : "border-white/80"
@@ -364,7 +422,7 @@ export default function MiroHeroStage({
               >
                 <svg
                   viewBox="0 0 31.739 31.645"
-                  className="size-7"
+                  className="size-6 sm:size-7"
                   aria-label="Kiro"
                 >
                   <path
@@ -382,8 +440,8 @@ export default function MiroHeroStage({
             </div>
 
             {/* Glassmorphic AI Prompt Border + Prompt Box */}
-            <div className="w-full rounded-[16px] p-3 bg-white/35 backdrop-blur-md border border-white/80 shadow-[0_14px_40px_rgba(25,24,18,0.12)]">
-              <div className="w-full rounded-[12px] bg-white/95 px-3.5 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.05)] flex flex-col gap-2.5">
+            <div className="w-full rounded-[16px] p-2.5 sm:p-3 bg-white/45 backdrop-blur-md border border-white/85 shadow-[0_14px_40px_rgba(25,24,18,0.13)]">
+              <div className="w-full rounded-[12px] bg-white/95 px-3.5 py-3 sm:py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.05)] flex flex-col gap-2">
                 <textarea
                   rows={2}
                   value={promptText}
@@ -395,7 +453,7 @@ export default function MiroHeroStage({
                     }
                   }}
                   aria-label="Canvas AI prompt"
-                  className="w-full resize-none border-0 bg-transparent p-0 text-[14.5px] leading-[1.42] text-[#191812] focus:outline-none"
+                  className="w-full resize-none border-0 bg-transparent p-0 text-[16px] sm:text-[14.5px] leading-[1.4] text-[#191812] focus:outline-none"
                 />
 
                 <div className="flex items-center justify-between pt-0.5">
@@ -403,7 +461,7 @@ export default function MiroHeroStage({
                     type="button"
                     onClick={handlePromptRun}
                     aria-label="Attach context"
-                    className="size-7 rounded-lg flex items-center justify-center text-[#222428] hover:bg-[#f4f4f1] transition-colors cursor-pointer"
+                    className="size-8 sm:size-7 rounded-lg flex items-center justify-center text-[#222428] hover:bg-[#f4f4f1] transition-colors cursor-pointer"
                   >
                     <Plus className="size-4" strokeWidth={1.8} />
                   </button>
@@ -413,7 +471,7 @@ export default function MiroHeroStage({
                       type="button"
                       onClick={handlePromptRun}
                       aria-label="Voice prompt"
-                      className="size-7 rounded-lg flex items-center justify-center text-[#222428] hover:bg-[#f4f4f1] transition-colors cursor-pointer"
+                      className="size-8 sm:size-7 rounded-lg flex items-center justify-center text-[#222428] hover:bg-[#f4f4f1] transition-colors cursor-pointer"
                     >
                       <Mic className="size-4" strokeWidth={1.8} />
                     </button>
@@ -421,7 +479,7 @@ export default function MiroHeroStage({
                       type="button"
                       onClick={handlePromptRun}
                       aria-label="Generate on canvas"
-                      className="size-7 rounded-[10px] bg-[#1c1c1c] hover:bg-black text-white flex items-center justify-center transition-colors cursor-pointer"
+                      className="size-8 sm:size-7 rounded-[10px] bg-[#1c1c1c] hover:bg-black text-white flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <ArrowUp className="size-4" strokeWidth={2.1} />
                     </button>

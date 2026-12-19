@@ -97,8 +97,8 @@ export default function MiroLandingFooter() {
   const [openAccordion, setOpenAccordion] = useState<string | null>(null);
 
   return (
-    <footer id="footer" className="p-4 text-white">
-      <div className="bg-[#0d0c07] rounded-[32px] px-6 sm:px-10 py-14 sm:py-16">
+    <footer id="footer" className="p-2.5 sm:p-4 text-white">
+      <div className="bg-[#0d0c07] rounded-[24px] sm:rounded-[32px] px-5 sm:px-10 py-10 sm:py-16">
         <div className="max-w-[1200px] mx-auto">
           {/* Desktop 6-Column Navigation */}
           <nav aria-label="Footer navigation">

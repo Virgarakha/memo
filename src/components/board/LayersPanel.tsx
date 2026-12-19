@@ -597,7 +597,7 @@ export default function LayersPanel({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      className="absolute left-3 top-16 bottom-16 w-64 z-30 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.1)] flex flex-col overflow-hidden select-none"
+      className="absolute left-2 sm:left-3 top-14 sm:top-16 bottom-14 sm:bottom-16 w-[min(260px,calc(100vw-16px))] z-40 sm:z-30 rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(15,23,42,0.14)] flex flex-col overflow-hidden select-none"
     >
       <div className="px-3 h-10 border-b border-[#ecece9] flex items-center justify-between gap-2 bg-[#fafaf9]">
         <div className="flex items-center gap-1.5">

@@ -378,7 +378,7 @@ function LoginForm() {
       }}
       className="min-h-screen bg-[#fbfaf8] text-[#1c1c1e] flex flex-col"
     >
-      <header className="h-14 px-6 flex items-center justify-between">
+      <header className="h-14 px-4 sm:px-6 flex items-center justify-between">
         <Link href="/" className="flex items-center">
           <MiroBrandLogo size="sm" showWordmark />
         </Link>
@@ -390,12 +390,12 @@ function LoginForm() {
         </Link>
       </header>
 
-      <div className="flex-1 flex items-center justify-center p-6">
+      <div className="flex-1 flex items-center justify-center p-3.5 sm:p-6">
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18 }}
-          className="w-full max-w-[396px] bg-white border border-[#e4e4e0] rounded-[12px] shadow-[0_8px_28px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] p-6"
+          className="w-full max-w-[396px] bg-white border border-[#e4e4e0] rounded-[12px] shadow-[0_8px_28px_rgba(15,23,42,0.05),0_1px_2px_rgba(15,23,42,0.03)] p-5 sm:p-6"
         >
           <div className="mb-5">
             <h1 className="text-[19px] font-semibold tracking-[-0.015em] text-[#1c1c1e]">
@@ -575,7 +575,7 @@ function LoginForm() {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Alex Morgan"
-                  className="w-full h-9.5 px-3 text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
+                  className="w-full h-10 sm:h-9.5 px-3 text-[16px] sm:text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
                 />
               </div>
             )}
@@ -590,7 +590,7 @@ function LoginForm() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="w-full h-9.5 px-3 text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
+                className="w-full h-10 sm:h-9.5 px-3 text-[16px] sm:text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
               />
             </div>
 
@@ -606,7 +606,7 @@ function LoginForm() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full h-9.5 px-3 text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
+                  className="w-full h-10 sm:h-9.5 px-3 text-[16px] sm:text-[13.5px] rounded-[8px] border border-[#dcdcd8] bg-white focus:outline-none focus:border-[#4262ff]"
                 />
               </div>
             )}

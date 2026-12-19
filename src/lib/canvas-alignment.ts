@@ -138,7 +138,150 @@ export type MultiAlignMode =
   | "bottom"
   | "distribute-h"
   | "distribute-v"
-  | "tidy-grid";
+  | "tidy-grid"
+  | "tidy-flow"
+  | "tidy-smart";
+
+function computeHierarchicalFlowPositions(
+  targets: CanvasWidget[],
+  allWidgets: CanvasWidget[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number
+): Map<string, { x: number; y: number }> | null {
+  const targetById = new Map(targets.map((t) => [t.id, t]));
+  const outgoing = new Map<string, string[]>();
+  const inDegree = new Map<string, number>();
+  for (const t of targets) {
+    outgoing.set(t.id, []);
+    inDegree.set(t.id, 0);
+  }
+
+  let edgeCount = 0;
+  for (const w of allWidgets) {
+    if (w.type !== "connector" || !w.style.fromId || !w.style.toId) continue;
+    if (
+      w.style.fromId !== w.style.toId &&
+      targetById.has(w.style.fromId) &&
+      targetById.has(w.style.toId)
+    ) {
+      const list = outgoing.get(w.style.fromId)!;
+      if (!list.includes(w.style.toId)) {
+        list.push(w.style.toId);
+        inDegree.set(w.style.toId, (inDegree.get(w.style.toId) ?? 0) + 1);
+        edgeCount++;
+      }
+    }
+  }
+
+  if (edgeCount === 0) return null;
+
+  // Assign layered ranks via longest-path BFS (cycle-safe)
+  const rankById = new Map<string, number>();
+  const roots = targets
+    .filter((t) => (inDegree.get(t.id) ?? 0) === 0)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const seedQueue = roots.length > 0 ? roots : [targets[0]];
+
+  for (const r of seedQueue) {
+    rankById.set(r.id, 0);
+  }
+  const queue = seedQueue.map((r) => r.id);
+  const maxRankCap = targets.length;
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const curRank = rankById.get(cur) ?? 0;
+    for (const nxt of outgoing.get(cur) ?? []) {
+      const prevRank = rankById.get(nxt);
+      const candidateRank = Math.min(maxRankCap, curRank + 1);
+      if (prevRank === undefined || candidateRank > prevRank) {
+        rankById.set(nxt, candidateRank);
+        queue.push(nxt);
+      }
+    }
+  }
+
+  for (const t of targets) {
+    if (!rankById.has(t.id)) {
+      rankById.set(t.id, 0);
+    }
+  }
+
+  const layers = new Map<number, CanvasWidget[]>();
+  let maxRank = 0;
+  for (const t of targets) {
+    const r = rankById.get(t.id) ?? 0;
+    maxRank = Math.max(maxRank, r);
+    const arr = layers.get(r) ?? [];
+    arr.push(t);
+    layers.set(r, arr);
+  }
+
+  const horizontalFlow = maxX - minX > (maxY - minY) * 1.25;
+  const rankGap = 72;
+  const siblingGap = 36;
+  const positions = new Map<string, { x: number; y: number }>();
+
+  if (horizontalFlow) {
+    // Left-to-Right DAG flow
+    const layerSpans: number[] = [];
+    const layerMaxWidths: number[] = [];
+    for (let r = 0; r <= maxRank; r++) {
+      const group = (layers.get(r) ?? []).sort((a, b) => a.y - b.y);
+      layers.set(r, group);
+      const span =
+        group.reduce((s, w) => s + w.height, 0) +
+        Math.max(0, group.length - 1) * siblingGap;
+      layerSpans[r] = span;
+      layerMaxWidths[r] = group.reduce((m, w) => Math.max(m, w.width), 0);
+    }
+    const maxSpanH = Math.max(...layerSpans, 1);
+    let cursorX = minX;
+    for (let r = 0; r <= maxRank; r++) {
+      const group = layers.get(r) ?? [];
+      let cursorY = minY + (maxSpanH - layerSpans[r]) / 2;
+      for (const w of group) {
+        positions.set(w.id, {
+          x: Math.round(cursorX + (layerMaxWidths[r] - w.width) / 2),
+          y: Math.round(cursorY),
+        });
+        cursorY += w.height + siblingGap;
+      }
+      cursorX += layerMaxWidths[r] + rankGap;
+    }
+  } else {
+    // Top-to-Bottom DAG flow
+    const layerSpans: number[] = [];
+    const layerMaxHeights: number[] = [];
+    for (let r = 0; r <= maxRank; r++) {
+      const group = (layers.get(r) ?? []).sort((a, b) => a.x - b.x);
+      layers.set(r, group);
+      const span =
+        group.reduce((s, w) => s + w.width, 0) +
+        Math.max(0, group.length - 1) * siblingGap;
+      layerSpans[r] = span;
+      layerMaxHeights[r] = group.reduce((m, w) => Math.max(m, w.height), 0);
+    }
+    const maxSpanW = Math.max(...layerSpans, 1);
+    let cursorY = minY;
+    for (let r = 0; r <= maxRank; r++) {
+      const group = layers.get(r) ?? [];
+      let cursorX = minX + (maxSpanW - layerSpans[r]) / 2;
+      for (const w of group) {
+        positions.set(w.id, {
+          x: Math.round(cursorX),
+          y: Math.round(cursorY + (layerMaxHeights[r] - w.height) / 2),
+        });
+        cursorX += w.width + siblingGap;
+      }
+      cursorY += layerMaxHeights[r] + rankGap;
+    }
+  }
+
+  return positions;
+}
 
 /**
  * Aligns, distributes, or tidies up a set of selected widgets into a clean Miro layout.
@@ -205,54 +348,74 @@ export function applyMultiSelectLayout(
       nextPositions.set(w.id, { x: w.x, y: Math.round(cursorY) });
       cursorY += w.height + gap;
     }
-  } else if (mode === "tidy-grid") {
-    // Miro "Tidy Up" 1-Click Auto-Grid!
-    const cols = Math.max(2, Math.ceil(Math.sqrt(targets.length)));
-    const avgH =
-      targets.reduce((acc, w) => acc + w.height, 0) / targets.length;
-    const rowBucketSize = Math.max(60, avgH * 0.65);
-
-    const sorted = [...targets].sort((a, b) => {
-      const rowA = Math.round((a.y - minY) / rowBucketSize);
-      const rowB = Math.round((b.y - minY) / rowBucketSize);
-      if (rowA !== rowB) return rowA - rowB;
-      return a.x - b.x;
-    });
-
-    const gap = 24;
-    const colWidths: number[] = Array(cols).fill(0);
-    const numRows = Math.ceil(sorted.length / cols);
-    const rowHeights: number[] = Array(numRows).fill(0);
-
-    sorted.forEach((w, idx) => {
-      const c = idx % cols;
-      const r = Math.floor(idx / cols);
-      colWidths[c] = Math.max(colWidths[c], w.width);
-      rowHeights[r] = Math.max(rowHeights[r], w.height);
-    });
-
-    const colOffsets: number[] = [];
-    let accX = minX;
-    for (let c = 0; c < cols; c++) {
-      colOffsets.push(accX);
-      accX += colWidths[c] + gap;
+  } else if (
+    mode === "tidy-grid" ||
+    mode === "tidy-flow" ||
+    mode === "tidy-smart"
+  ) {
+    if (mode === "tidy-flow" || mode === "tidy-smart") {
+      const flowMap = computeHierarchicalFlowPositions(
+        targets,
+        allWidgets,
+        minX,
+        minY,
+        maxX,
+        maxY
+      );
+      if (flowMap) {
+        flowMap.forEach((pos, id) => nextPositions.set(id, pos));
+      }
     }
 
-    const rowOffsets: number[] = [];
-    let accY = minY;
-    for (let r = 0; r < numRows; r++) {
-      rowOffsets.push(accY);
-      accY += rowHeights[r] + gap;
-    }
+    if (nextPositions.size === 0) {
+      // Miro "Tidy Up" 1-Click Auto-Grid!
+      const cols = Math.max(2, Math.ceil(Math.sqrt(targets.length)));
+      const avgH =
+        targets.reduce((acc, w) => acc + w.height, 0) / targets.length;
+      const rowBucketSize = Math.max(60, avgH * 0.65);
 
-    sorted.forEach((w, idx) => {
-      const c = idx % cols;
-      const r = Math.floor(idx / cols);
-      nextPositions.set(w.id, {
-        x: Math.round(colOffsets[c]),
-        y: Math.round(rowOffsets[r]),
+      const sorted = [...targets].sort((a, b) => {
+        const rowA = Math.round((a.y - minY) / rowBucketSize);
+        const rowB = Math.round((b.y - minY) / rowBucketSize);
+        if (rowA !== rowB) return rowA - rowB;
+        return a.x - b.x;
       });
-    });
+
+      const gap = 24;
+      const colWidths: number[] = Array(cols).fill(0);
+      const numRows = Math.ceil(sorted.length / cols);
+      const rowHeights: number[] = Array(numRows).fill(0);
+
+      sorted.forEach((w, idx) => {
+        const c = idx % cols;
+        const r = Math.floor(idx / cols);
+        colWidths[c] = Math.max(colWidths[c], w.width);
+        rowHeights[r] = Math.max(rowHeights[r], w.height);
+      });
+
+      const colOffsets: number[] = [];
+      let accX = minX;
+      for (let c = 0; c < cols; c++) {
+        colOffsets.push(accX);
+        accX += colWidths[c] + gap;
+      }
+
+      const rowOffsets: number[] = [];
+      let accY = minY;
+      for (let r = 0; r < numRows; r++) {
+        rowOffsets.push(accY);
+        accY += rowHeights[r] + gap;
+      }
+
+      sorted.forEach((w, idx) => {
+        const c = idx % cols;
+        const r = Math.floor(idx / cols);
+        nextPositions.set(w.id, {
+          x: Math.round(colOffsets[c]),
+          y: Math.round(rowOffsets[r]),
+        });
+      });
+    }
   }
 
   if (nextPositions.size === 0) return allWidgets;

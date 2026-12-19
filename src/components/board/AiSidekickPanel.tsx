@@ -213,6 +213,8 @@ const PERSONAS: Array<{
 const SLASH_TO_CONNECTOR: Record<string, ConnectorId> = {
   drive: "gdrive",
   gdrive: "gdrive",
+  github: "github",
+  gh: "github",
   notion: "notion",
   slack: "slack",
   gmail: "gmail",
@@ -1227,7 +1229,7 @@ export default function AiSidekickPanel({
             inDiagramFocusMode
               ? "w-full flex-1 min-h-0 overflow-visible"
               : isExpanded
-                ? "w-full max-h-[min(420px,calc(100vh-200px))] mb-2.5 rounded-[22px] border border-[#e6e6e2] shadow-[0_10px_32px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)] overflow-visible"
+                ? "w-full max-h-[min(420px,calc(100dvh-180px))] mb-2.5 rounded-[22px] border border-[#e6e6e2] shadow-[0_10px_32px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.04)] overflow-visible"
                 : "w-[calc(100%-32px)] h-[54px] -mb-[30px] rounded-t-[18px] border border-[#e6e6e2] px-4 pt-2.5 overflow-hidden shadow-[0_-2px_10px_rgba(0,0,0,0.03)] cursor-pointer hover:bg-[#fafaf8]"
           }`}
         >
@@ -1804,7 +1806,7 @@ export default function AiSidekickPanel({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 8, scale: 0.97 }}
                 transition={{ type: "spring", stiffness: 480, damping: 32 }}
-                className="absolute left-0 bottom-full mb-2.5 z-40 w-76 rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs"
+                className="absolute left-0 bottom-full mb-2.5 z-40 w-[min(304px,calc(100vw-24px))] rounded-[16px] bg-white border border-[#e5e5e1] shadow-[0_10px_28px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 text-xs"
               >
               <p className="px-2.5 py-1 text-[11px] text-[#8e8e93]">
                 Connectors
@@ -2081,7 +2083,7 @@ export default function AiSidekickPanel({
                         ? "What shall we do next? (type /drive)"
                         : "What shall we do next?"
               }
-              className="flex-1 min-w-0 bg-transparent text-[14.5px] text-[#1c1c1e] placeholder:text-[#767985] focus:outline-none py-1.5"
+              className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-[14.5px] text-[#1c1c1e] placeholder:text-[#767985] focus:outline-none py-1.5"
             />
 
             <button

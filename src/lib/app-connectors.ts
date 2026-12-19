@@ -1,4 +1,9 @@
-export type ConnectorId = "gdrive" | "notion" | "slack" | "gmail";
+export type ConnectorId =
+  | "gdrive"
+  | "github"
+  | "notion"
+  | "slack"
+  | "gmail";
 
 export interface DriveSyncedFile {
   id: string;
@@ -45,10 +50,22 @@ export const CONNECTOR_CATALOG: ConnectorCatalogItem[] = [
     slashCommand: "/drive",
     shortLabel: "Google Drive",
     tagline:
-      "Tarik dokumen Google Docs, Sheets, Slides, dan brief proyek langsung ke kanvas dengan perintah /drive.",
+      "Pull Google Docs, Sheets, Slides, and project briefs directly onto the canvas with /drive.",
     heroPromptBefore: "Pull the Q3 planning files from",
     heroPromptAfter: "into a one-page brief.",
     accentBg: "from-[#4385ff] via-[#74a9ff] to-[#bad5ff]",
+  },
+  {
+    id: "github",
+    name: "GitHub Issues & PRs",
+    author: "Memo",
+    slashCommand: "/github",
+    shortLabel: "GitHub",
+    tagline:
+      "Sync live GitHub Issues and Pull Requests into Kanban boards, Tables, or AI Sidekick prompts with /github.",
+    heroPromptBefore: "Turn open issues and PRs from",
+    heroPromptAfter: "into a prioritized sprint Kanban board.",
+    accentBg: "from-[#0f172a] via-[#334155] to-[#64748b]",
   },
   {
     id: "notion",
@@ -142,6 +159,21 @@ export function getInitialConnectorsState(): ConnectorsRegistryState {
       installed: false,
       files: DEFAULT_GDRIVE_STARTER_FILES,
     },
+    github: {
+      installed: true,
+      files: [
+        {
+          id: "gh-virgarakha-memo",
+          name: "Virgarakha/memo (Issues & PRs)",
+          mimeType: "note",
+          updatedAt: "Ready to sync",
+          url: "https://github.com/Virgarakha/memo",
+          source: "shared_link",
+          content:
+            "GitHub Repository: Virgarakha/memo\n- #1 [PR · OPEN] Add Antigravity MCP Streamable HTTP server (@Virgarakha) [enhancement, mcp]\n- #2 [Issue · OPEN] Multi-step AI Flow DAG execution (@Virgarakha) [ai, canvas]\n- #3 [Issue · OPEN] Mobile pinch-to-zoom & PWA offline board cache (@Virgarakha) [mobile, pwa]",
+        },
+      ],
+    },
     notion: {
       installed: false,
       files: [
@@ -204,6 +236,14 @@ export function loadConnectorsState(): ConnectorsRegistryState {
             : base.gdrive.files,
       },
       notion: { ...base.notion, ...(parsed.notion ?? {}) },
+      github: {
+        ...base.github,
+        ...(parsed.github ?? {}),
+        files:
+          parsed.github?.files && parsed.github.files.length > 0
+            ? parsed.github.files
+            : base.github.files,
+      },
       slack: { ...base.slack, ...(parsed.slack ?? {}) },
       gmail: { ...base.gmail, ...(parsed.gmail ?? {}) },
     };

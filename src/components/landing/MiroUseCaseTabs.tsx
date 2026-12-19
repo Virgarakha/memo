@@ -118,14 +118,14 @@ export default function MiroUseCaseTabs({
   return (
     <section
       id="use-cases"
-      className="w-full py-16 sm:py-[84px] sm:pb-[120px] px-4 sm:px-10 flex flex-col items-center"
+      className="w-full py-12 sm:py-[84px] sm:pb-[120px] px-3.5 sm:px-10 flex flex-col items-center"
     >
-      <div className="w-full max-w-[1200px] flex flex-col items-center gap-10 sm:gap-14">
-        {/* Pill Tab Selector */}
+      <div className="w-full max-w-[1200px] flex flex-col items-center gap-7 sm:gap-14">
+        {/* Pill Tab Selector: 2x3 / 3x2 grid on mobile (exact Miro Framer mobile grid), single row on lg+ */}
         <div
           role="tablist"
           aria-label="Workspace use cases"
-          className="w-full max-w-[1000px] p-1.5 rounded-2xl bg-[#eeeeeb] flex items-center gap-1.5 overflow-x-auto miro-no-scrollbar"
+          className="w-full max-w-[1000px] p-1.5 rounded-2xl bg-[#eeeeeb] grid grid-cols-2 min-[480px]:grid-cols-3 lg:flex items-center gap-1.5"
         >
           {USE_CASE_TABS.map((tab) => {
             const isActive = tab.id === activeTab.id;
@@ -136,7 +136,7 @@ export default function MiroUseCaseTabs({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveId(tab.id)}
-                className={`flex-1 min-w-max px-4 py-2.5 rounded-xl text-[14px] font-medium transition-all cursor-pointer ${
+                className={`lg:flex-1 px-3 sm:px-4 py-2.5 rounded-xl text-[13px] sm:text-[14px] font-medium text-center truncate transition-all cursor-pointer ${
                   isActive
                     ? "bg-white text-[#191812] shadow-[0_1px_8px_rgba(0,0,0,0.06)]"
                     : "bg-transparent text-[#42413a] hover:text-[#191812] hover:bg-white/50"
@@ -148,7 +148,7 @@ export default function MiroUseCaseTabs({
           })}
         </div>
 
-        {/* Active Tab Content Grid */}
+        {/* Active Tab Content Grid (Image first on mobile so tab taps update right in view, Copy left on desktop) */}
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab.id}
@@ -156,19 +156,19 @@ export default function MiroUseCaseTabs({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.22, ease: "easeOut" }}
-            className="w-full max-w-[1100px] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center"
+            className="w-full max-w-[1100px] grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center"
           >
-            {/* Left Copy Column */}
-            <div className="lg:col-span-5 flex flex-col items-start gap-7 px-2 sm:px-6">
-              <h2 className="font-miro-roobert text-[28px] sm:text-[36px] font-normal tracking-[-0.02em] leading-[1.15] text-[#191812] text-balance">
+            {/* Left Copy Column (order-2 on mobile, order-1 on lg+) */}
+            <div className="order-2 lg:order-1 lg:col-span-5 flex flex-col items-start gap-5 sm:gap-7 px-1 sm:px-6">
+              <h2 className="font-miro-roobert text-[25px] sm:text-[36px] font-normal tracking-[-0.02em] leading-[1.16] text-[#191812] text-balance">
                 {activeTab.heading}
               </h2>
 
-              <ul className="space-y-3.5 list-none m-0 p-0">
+              <ul className="space-y-3 sm:space-y-3.5 list-none m-0 p-0">
                 {activeTab.bullets.map((bullet) => (
                   <li
                     key={bullet}
-                    className="flex items-start gap-3 text-[15px] leading-[1.5] text-[#42413a]"
+                    className="flex items-start gap-2.5 sm:gap-3 text-[14.5px] sm:text-[15px] leading-[1.5] text-[#42413a]"
                   >
                     <span className="mt-2 size-1.5 rounded-full bg-[#191812]/50 shrink-0" />
                     <span>{bullet}</span>
@@ -178,21 +178,21 @@ export default function MiroUseCaseTabs({
 
               <Link
                 href={ctaHref}
-                className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[#2a2923] hover:bg-[#191812] text-white text-[14.5px] font-medium transition-colors"
+                className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[#2a2923] hover:bg-[#191812] text-white text-[14.5px] font-medium transition-colors"
               >
                 {activeTab.ctaLabel}
               </Link>
             </div>
 
-            {/* Right Visual Canvas Preview */}
-            <div className="lg:col-span-7">
-              <div className="relative w-full aspect-[1.555/1] rounded-[20px] bg-white border border-[#dededc]/80 shadow-[0_12px_36px_rgba(25,24,18,0.06)] overflow-hidden p-3 sm:p-5">
+            {/* Right Visual Canvas Preview (order-1 on mobile, order-2 on lg+) */}
+            <div className="order-1 lg:order-2 lg:col-span-7">
+              <div className="relative w-full aspect-[1.555/1] rounded-[18px] sm:rounded-[20px] bg-white border border-[#dededc]/80 shadow-[0_12px_36px_rgba(25,24,18,0.06)] overflow-hidden p-2 sm:p-5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={activeTab.imageUrl}
                   alt={activeTab.heading}
                   decoding="async"
-                  className="w-full h-full object-cover object-left-top rounded-[14px]"
+                  className="w-full h-full object-cover object-left-top rounded-[12px] sm:rounded-[14px]"
                 />
               </div>
             </div>

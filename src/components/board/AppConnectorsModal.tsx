@@ -72,6 +72,24 @@ export function ConnectorBrandIcon({
     );
   }
 
+  if (id === "github") {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="#1c1c1e"
+        aria-hidden="true"
+      >
+        <path
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+        />
+      </svg>
+    );
+  }
+
   if (id === "notion") {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -174,6 +192,8 @@ export default function AppConnectorsModal({
   );
   const [manualTitle, setManualTitle] = useState("");
   const [manualContent, setManualContent] = useState("");
+  const [githubRepoInput, setGithubRepoInput] = useState("Virgarakha/memo");
+  const [githubTokenInput, setGithubTokenInput] = useState("");
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     kind: "ok" | "err";
@@ -326,6 +346,61 @@ export default function AppConnectorsModal({
           err instanceof Error
             ? err.message
             : "Gagal menyinkronkan OAuth Google Drive.",
+      });
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleSyncGitHubRepo(e: React.FormEvent) {
+    e.preventDefault();
+    const repo = githubRepoInput.trim();
+    if (!repo || syncBusy) return;
+    setSyncBusy(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch("/api/integrations/github", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo,
+          token: githubTokenInput.trim() || undefined,
+          limit: 24,
+        }),
+      });
+      const data = (await res.json()) as {
+        repo?: string;
+        file?: DriveSyncedFile;
+        error?: string;
+      };
+      if (!res.ok || !data.file) {
+        throw new Error(data.error || "Failed to sync GitHub repository.");
+      }
+      const imported = data.file;
+      const existing = connectorsState.github.files.filter(
+        (f) => f.id !== imported.id
+      );
+      onChangeConnectorsState({
+        ...connectorsState,
+        github: {
+          ...connectorsState.github,
+          installed: true,
+          installedAt:
+            connectorsState.github.installedAt || new Date().toISOString(),
+          files: [imported, ...existing],
+        },
+      });
+      setSyncMessage({
+        kind: "ok",
+        text: `Synced ${data.repo} Issues & Pull Requests into /github!`,
+      });
+    } catch (err) {
+      setSyncMessage({
+        kind: "err",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not sync GitHub repository.",
       });
     } finally {
       setSyncBusy(false);
@@ -852,8 +927,46 @@ export default function AppConnectorsModal({
               </form>
             )}
 
+            {/* Live GitHub Issues & PRs Repository Importer */}
+            {selectedId === "github" && (
+              <form
+                onSubmit={(e) => void handleSyncGitHubRepo(e)}
+                className="rounded-[14px] bg-[#f8f9fc] border border-[#e5e8f0] p-3 space-y-2"
+              >
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="text"
+                    value={githubRepoInput}
+                    onChange={(e) => setGithubRepoInput(e.target.value)}
+                    placeholder="owner/repo or https://github.com/owner/repo"
+                    className="flex-1 bg-white rounded-[10px] border border-[#dce0ea] px-3 py-2 text-xs text-[#1c1c1e] placeholder:text-[#8b909e] focus:outline-none focus:border-[#3859ff]"
+                  />
+                  <input
+                    type="password"
+                    value={githubTokenInput}
+                    onChange={(e) => setGithubTokenInput(e.target.value)}
+                    placeholder="Optional PAT (private repos)"
+                    className="sm:w-48 bg-white rounded-[10px] border border-[#dce0ea] px-3 py-2 text-xs text-[#1c1c1e] placeholder:text-[#8b909e] focus:outline-none focus:border-[#3859ff]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={syncBusy || !githubRepoInput.trim()}
+                    className="px-4 py-2 rounded-[10px] bg-[#1c1c1e] hover:bg-[#32343a] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {syncBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>Sync Repo</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
             {/* Custom Document Adder */}
-            {(selectedId !== "gdrive" || syncTab === "manual") && (
+            {((selectedId !== "gdrive" && selectedId !== "github") ||
+              syncTab === "manual") && (
               <form
                 onSubmit={handleAddManualFile}
                 className="rounded-[14px] bg-[#f8f9fc] border border-[#e5e8f0] p-3 space-y-2"

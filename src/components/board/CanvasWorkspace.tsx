@@ -58,6 +58,10 @@ import {
   getOutboxPendingCount,
 } from "@/lib/offline-outbox";
 import {
+  loadBoardSnapshotFromIndexedDb,
+  saveBoardSnapshotToIndexedDb,
+} from "@/lib/offline-board-cache";
+import {
   buildTableDataFromCsvRows,
   convertKanbanDataToTableData,
   convertTableDataToKanbanData,
@@ -69,6 +73,21 @@ import LayersPanel, {
   getWidgetDisplayLayerName,
 } from "@/components/board/LayersPanel";
 import AiSidekickPanel from "@/components/board/AiSidekickPanel";
+import McpAgentsModal, {
+  AntigravityMark,
+} from "@/components/mcp/McpAgentsModal";
+import GitHubSyncModal, {
+  buildKanbanFromGitHubItems,
+  buildTableFromGitHubItems,
+  GitHubMark,
+} from "@/components/board/GitHubSyncModal";
+import LaserTrailsOverlay, {
+  LASER_TTL_MS,
+  LaserPointerIcon,
+  type LaserPoint,
+  type LaserStroke,
+} from "@/components/board/LaserTrailsOverlay";
+import PrototypePlayerOverlay from "@/components/board/PrototypePlayerOverlay";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import {
   applyMultiSelectLayout,
@@ -98,9 +117,12 @@ import {
 } from "@/lib/ai-sidekick";
 import {
   buildFormatPreset,
-  runFlowNodeSynthesis,
   type FormatCategoryKey,
 } from "@/lib/miro-formats";
+import {
+  executeSingleFlowStep,
+  resolveDownstreamFlowChain,
+} from "@/lib/flow-dag-runner";
 import {
   buildConnectorSvgPath,
   buildFrameFlowPreviewPath,
@@ -233,6 +255,8 @@ interface CanvasWorkspaceProps {
   initialPurchasedTemplateIds?: string[];
   focusWidgetId: string | null;
   embedViewOnly: boolean;
+  initialPrototypeMode?: boolean;
+  initialPrototypeTargetId?: string | null;
 }
 
 const STICKY_COLORS = [
@@ -357,6 +381,12 @@ type DragInteraction =
       snapshotBefore: CanvasWidget[];
     }
   | {
+      kind: "draw_laser";
+      strokeId: string;
+      pendingBatch: Array<[number, number]>;
+      lastBroadcastAt: number;
+    }
+  | {
       kind: "draw_frame_flow";
       fromFrameId: string;
       fromSide: AnchorSide;
@@ -383,6 +413,8 @@ export default function CanvasWorkspace({
   initialPurchasedTemplateIds = [],
   focusWidgetId,
   embedViewOnly,
+  initialPrototypeMode = false,
+  initialPrototypeTargetId = null,
 }: CanvasWorkspaceProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
@@ -528,6 +560,15 @@ export default function CanvasWorkspace({
   const [showPublishTemplateModal, setShowPublishTemplateModal] =
     useState(false);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
+  const [githubSyncTargetWidget, setGithubSyncTargetWidget] =
+    useState<CanvasWidget | null>(null);
+  const [showGitHubSyncModal, setShowGitHubSyncModal] = useState(false);
+  const [showPrototypePlayer, setShowPrototypePlayer] =
+    useState(initialPrototypeMode);
+  const [prototypeTargetId, setPrototypeTargetId] = useState<string | null>(
+    initialPrototypeTargetId
+  );
   const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
   const [showFlowArrows, setShowFlowArrows] = useState(true);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
@@ -557,6 +598,23 @@ export default function CanvasWorkspace({
   const [liveSlideReactions, setLiveSlideReactions] = useState<
     LiveSlideReaction[]
   >([]);
+  const [laserStrokes, setLaserStrokes] = useState<LaserStroke[]>([]);
+  const handlePruneLaserStrokes = useCallback((cutoffTime: number) => {
+    setLaserStrokes((prev) => {
+      let changed = false;
+      const next: LaserStroke[] = [];
+      for (const s of prev) {
+        const kept = s.points.filter((p) => p.t >= cutoffTime);
+        if (kept.length !== s.points.length) changed = true;
+        if (kept.length > 0) {
+          next.push(kept.length === s.points.length ? s : { ...s, points: kept });
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
   const reactionCounterRef = useRef(0);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const pendingCsvWorldRef = useRef<{ x: number; y: number } | null>(null);
@@ -678,6 +736,15 @@ export default function CanvasWorkspace({
     width: 1280,
     height: 800,
   });
+  const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(
+    new Map()
+  );
+  const pinchGestureRef = useRef<{
+    startDist: number;
+    startMidX: number;
+    startMidY: number;
+    startCam: Camera;
+  } | null>(null);
   const wheelRafRef = useRef<number | null>(null);
   const panRafRef = useRef<number | null>(null);
   const wheelIdleTimerRef = useRef<number | null>(null);
@@ -1173,6 +1240,43 @@ export default function CanvasWorkspace({
             setRemoteLaserPoint(null);
           }, 500);
         })
+        .on("broadcast", { event: "laser_trail" }, ({ payload }) => {
+          const cid = payload?.clientId as string | undefined;
+          if (!cid || cid === persona.clientId) return;
+          const strokeId = String(payload?.strokeId || "");
+          const rawPts = Array.isArray(payload?.points)
+            ? (payload.points as Array<[number, number]>)
+            : [];
+          if (!strokeId || rawPts.length === 0) return;
+          const nowTs = Date.now();
+          const incomingPts: LaserPoint[] = rawPts.map((pair) => ({
+            x: Number(pair[0]) || 0,
+            y: Number(pair[1]) || 0,
+            t: nowTs,
+          }));
+          const color = String(payload?.color || "#ff3b30");
+          const authorName = String(payload?.authorName || "Collaborator");
+          setLaserStrokes((prev) => {
+            const exists = prev.some((s) => s.id === strokeId);
+            if (exists) {
+              return prev.map((s) =>
+                s.id === strokeId
+                  ? { ...s, points: [...s.points, ...incomingPts] }
+                  : s
+              );
+            }
+            return [
+              ...prev,
+              {
+                id: strokeId,
+                clientId: cid,
+                authorName,
+                color,
+                points: incomingPts,
+              },
+            ];
+          });
+        })
         .on("broadcast", { event: "team_slide_reaction" }, ({ payload }) => {
           const cid = payload?.clientId as string | undefined;
           if (cid === persona.clientId) return;
@@ -1432,6 +1536,34 @@ export default function CanvasWorkspace({
       window.removeEventListener("offline", handleOffline);
     };
   }, [board.id, broadcastWidgetsUpsert, canEdit, showClipboardFeedback, supabase]);
+
+  // IndexedDB Offline Board Snapshot Cache: hydrate when offline & continuously mirror latest widgets
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    if (!navigator.onLine && widgetsRef.current.length === 0) {
+      void loadBoardSnapshotFromIndexedDb(board.id).then((cached) => {
+        if (cancelled || !cached || cached.widgets.length === 0) return;
+        if (widgetsRef.current.length === 0) {
+          setWidgets(cached.widgets);
+          showClipboardFeedback(
+            `Loaded ${cached.widgets.length} cached items from offline storage`
+          );
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [board.id, showClipboardFeedback]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const timer = window.setTimeout(() => {
+      void saveBoardSnapshotToIndexedDb(board, widgets);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [board, widgets]);
 
   const pushHistory = useCallback(
     (label: string, before: CanvasWidget[], after: CanvasWidget[]) => {
@@ -3303,6 +3435,7 @@ export default function CanvasWorkspace({
       if (k === "c" && canEdit) setActiveTool("connector");
       if (k === "f" && canEdit) setActiveTool("frame");
       if (k === "p" && canEdit) setActiveTool("pen");
+      if (k === "l") setActiveTool("laser");
       if (k === "m" && canComment) setActiveTool("comment");
     }
 
@@ -4242,6 +4375,57 @@ export default function CanvasWorkspace({
     return null;
   }
 
+  function handleViewportTouchCaptureDown(
+    e: React.PointerEvent<HTMLDivElement>
+  ) {
+    if (e.pointerType !== "touch") return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    viewportRectRef.current = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    activeTouchPointersRef.current.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+    });
+    if (activeTouchPointersRef.current.size === 2) {
+      e.stopPropagation();
+      interactionRef.current = null;
+      setLassoRect(null);
+      for (const pid of activeTouchPointersRef.current.keys()) {
+        try {
+          el.setPointerCapture(pid);
+        } catch {
+          // Ignore capture errors
+        }
+      }
+      const pts = Array.from(activeTouchPointersRef.current.values());
+      const dist = Math.max(
+        20,
+        Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+      );
+      pinchGestureRef.current = {
+        startDist: dist,
+        startMidX: (pts[0].x + pts[1].x) / 2 - rect.left,
+        startMidY: (pts[0].y + pts[1].y) / 2 - rect.top,
+        startCam: cameraRef.current,
+      };
+    }
+  }
+
+  function handleViewportTouchCaptureUp(
+    e: React.PointerEvent<HTMLDivElement>
+  ) {
+    if (e.pointerType !== "touch") return;
+    if (!pinchGestureRef.current) {
+      activeTouchPointersRef.current.delete(e.pointerId);
+    }
+  }
+
   function handleSurfacePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     setContextMenu(null);
     setFloatingPopover(null);
@@ -4266,6 +4450,10 @@ export default function CanvasWorkspace({
       height: rect.height,
     };
     const activeCam = cameraRef.current;
+    if (e.pointerType === "touch" && pinchGestureRef.current) {
+      return;
+    }
+
     const world = screenToWorld(
       e.clientX,
       e.clientY,
@@ -4278,11 +4466,12 @@ export default function CanvasWorkspace({
       y: Math.round(world.y),
     };
 
-    // Middle mouse, Spacebar, Hand tool, or Viewer mode -> Pan camera
+    // Middle mouse, Spacebar, Hand tool, 1-finger touch in Select mode, or Viewer mode -> Pan camera
     if (
       e.button === 1 ||
       spacePressed ||
       activeTool === "hand" ||
+      (e.pointerType === "touch" && activeTool === "select") ||
       (!canEdit && activeTool !== "comment")
     ) {
       setFollowingClientId(null);
@@ -4301,6 +4490,40 @@ export default function CanvasWorkspace({
     if (activeTool === "comment" && canComment) {
       void handleCreateCommentPin(world.x, world.y);
       setActiveTool(canEdit ? "select" : "hand");
+      return;
+    }
+
+    // Multiplayer Ephemeral Laser Pointer Tool (works for editors & viewers, zero DB writes!)
+    if (activeTool === "laser") {
+      e.preventDefault();
+      const strokeId = `${persona.clientId}-${Date.now()}`;
+      const px = Math.round(world.x * 10) / 10;
+      const py = Math.round(world.y * 10) / 10;
+      const nowTs = Date.now();
+      setLaserStrokes((prev) => [
+        ...prev.filter((s) => s.points.some((p) => nowTs - p.t < LASER_TTL_MS)),
+        {
+          id: strokeId,
+          clientId: persona.clientId,
+          authorName: persona.name,
+          color: "#ff3b30",
+          points: [{ x: px, y: py, t: nowTs }],
+        },
+      ]);
+      sendRealtimeBroadcast("laser_trail", {
+        clientId: persona.clientId,
+        authorName: persona.name,
+        strokeId,
+        color: "#ff3b30",
+        points: [[px, py]],
+      });
+      interactionRef.current = {
+        kind: "draw_laser",
+        strokeId,
+        pendingBatch: [],
+        lastBroadcastAt: nowTs,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       return;
     }
 
@@ -4635,6 +4858,9 @@ export default function CanvasWorkspace({
     if (activeTool === "stamp" && canEdit) {
       return; // Allow stamping sticker directly onto any sticky, card, or frame!
     }
+    if (activeTool === "laser") {
+      return; // Allow drawing ephemeral laser trails directly over any widget or frame!
+    }
 
     e.stopPropagation();
 
@@ -4829,6 +5055,54 @@ export default function CanvasWorkspace({
   function handleSurfacePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     lastMouseScreenRef.current = { x: e.clientX, y: e.clientY };
     const rect = viewportRectRef.current;
+
+    if (
+      e.pointerType === "touch" &&
+      activeTouchPointersRef.current.has(e.pointerId)
+    ) {
+      activeTouchPointersRef.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+      });
+      if (
+        activeTouchPointersRef.current.size >= 2 &&
+        pinchGestureRef.current
+      ) {
+        const pinch = pinchGestureRef.current;
+        const pts = Array.from(activeTouchPointersRef.current.values());
+        const curDist = Math.max(
+          20,
+          Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        );
+        const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+        const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+        const nextZoom = Math.max(
+          0.15,
+          Math.min(3.5, pinch.startCam.zoom * (curDist / pinch.startDist))
+        );
+        const worldMidX =
+          (pinch.startMidX - pinch.startCam.x) / pinch.startCam.zoom;
+        const worldMidY =
+          (pinch.startMidY - pinch.startCam.y) / pinch.startCam.zoom;
+        const nextCam: Camera = {
+          zoom: nextZoom,
+          x: midX - worldMidX * nextZoom,
+          y: midY - worldMidY * nextZoom,
+        };
+        pendingCameraRef.current = nextCam;
+        cameraRef.current = nextCam;
+        if (panRafRef.current === null) {
+          panRafRef.current = window.requestAnimationFrame(() => {
+            panRafRef.current = null;
+            if (pendingCameraRef.current) {
+              applyCameraImperatively(pendingCameraRef.current);
+            }
+          });
+        }
+        return;
+      }
+    }
+
     const cam = cameraRef.current;
     const world = screenToWorld(
       e.clientX,
@@ -5073,6 +5347,36 @@ export default function CanvasWorkspace({
       return;
     }
 
+    if (inter.kind === "draw_laser") {
+      const px = Math.round(world.x * 10) / 10;
+      const py = Math.round(world.y * 10) / 10;
+      const nowTs = Date.now();
+      setLaserStrokes((prev) =>
+        prev.map((s) => {
+          if (s.id !== inter.strokeId) return s;
+          const last = s.points[s.points.length - 1];
+          if (last && Math.hypot(px - last.x, py - last.y) < 2) return s;
+          return {
+            ...s,
+            points: [...s.points, { x: px, y: py, t: nowTs }],
+          };
+        })
+      );
+      inter.pendingBatch.push([px, py]);
+      if (nowTs - inter.lastBroadcastAt >= 36 && inter.pendingBatch.length > 0) {
+        sendRealtimeBroadcast("laser_trail", {
+          clientId: persona.clientId,
+          authorName: persona.name,
+          strokeId: inter.strokeId,
+          color: "#ff3b30",
+          points: inter.pendingBatch,
+        });
+        inter.pendingBatch = [];
+        inter.lastBroadcastAt = nowTs;
+      }
+      return;
+    }
+
     if (inter.kind === "draw_frame_flow") {
       const allNow = widgetsRef.current;
       const sourceWidget = allNow.find((w) => w.id === inter.fromFrameId);
@@ -5117,6 +5421,23 @@ export default function CanvasWorkspace({
   }
 
   function handleSurfacePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === "touch") {
+      activeTouchPointersRef.current.delete(e.pointerId);
+      if (pinchGestureRef.current) {
+        if (activeTouchPointersRef.current.size < 2) {
+          pinchGestureRef.current = null;
+          if (panRafRef.current !== null) {
+            window.cancelAnimationFrame(panRafRef.current);
+            panRafRef.current = null;
+          }
+          applyCameraImperatively(cameraRef.current);
+          setCamera(cameraRef.current);
+          pendingCameraRef.current = null;
+        }
+        return;
+      }
+    }
+
     const inter = interactionRef.current;
     interactionRef.current = null;
     if (smartGuides.length > 0) {
@@ -5134,6 +5455,17 @@ export default function CanvasWorkspace({
       if (panRafRef.current !== null) {
         window.cancelAnimationFrame(panRafRef.current);
         panRafRef.current = null;
+      }
+      if (
+        e.pointerType === "touch" &&
+        activeTool === "select" &&
+        Math.hypot(
+          e.clientX - inter.startScreenX,
+          e.clientY - inter.startScreenY
+        ) < 6 &&
+        selectedIds.length > 0
+      ) {
+        setSelectedIds([]);
       }
       applyCameraImperatively(cameraRef.current);
       setCamera(cameraRef.current);
@@ -5153,6 +5485,19 @@ export default function CanvasWorkspace({
         setSelectedIds(hits);
       }
       setLassoRect(null);
+      return;
+    }
+
+    if (inter.kind === "draw_laser") {
+      if (inter.pendingBatch.length > 0) {
+        sendRealtimeBroadcast("laser_trail", {
+          clientId: persona.clientId,
+          authorName: persona.name,
+          strokeId: inter.strokeId,
+          color: "#ff3b30",
+          points: inter.pendingBatch,
+        });
+      }
       return;
     }
 
@@ -6260,58 +6605,91 @@ export default function CanvasWorkspace({
     }
   }
 
-  async function handleRunFlowNode(flowWidget: CanvasWidget) {
+  async function handleRunFlowNode(
+    flowWidget: CanvasWidget,
+    runPipeline = true
+  ) {
     if (!canEdit) return;
     const before = widgetsRef.current;
-    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
-    const { updatedFlow, generatedArtifact } = runFlowNodeSynthesis(
-      flowWidget,
-      before,
-      {
+    const chain = runPipeline
+      ? resolveDownstreamFlowChain(flowWidget.id, before)
+      : [flowWidget];
+
+    if (chain.length === 0) return;
+
+    let working = before;
+    const allUpsertedMap = new Map<string, CanvasWidget>();
+    let lastOutputId: string | null = null;
+
+    for (let i = 0; i < chain.length; i++) {
+      const targetId = chain[i].id;
+      const liveFlow = working.find((w) => w.id === targetId);
+      if (!liveFlow || liveFlow.type !== "flow") continue;
+
+      // Mark node as running & move AI cursor to this Flow step
+      const runningNode: CanvasWidget = {
+        ...liveFlow,
+        style: {
+          ...liveFlow.style,
+          flowData: {
+            targetFormat: liveFlow.style.flowData?.targetFormat ?? "table",
+            prompt:
+              liveFlow.style.flowData?.prompt ??
+              "Synthesize upstream canvas context",
+            ...liveFlow.style.flowData,
+            status: "running",
+          },
+        },
+      };
+      working = working.map((w) => (w.id === runningNode.id ? runningNode : w));
+      widgetsRef.current = working;
+      setWidgets(working);
+      broadcastWidgetsUpsert([runningNode]);
+      setAiCursor({
+        x: runningNode.x + runningNode.width / 2,
+        y: runningNode.y + runningNode.height / 2,
+        status: "building",
+        label:
+          chain.length > 1
+            ? `Running Flow (${i + 1}/${chain.length}): ${runningNode.content}`
+            : `Running ${runningNode.content}`,
+      });
+
+      const stepResult = await executeSingleFlowStep(runningNode, working, {
         boardId: board.id,
-        originX: flowWidget.x,
-        originY: flowWidget.y + flowWidget.height + 44,
-        baseZ,
         userId: persona.userId,
         authorName: persona.name,
+      });
+
+      working = stepResult.nextWidgets;
+      widgetsRef.current = working;
+      setWidgets(working);
+      lastOutputId = stepResult.outputWidget.id;
+
+      for (const up of stepResult.upsertedWidgets) {
+        allUpsertedMap.set(up.id, up);
       }
+      broadcastWidgetsUpsert(stepResult.upsertedWidgets, true);
+    }
+
+    setAiCursor(null);
+    if (lastOutputId) {
+      setSelectedIds([lastOutputId]);
+    }
+    pushHistory(
+      chain.length > 1 ? `Run AI Flow Pipeline (${chain.length} steps)` : "Run AI Flow",
+      before,
+      working
     );
-
-    const linkConnector: CanvasWidget = {
-      id: generateUuid(),
-      board_id: board.id,
-      parent_frame_id: null,
-      type: "connector",
-      x: flowWidget.x + flowWidget.width / 2,
-      y: flowWidget.y + flowWidget.height,
-      width: 20,
-      height: 44,
-      rotation: 0,
-      z_index: baseZ + 2,
-      content: "Output",
-      style: {
-        fromId: flowWidget.id,
-        toId: generatedArtifact.id,
-        stroke: "#9333ea",
-        strokeWidth: 2.5,
-        routing: "curved",
-        endArrow: true,
-      },
-      is_locked: false,
-      created_by: persona.userId,
-      author_name: persona.name,
-    };
-
-    const after = before
-      .map((w) => (w.id === flowWidget.id ? updatedFlow : w))
-      .concat([generatedArtifact, linkConnector]);
-
-    setWidgets(after);
-    setSelectedIds([generatedArtifact.id]);
-    pushHistory("Run Flow", before, after);
-    const toSync = [updatedFlow, generatedArtifact, linkConnector];
-    broadcastWidgetsUpsert(toSync, true);
-    await persistWidgetsUpsert(toSync);
+    const finalSync = Array.from(allUpsertedMap.values());
+    if (finalSync.length > 0) {
+      await persistWidgetsUpsert(finalSync);
+    }
+    showClipboardFeedback(
+      chain.length > 1
+        ? `Executed ${chain.length}-step AI Flow pipeline ✓`
+        : "AI Flow step executed ✓"
+    );
   }
 
   async function handleStartTalktrackRecording() {
@@ -7576,15 +7954,20 @@ export default function CanvasWorkspace({
           1. TOP MIRO CHROME BAR (Board Bar Left + Collaboration Bar Right)
          ======================================================================== */}
       {!embedViewOnly && (
-        <header className="absolute top-3 left-3 right-3 z-30 pointer-events-none flex items-center justify-between gap-3">
+        <header className="absolute top-2 sm:top-3 left-2 sm:left-3 right-2 sm:right-3 z-30 pointer-events-none flex items-center justify-between gap-1.5 sm:gap-3">
           {/* Top-Left Miro Board Bar */}
-          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2.5 flex items-center gap-1.5">
+          <div className="pointer-events-auto miro-island rounded-[10px] h-10 sm:h-11 px-1.5 sm:px-2.5 flex items-center gap-1 sm:gap-1.5 min-w-0 shrink">
             <Link
               href={persona.isVisitor ? "/" : "/dashboard"}
-              title="Kembali ke Dashboard"
-              className="px-1.5 py-1 rounded-[7px] hover:bg-[#f2f2f3] transition flex items-center"
+              title="Back to Dashboard"
+              className="px-1 sm:px-1.5 py-1 rounded-[7px] hover:bg-[#f2f2f3] transition flex items-center shrink-0"
             >
-              <MiroBrandLogo size="sm" showWordmark />
+              <span className="sm:hidden flex items-center">
+                <MiroBrandLogo size="sm" showWordmark={false} />
+              </span>
+              <span className="hidden sm:flex items-center">
+                <MiroBrandLogo size="sm" showWordmark />
+              </span>
             </Link>
 
             {!persona.isVisitor && siblingBoards.length > 0 && (
@@ -7652,7 +8035,7 @@ export default function CanvasWorkspace({
                 onClick={() => {
                   if (canEdit || isOwnerOrAdmin) setEditingTitle(true);
                 }}
-                className="px-2 py-1 rounded-[6px] hover:bg-[#f2f2f3] text-[14px] font-semibold text-[#1c1c1e] truncate max-w-[180px] sm:max-w-[240px] cursor-pointer"
+                className="px-1.5 sm:px-2 py-1 rounded-[6px] hover:bg-[#f2f2f3] text-[13px] sm:text-[14px] font-semibold text-[#1c1c1e] truncate max-w-[84px] min-[380px]:max-w-[120px] sm:max-w-[240px] cursor-pointer"
               >
                 {board.title}
               </button>
@@ -7669,7 +8052,7 @@ export default function CanvasWorkspace({
 
             {/* Board Grid Settings Popover */}
             {canEdit && (
-              <div className="relative flex items-center shrink-0">
+              <div className="relative hidden sm:flex items-center shrink-0">
                 <button
                   type="button"
                   title="Pengaturan Grid Board"
@@ -7788,7 +8171,7 @@ export default function CanvasWorkspace({
           </div>
 
           {/* Top-Right Miro Collaboration & Facilitation Bar */}
-          <div className="pointer-events-auto miro-island rounded-[10px] h-11 px-2 flex items-center gap-0.5 whitespace-nowrap shrink-0">
+          <div className="pointer-events-auto miro-island rounded-[10px] h-10 sm:h-11 px-1.5 sm:px-2 flex items-center gap-0.5 whitespace-nowrap shrink-0">
             {/* Zone 1: Facilitation & Board Utility Icons (Uniform 32x32 buttons) */}
             <button
               type="button"
@@ -7799,7 +8182,13 @@ export default function CanvasWorkspace({
               <Search className="w-[17px] h-[17px]" />
             </button>
 
-            <div className="relative flex items-center shrink-0">
+            <div
+              className={`relative ${
+                timerRemainingSec !== null && timerRemainingSec > 0
+                  ? "flex"
+                  : "hidden md:flex"
+              } items-center shrink-0`}
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -7861,9 +8250,9 @@ export default function CanvasWorkspace({
                 title="Private Mode (Sembunyikan isi sticky note rekan lain)"
                 className={`h-8 ${
                   board.private_mode_active
-                    ? "px-2 bg-[#4262ff] text-white"
-                    : "w-8 justify-center text-[#1c1c1e] hover:bg-[#f2f2f3]"
-                } rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-medium transition cursor-pointer shrink-0`}
+                    ? "px-2 bg-[#4262ff] text-white inline-flex"
+                    : "w-8 justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] hidden md:inline-flex"
+                } rounded-[7px] items-center gap-1.5 text-[12px] font-medium transition cursor-pointer shrink-0`}
               >
                 {board.private_mode_active ? (
                   <EyeOff className="w-[17px] h-[17px] shrink-0" />
@@ -7882,7 +8271,9 @@ export default function CanvasWorkspace({
                 type="button"
                 onClick={() => void handleStartTalktrackRecording()}
                 title="Record Talktrack Walkthrough"
-                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer shrink-0 ${
+                className={`w-8 h-8 rounded-[7px] ${
+                  isRecordingTalktrack ? "flex" : "hidden md:flex"
+                } items-center justify-center transition cursor-pointer shrink-0 ${
                   isRecordingTalktrack
                     ? "bg-rose-100 text-rose-600"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -7898,7 +8289,7 @@ export default function CanvasWorkspace({
                 type="button"
                 onClick={() => setShowVersionHistoryModal(true)}
                 title="Board Version History & Snapshot Restore"
-                className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
+                className="hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
               >
                 <History className="w-[17px] h-[17px]" />
               </button>
@@ -7980,6 +8371,36 @@ export default function CanvasWorkspace({
                     )}
                     <button
                       type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        if (frames.length === 0) {
+                          showClipboardFeedback(
+                            "Add a frame (F) first to start presenting"
+                          );
+                          return;
+                        }
+                        handleStartPresentation();
+                      }}
+                      className="sm:hidden w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] font-medium text-[#1c1c1e] cursor-pointer"
+                    >
+                      <Presentation className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                      <span>Present slides</span>
+                    </button>
+                    {!persona.isVisitor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowExportMenu(false);
+                          setShowVersionHistoryModal(true);
+                        }}
+                        className="sm:hidden w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                      >
+                        <History className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                        <span>Version history</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
                       onClick={() => void handleExportPdf()}
                       className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
                     >
@@ -8035,6 +8456,45 @@ export default function CanvasWorkspace({
                         >
                           <Upload className="w-3.5 h-3.5 text-[#555861]" />
                           <span>Import JSON</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExportMenu(false);
+                            setGithubSyncTargetWidget(null);
+                            setShowGitHubSyncModal(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                        >
+                          <GitHubMark className="w-3.5 h-3.5 text-[#1c1c1e]" />
+                          <span>Sync GitHub Issues &amp; PRs</span>
+                        </button>
+                      </div>
+                    )}
+                    {!persona.isVisitor && (
+                      <div className="pt-1 mt-1 border-t border-[#ecece9]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExportMenu(false);
+                            setShowMcpModal(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#eef2ff] text-[#1c1c1e] font-medium cursor-pointer"
+                        >
+                          <AntigravityMark className="w-3.5 h-3.5 shrink-0" />
+                          <span>MCP &amp; Agents (Antigravity)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExportMenu(false);
+                            setPrototypeTargetId(selectedIds[0] ?? null);
+                            setShowPrototypePlayer(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] hover:bg-[#f3f3f1] text-[#1c1c1e] cursor-pointer"
+                        >
+                          <Smartphone className="w-3.5 h-3.5 text-[#555861] shrink-0" />
+                          <span>Prototype Device Player</span>
                         </button>
                       </div>
                     )}
@@ -8103,8 +8563,20 @@ export default function CanvasWorkspace({
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
 
-            {/* Zone 3: Primary Board Actions (Sidekick, Present, Share) */}
+            {/* Zone 3: Primary Board Actions (MCP, Sidekick, Present, Share) */}
             <div className="flex items-center gap-1 shrink-0">
+              {!persona.isVisitor && (
+                <button
+                  type="button"
+                  onClick={() => setShowMcpModal(true)}
+                  title="Connect Antigravity & AI Agents via MCP"
+                  className="hidden sm:inline-flex h-8 px-2 rounded-[7px] text-[12px] font-medium items-center gap-1.5 text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+                >
+                  <AntigravityMark className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">MCP</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowSidekickPanel((o) => !o)}
@@ -8131,7 +8603,7 @@ export default function CanvasWorkspace({
                   handleStartPresentation();
                 }}
                 title="Present slides"
-                className="h-8 px-2.5 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer"
+                className="hidden sm:inline-flex h-8 px-2.5 rounded-[7px] bg-[#f2f2f3] hover:bg-[#e6e6e9] text-[#1c1c1e] text-[12.5px] font-medium items-center gap-1.5 transition cursor-pointer"
               >
                 <Presentation className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden md:inline">Present</span>
@@ -8140,10 +8612,10 @@ export default function CanvasWorkspace({
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
-                className="relative h-8 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                className="relative h-8 px-2.5 sm:px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12px] sm:text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Share</span>
+                <span className="hidden min-[380px]:inline">Share</span>
                 {isOwnerOrAdmin && pendingRequestCount > 0 && (
                   <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#ffd02f] text-[#050038] text-[10px] font-black">
                     {pendingRequestCount}
@@ -8243,7 +8715,7 @@ export default function CanvasWorkspace({
           2. IN-BOARD CONTEXTUAL SPACE SIDEBAR (Miro Space Switcher Flow)
          ======================================================================== */}
       {showSpaceSidebar && !embedViewOnly && (
-        <aside className="absolute left-3 top-18 bottom-16 w-60 z-30 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl flex flex-col overflow-hidden">
+        <aside className="absolute left-2 sm:left-3 top-14 sm:top-18 bottom-14 sm:bottom-16 w-[min(256px,calc(100vw-16px))] z-40 sm:z-30 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl flex flex-col overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
             <span className="text-xs font-bold text-slate-800 truncate">
               {currentSpace
@@ -8321,34 +8793,55 @@ export default function CanvasWorkspace({
          ======================================================================== */}
       {!embedViewOnly && presentingIndex === null && (
         <div
-          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-start gap-2 transition-all ${
+          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-start gap-1.5 sm:gap-2 transition-all ${
             showLayersPanel
-              ? "left-74"
+              ? "left-2 md:left-74"
               : showSpaceSidebar
-                ? "left-66"
-                : "left-3"
+                ? "left-2 md:left-66"
+                : "left-2 sm:left-3"
           }`}
         >
-          <div className="w-[46px] miro-island rounded-[12px] p-[4px] flex flex-col items-center gap-[2px]">
+          <div className="w-[42px] sm:w-[46px] miro-island rounded-[12px] p-[3px] sm:p-[4px] flex flex-col items-center gap-[2px]">
             {canEdit ? (
-              <ToolButton
-                active={activeTool === "select" && !showFormatsMenu}
-                onClick={() => {
-                  setShowFormatsMenu(false);
-                  setActiveTool("select");
-                }}
-                label="Select (V) • Tahan Space untuk geser layar"
-              >
-                <MousePointer2 className="w-[18px] h-[18px]" />
-              </ToolButton>
+              <>
+                <ToolButton
+                  active={activeTool === "select" && !showFormatsMenu}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setActiveTool("select");
+                  }}
+                  label="Select (V) • Hold Space to pan"
+                >
+                  <MousePointer2 className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={activeTool === "hand" && !showFormatsMenu}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setActiveTool("hand");
+                  }}
+                  label="Pan / Hand (H)"
+                >
+                  <Hand className="w-[18px] h-[18px]" />
+                </ToolButton>
+              </>
             ) : (
-              <ToolButton
-                active={activeTool === "hand"}
-                onClick={() => setActiveTool("hand")}
-                label="Pan / Hand (H / Space)"
-              >
-                <Hand className="w-[18px] h-[18px]" />
-              </ToolButton>
+              <>
+                <ToolButton
+                  active={activeTool === "hand"}
+                  onClick={() => setActiveTool("hand")}
+                  label="Pan / Hand (H / Space)"
+                >
+                  <Hand className="w-[18px] h-[18px]" />
+                </ToolButton>
+                <ToolButton
+                  active={activeTool === "laser"}
+                  onClick={() => setActiveTool("laser")}
+                  label="Laser Pointer (L)"
+                >
+                  <LaserPointerIcon className="w-[18px] h-[18px]" />
+                </ToolButton>
+              </>
             )}
 
             {/* AI Sidekick Button in Left Creation Dock */}
@@ -8379,16 +8872,18 @@ export default function CanvasWorkspace({
             )}
 
             {canEdit && (
-              <ToolButton
-                active={showTemplatesDrawer}
-                onClick={() => {
-                  setShowFormatsMenu(false);
-                  setShowTemplatesDrawer((o) => !o);
-                }}
-                label="Templates"
-              >
-                <LayoutTemplate className="w-[18px] h-[18px]" />
-              </ToolButton>
+              <div className="hidden sm:flex">
+                <ToolButton
+                  active={showTemplatesDrawer}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer((o) => !o);
+                  }}
+                  label="Templates"
+                >
+                  <LayoutTemplate className="w-[18px] h-[18px]" />
+                </ToolButton>
+              </div>
             )}
 
             {canEdit && (
@@ -8617,6 +9112,18 @@ export default function CanvasWorkspace({
                 </div>
 
                 <ToolButton
+                  active={activeTool === "laser"}
+                  onClick={() => {
+                    setShowFormatsMenu(false);
+                    setShowTemplatesDrawer(false);
+                    setActiveTool("laser");
+                  }}
+                  label="Laser Pointer (L)"
+                >
+                  <LaserPointerIcon className="w-[18px] h-[18px]" />
+                </ToolButton>
+
+                <ToolButton
                   active={activeTool === "frame"}
                   onClick={() => {
                     setShowFormatsMenu(false);
@@ -8645,13 +9152,15 @@ export default function CanvasWorkspace({
                   <Stamp className="w-[18px] h-[18px]" />
                 </ToolButton>
 
-                <ToolButton
-                  active={false}
-                  onClick={() => void handleInsertFormatPreset("engage", "default")}
-                  label="Engage Voting Poll"
-                >
-                  <SmilePlus className="w-[18px] h-[18px]" />
-                </ToolButton>
+                <div className="hidden sm:flex">
+                  <ToolButton
+                    active={false}
+                    onClick={() => void handleInsertFormatPreset("engage", "default")}
+                    label="Engage Voting Poll"
+                  >
+                    <SmilePlus className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                </div>
               </>
             )}
 
@@ -8679,29 +9188,31 @@ export default function CanvasWorkspace({
                 >
                   <ImagePlus className="w-[18px] h-[18px]" />
                 </ToolButton>
-                <ToolButton
-                  active={false}
-                  onClick={() =>
-                    void handleInsertFormatPreset("prototype", "mobile_app")
-                  }
-                  label="Prototype"
-                >
-                  <Smartphone className="w-[18px] h-[18px]" />
-                </ToolButton>
-                <ToolButton
-                  active={false}
-                  onClick={() => void handleCreateMindMap()}
-                  label="Mind Map (Tab: Sub-cabang • Enter: Sejajar)"
-                >
-                  <Network className="w-[18px] h-[18px]" />
-                </ToolButton>
-                <ToolButton
-                  active={showEmbedModal}
-                  onClick={() => setShowEmbedModal(true)}
-                  label="Embed YouTube, Figma, Loom, Google Maps & Upload PDF"
-                >
-                  <Code2 className="w-[18px] h-[18px]" />
-                </ToolButton>
+                <div className="hidden sm:flex flex-col items-center gap-[2px]">
+                  <ToolButton
+                    active={false}
+                    onClick={() =>
+                      void handleInsertFormatPreset("prototype", "mobile_app")
+                    }
+                    label="Prototype"
+                  >
+                    <Smartphone className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                  <ToolButton
+                    active={false}
+                    onClick={() => void handleCreateMindMap()}
+                    label="Mind Map"
+                  >
+                    <Network className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                  <ToolButton
+                    active={showEmbedModal}
+                    onClick={() => setShowEmbedModal(true)}
+                    label="Embed URL or PDF"
+                  >
+                    <Code2 className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                </div>
                 <ToolButton
                   active={showFormatsMenu}
                   onClick={() => {
@@ -8718,7 +9229,7 @@ export default function CanvasWorkspace({
 
           {/* Separate Vertical Undo / Redo Pill (Exact Miro Bottom-Left Dock) */}
           {canEdit && (
-            <div className="w-[46px] miro-island rounded-[12px] p-[4px] flex flex-col items-center gap-[2px]">
+            <div className="w-[42px] sm:w-[46px] miro-island rounded-[12px] p-[3px] sm:p-[4px] flex flex-col items-center gap-[2px]">
               <button
                 type="button"
                 disabled={undoStack.length === 0}
@@ -9007,7 +9518,7 @@ export default function CanvasWorkspace({
               exit={{ opacity: 0, y: -6, scale: 0.97 }}
               transition={{ type: "spring", stiffness: 500, damping: 32 }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-16 left-1/2 -translate-x-1/2 z-30 miro-popover rounded-[11px] px-1.5 py-1 flex items-center gap-1 text-xs"
+              className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-16px)] miro-popover rounded-[11px] px-1.5 py-1 flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 text-xs"
             >
               {/* 1. Single Color Swatch Button + Custom Color Picker Popover */}
               {colorChannels.length > 0 && (
@@ -9301,16 +9812,25 @@ export default function CanvasWorkspace({
                   </div>
                 )}
 
-              {/* 5. Multi-Select Icon-Only Align, Tidy Up & Group */}
+              {/* 5. Multi-Select Smart Tidy Up, Auto-Layout, Align & Group */}
               {selectedIds.length >= 2 && (
                 <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
                   <button
                     type="button"
-                    onClick={() => handleMultiAlign("tidy-grid")}
-                    title="Tidy Up Grid"
-                    className="w-7 h-7 rounded-[7px] hover:bg-emerald-50 text-emerald-700 flex items-center justify-center cursor-pointer"
+                    onClick={() => handleMultiAlign("tidy-smart")}
+                    title="Smart Tidy Up (Auto-detects Flowchart Tree vs Grid)"
+                    className="h-7 px-2 rounded-[7px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Tidy up</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMultiAlign("tidy-flow")}
+                    title="Auto-Layout Connected Flowchart / Tree"
+                    className="w-7 h-7 rounded-[7px] hover:bg-violet-50 text-violet-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <Workflow className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
@@ -9672,6 +10192,18 @@ export default function CanvasWorkspace({
 
                   <button
                     type="button"
+                    onClick={() => {
+                      setPrototypeTargetId(primarySelected.id);
+                      setShowPrototypePlayer(true);
+                    }}
+                    title="Preview in Interactive Prototype Device Player"
+                    className="w-7 h-7 rounded-[7px] hover:bg-violet-50 text-violet-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() =>
                       void handleExportSingleFrame(primarySelected, "pdf")
                     }
@@ -9729,8 +10261,8 @@ export default function CanvasWorkspace({
                       onClick={() => handleConvertTableKanban(primarySelected)}
                       title={
                         primarySelected.type === "table"
-                          ? "Konversi Table menjadi Kanban Board"
-                          : "Konversi Kanban Board menjadi Table"
+                          ? "Convert Table to Kanban Board"
+                          : "Convert Kanban Board to Table"
                       }
                       className="w-7 h-7 rounded-[7px] hover:bg-sky-50 text-sky-700 flex items-center justify-center cursor-pointer"
                     >
@@ -9739,6 +10271,23 @@ export default function CanvasWorkspace({
                       ) : (
                         <Table2 className="w-3.5 h-3.5" />
                       )}
+                    </button>
+                  )}
+                  {!primarySelected.is_locked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGithubSyncTargetWidget(primarySelected);
+                        setShowGitHubSyncModal(true);
+                      }}
+                      title={
+                        primarySelected.style.githubRepo
+                          ? `Re-sync GitHub (${primarySelected.style.githubRepo})`
+                          : "Sync with GitHub Issues & Pull Requests"
+                      }
+                      className="w-7 h-7 rounded-[7px] hover:bg-slate-100 text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+                    >
+                      <GitHubMark className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </>
@@ -9884,9 +10433,13 @@ export default function CanvasWorkspace({
          ======================================================================== */}
       <div
         ref={viewportRef}
+        onPointerDownCapture={handleViewportTouchCaptureDown}
+        onPointerUpCapture={handleViewportTouchCaptureUp}
+        onPointerCancelCapture={handleViewportTouchCaptureUp}
         onPointerDown={handleSurfacePointerDown}
         onPointerMove={handleSurfacePointerMove}
         onPointerUp={handleSurfacePointerUp}
+        onPointerCancel={handleSurfacePointerUp}
         onContextMenu={(e) => handleOpenContextMenu(e)}
         onDragOver={handleCanvasDragOver}
         onDragLeave={handleCanvasDragLeave}
@@ -10749,14 +11302,22 @@ export default function CanvasWorkspace({
                   isPlayingTalktrack={playingTalktrackId === w.id}
                   onPointerDownHeader={handleWidgetPointerDown}
                   onUpdateWidget={handleInlineFormatPatch}
-                  onRunFlowNode={(fw) => void handleRunFlowNode(fw)}
+                  onRunFlowNode={(fw, runPipeline) =>
+                    void handleRunFlowNode(fw, runPipeline ?? true)
+                  }
                   onTogglePlayTalktrack={handleTogglePlayTalktrack}
+                  onOpenPrototypePlayer={(pw) => {
+                    setPrototypeTargetId(pw.id);
+                    setShowPrototypePlayer(true);
+                  }}
                   onOpenDiagramFocus={(dId, launchMode) => {
                     setSelectedIds([dId]);
                     setEditingWidgetId(null);
                     setContextMenu(null);
                     setFloatingPopover(null);
-                    if (launchMode === "ai" || launchMode === "connect_ai") {
+                    if (launchMode === "connect_ai") {
+                      setShowMcpModal(true);
+                    } else if (launchMode === "ai") {
                       setFocusedDiagram({ widgetId: dId, mode: launchMode });
                       setShowSidekickPanel(true);
                       setSidekickExpandTick((t) => t + 1);
@@ -11263,6 +11824,12 @@ export default function CanvasWorkspace({
               })()}
           </svg>
 
+          {/* EPHEMERAL MULTIPLAYER LASER POINTER TRAILS */}
+          <LaserTrailsOverlay
+            strokes={laserStrokes}
+            onPruneExpired={handlePruneLaserStrokes}
+          />
+
           {/* INTERACTIVE PROTOTYPE HOTSPOT HANDLE ON SELECTED CHILD WIDGET */}
           {canEdit &&
             !embedViewOnly &&
@@ -11573,10 +12140,10 @@ export default function CanvasWorkspace({
       {/* ========================================================================
           6. BOTTOM-RIGHT NAVIGATION HUD: FRAMES, COMMENTS, MINIMAP & ZOOM
          ======================================================================== */}
-      <div className="absolute right-3 bottom-3 z-30 flex flex-col items-end gap-2">
+      <div className="absolute right-2 bottom-2 sm:right-3 sm:bottom-3 z-30 flex flex-col items-end gap-2">
         {/* Frames Quick-Jump Drawer */}
         {showFramesPanel && (
-          <div className="w-72 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
+          <div className="w-[min(288px,calc(100vw-16px))] rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
             <div className="flex items-center justify-between gap-1">
               <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5">
                 <span>Frames ({frames.length})</span>
@@ -11684,7 +12251,7 @@ export default function CanvasWorkspace({
 
         {/* Comments List Drawer */}
         {showCommentsPanel && (
-          <div className="w-64 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
+          <div className="w-[min(256px,calc(100vw-16px))] rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800">
                 Open Comments ({rootComments.length})
@@ -11733,31 +12300,34 @@ export default function CanvasWorkspace({
           </div>
         )}
 
-        {/* Interactive Minimap (Toggled from Miro Bottom-Right Overview Bar) */}
-        {!embedViewOnly && showMinimap && widgets.length > 0 && (
-          <Minimap
-            widgets={widgets}
-            camera={camera}
-            viewportSize={viewportSize}
-            onJump={(worldX, worldY) =>
-              setCamera((prev) => ({
-                ...prev,
-                x: viewportSize.width / 2 - worldX * prev.zoom,
-                y: viewportSize.height / 2 - worldY * prev.zoom,
-              }))
-            }
-          />
-        )}
+        {/* Interactive Minimap & Live Collaborator Radar (Toggled from Miro Bottom-Right Overview Bar) */}
+        {!embedViewOnly &&
+          showMinimap &&
+          (widgets.length > 0 || peerList.length > 0) && (
+            <Minimap
+              widgets={widgets}
+              peers={peerList}
+              camera={camera}
+              viewportSize={viewportSize}
+              onJump={(worldX, worldY) =>
+                setCamera((prev) => ({
+                  ...prev,
+                  x: viewportSize.width / 2 - worldX * prev.zoom,
+                  y: viewportSize.height / 2 - worldY * prev.zoom,
+                }))
+              }
+            />
+          )}
 
         {/* Bottom-Right Miro Zoom & Overview Island */}
-        <div className="miro-island rounded-[10px] h-10 px-1.5 flex items-center gap-0.5 text-xs">
+        <div className="miro-island rounded-[10px] h-9 sm:h-10 px-1 sm:px-1.5 flex items-center gap-0.5 text-xs">
           {!embedViewOnly && (
             <>
               <button
                 type="button"
                 onClick={() => setShowMinimap((o) => !o)}
                 title="Board overview / Minimap"
-                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                className={`hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center transition cursor-pointer ${
                   showMinimap
                     ? "bg-[#e8ecff] text-[#4262ff]"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -11772,26 +12342,28 @@ export default function CanvasWorkspace({
                   setShowLayersPanel((o) => !o);
                 }}
                 title="Figma Layers Panel (Alt+1)"
-                className={`h-8 px-2.5 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                className={`h-8 px-2 sm:px-2.5 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
                   showLayersPanel
                     ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>Layers</span>
+                <span className="hidden md:inline">Layers</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowFramesPanel((o) => !o)}
                 title="Frames & Slides"
-                className={`h-8 px-2.5 rounded-[7px] font-medium transition cursor-pointer ${
+                className={`h-8 px-2 sm:px-2.5 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
                   showFramesPanel
                     ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
                 }`}
               >
-                Frames ({frames.length})
+                <FrameIcon className="w-3.5 h-3.5 sm:hidden" />
+                <span className="hidden sm:inline">Frames ({frames.length})</span>
+                <span className="sm:hidden">{frames.length}</span>
               </button>
               <button
                 type="button"
@@ -11806,7 +12378,7 @@ export default function CanvasWorkspace({
                 <MessageCircleMore className="w-4 h-4" />
                 <span>{rootComments.length}</span>
               </button>
-              <div className="h-4 w-px bg-[#e6e6e6] mx-1" />
+              <div className="h-4 w-px bg-[#e6e6e6] mx-0.5 sm:mx-1" />
             </>
           )}
 
@@ -11816,7 +12388,7 @@ export default function CanvasWorkspace({
               setCamera((c) => ({ ...c, zoom: Math.max(0.15, c.zoom / 1.2) }))
             }
             title="Zoom out"
-            className="w-8 h-8 rounded-[7px] flex items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+            className="hidden min-[400px]:flex w-8 h-8 rounded-[7px] items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -11824,7 +12396,7 @@ export default function CanvasWorkspace({
             type="button"
             onClick={() => setCamera((c) => ({ ...c, zoom: 1 }))}
             title="Reset Zoom 100%"
-            className="h-8 px-2 rounded-[7px] hover:bg-[#f2f2f3] font-semibold text-[12px] text-[#1c1c1e] min-w-[48px] text-center cursor-pointer"
+            className="h-8 px-1.5 sm:px-2 rounded-[7px] hover:bg-[#f2f2f3] font-semibold text-[11.5px] sm:text-[12px] text-[#1c1c1e] min-w-[42px] sm:min-w-[48px] text-center cursor-pointer"
           >
             {Math.round(camera.zoom * 100)}%
           </button>
@@ -11834,7 +12406,7 @@ export default function CanvasWorkspace({
               setCamera((c) => ({ ...c, zoom: Math.min(3.5, c.zoom * 1.2) }))
             }
             title="Zoom in"
-            className="w-8 h-8 rounded-[7px] flex items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
+            className="hidden min-[400px]:flex w-8 h-8 rounded-[7px] items-center justify-center hover:bg-[#f2f2f3] text-[#1c1c1e] cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -11996,7 +12568,7 @@ export default function CanvasWorkspace({
               void handleCreateMindMap({ x: wx, y: wy })
             }
             onOpenEmbedModal={() => setShowEmbedModal(true)}
-            onTidyUpSelected={() => handleMultiAlign("tidy-grid")}
+            onTidyUpSelected={() => handleMultiAlign("tidy-smart")}
             onGroupSelected={handleGroupSelected}
             onUngroupSelected={handleUngroupSelected}
             hasGroupedInSelection={hasGroupedInSelection}
@@ -12428,6 +13000,120 @@ export default function CanvasWorkspace({
           />
         )}
       </AnimatePresence>
+
+      {/* MCP Server & External AI Coding Agents (Antigravity, Cursor, Claude Code, Codex) */}
+      <McpAgentsModal
+        open={showMcpModal}
+        onClose={() => setShowMcpModal(false)}
+        boardId={board.id}
+        boardTitle={board.title}
+      />
+
+      {/* GitHub Issues & PRs Live Kanban / Table Sync Modal */}
+      <GitHubSyncModal
+        open={showGitHubSyncModal}
+        initialRepo={githubSyncTargetWidget?.style.githubRepo || "Virgarakha/memo"}
+        lockedFormat={
+          githubSyncTargetWidget?.type === "kanban"
+            ? "kanban"
+            : githubSyncTargetWidget?.type === "table"
+              ? "table"
+              : null
+        }
+        onSynced={({ repo, format, items }) => {
+          const before = widgetsRef.current;
+          if (
+            githubSyncTargetWidget &&
+            (githubSyncTargetWidget.type === "kanban" ||
+              githubSyncTargetWidget.type === "table")
+          ) {
+            const updated: CanvasWidget = {
+              ...githubSyncTargetWidget,
+              content: `GitHub · ${repo}`,
+              style: {
+                ...githubSyncTargetWidget.style,
+                githubRepo: repo,
+                ...(githubSyncTargetWidget.type === "kanban"
+                  ? { kanbanData: buildKanbanFromGitHubItems(items) }
+                  : { tableData: buildTableFromGitHubItems(items) }),
+              },
+            };
+            const after = before.map((w) =>
+              w.id === updated.id ? updated : w
+            );
+            setWidgets(after);
+            pushHistory(`Sync GitHub ${repo}`, before, after);
+            broadcastWidgetsUpsert([updated], true);
+            void persistWidgetsUpsert([updated]);
+            showClipboardFeedback(
+              `Synced ${items.length} GitHub issues & PRs from ${repo} ✓`
+            );
+            return;
+          }
+
+          const cam = cameraRef.current;
+          const centerWorld = {
+            x: (viewportSize.width / 2 - cam.x) / Math.max(0.15, cam.zoom),
+            y: (viewportSize.height / 2 - cam.y) / Math.max(0.15, cam.zoom),
+          };
+          const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+          const isKanban = format === "kanban";
+          const wWidth = isKanban ? 820 : 760;
+          const wHeight = isKanban ? 410 : 380;
+          const created: CanvasWidget = {
+            id: generateUuid(),
+            board_id: board.id,
+            parent_frame_id: null,
+            type: format,
+            x: Math.round(centerWorld.x - wWidth / 2),
+            y: Math.round(centerWorld.y - wHeight / 2),
+            width: wWidth,
+            height: wHeight,
+            rotation: 0,
+            z_index: baseZ + 1,
+            content: `GitHub · ${repo}`,
+            style: {
+              fill: "#ffffff",
+              githubRepo: repo,
+              ...(isKanban
+                ? { kanbanData: buildKanbanFromGitHubItems(items) }
+                : {
+                    stroke: "#16a34a",
+                    tableData: buildTableFromGitHubItems(items),
+                  }),
+            },
+            is_locked: false,
+            created_by: persona.userId,
+            author_name: persona.name,
+          };
+          const after = [...before, created];
+          setWidgets(after);
+          setSelectedIds([created.id]);
+          pushHistory(`Import GitHub ${repo}`, before, after);
+          broadcastWidgetsUpsert([created], true);
+          void persistWidgetsUpsert([created]);
+          showClipboardFeedback(
+            `Imported ${items.length} GitHub issues & PRs from ${repo} ✓`
+          );
+        }}
+        onClose={() => {
+          setShowGitHubSyncModal(false);
+          setGithubSyncTargetWidget(null);
+        }}
+      />
+
+      {/* Interactive Prototype Device Player (?mode=prototype) */}
+      {showPrototypePlayer && (
+        <PrototypePlayerOverlay
+          key={prototypeTargetId ?? "board-proto"}
+          open={showPrototypePlayer}
+          boardId={board.id}
+          boardTitle={board.title}
+          widgets={widgets}
+          initialTargetWidgetId={prototypeTargetId}
+          onClose={() => setShowPrototypePlayer(false)}
+        />
+      )}
     </div>
   );
 }
@@ -12493,17 +13179,19 @@ function AnchorDots({ widget }: { widget: CanvasWidget }) {
 
 function Minimap({
   widgets,
+  peers,
   camera,
   viewportSize,
   onJump,
 }: {
   widgets: CanvasWidget[];
+  peers: LivePresenceUser[];
   camera: Camera;
   viewportSize: { width: number; height: number };
   onJump: (worldX: number, worldY: number) => void;
 }) {
-  const mapW = 156;
-  const mapH = 98;
+  const mapW = 192;
+  const mapH = 114;
 
   const bounds = useMemo(() => {
     let minX = -200;
@@ -12512,10 +13200,25 @@ function Minimap({
     let maxY = 900;
     for (const w of widgets) {
       if (w.type === "connector") continue;
-      minX = Math.min(minX, w.x - 100);
-      minY = Math.min(minY, w.y - 100);
-      maxX = Math.max(maxX, w.x + w.width + 100);
-      maxY = Math.max(maxY, w.y + w.height + 100);
+      minX = Math.min(minX, w.x - 120);
+      minY = Math.min(minY, w.y - 120);
+      maxX = Math.max(maxX, w.x + w.width + 120);
+      maxY = Math.max(maxY, w.y + w.height + 120);
+    }
+    for (const p of peers) {
+      if (p.cursorX !== null && p.cursorY !== null) {
+        minX = Math.min(minX, p.cursorX - 180);
+        minY = Math.min(minY, p.cursorY - 180);
+        maxX = Math.max(maxX, p.cursorX + 180);
+        maxY = Math.max(maxY, p.cursorY + 180);
+      } else if (p.camera) {
+        const cx = (-p.camera.x + viewportSize.width / 2) / Math.max(0.15, p.camera.zoom);
+        const cy = (-p.camera.y + viewportSize.height / 2) / Math.max(0.15, p.camera.zoom);
+        minX = Math.min(minX, cx - 220);
+        minY = Math.min(minY, cy - 220);
+        maxX = Math.max(maxX, cx + 220);
+        maxY = Math.max(maxY, cy + 220);
+      }
     }
     return {
       minX,
@@ -12523,7 +13226,7 @@ function Minimap({
       width: Math.max(800, maxX - minX),
       height: Math.max(500, maxY - minY),
     };
-  }, [widgets]);
+  }, [peers, viewportSize.height, viewportSize.width, widgets]);
 
   const scale = Math.min(mapW / bounds.width, mapH / bounds.height);
   const viewX = (-camera.x / camera.zoom - bounds.minX) * scale;
@@ -12532,46 +13235,148 @@ function Minimap({
   const viewH = (viewportSize.height / camera.zoom) * scale;
 
   return (
-    <div
-      onClick={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        const wx = bounds.minX + (e.clientX - r.left) / scale;
-        const wy = bounds.minY + (e.clientY - r.top) / scale;
-        onJump(wx, wy);
-      }}
-      style={{ width: mapW, height: mapH }}
-      className="hidden sm:block relative rounded-xl bg-white/90 backdrop-blur-md border border-slate-200 shadow-sm overflow-hidden cursor-pointer"
-    >
-      {widgets
-        .filter((w) => w.type !== "connector" && w.type !== "pen")
-        .slice(0, 120)
-        .map((w) => (
-          <div
-            key={w.id}
-            style={{
-              left: (w.x - bounds.minX) * scale,
-              top: (w.y - bounds.minY) * scale,
-              width: Math.max(3, w.width * scale),
-              height: Math.max(3, w.height * scale),
-              backgroundColor:
-                w.type === "frame"
-                  ? "rgba(148,163,184,0.22)"
-                  : w.type === "image"
-                    ? "#38bdf8"
-                    : w.style.fill || "#6366f1",
-            }}
-            className="absolute rounded-[2px] border border-black/10"
-          />
-        ))}
+    <div className="hidden sm:flex flex-col rounded-xl bg-white/95 backdrop-blur-md border border-[#e4e4e0] shadow-md overflow-hidden">
+      {/* Collaborator Radar Header */}
+      <div className="px-2.5 py-1 border-b border-[#ecece9] flex items-center justify-between gap-2 bg-[#fafaf9]">
+        <span className="text-[10.5px] font-semibold text-[#555861] flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+          <span>Radar</span>
+        </span>
+        <div className="flex items-center gap-1">
+          {peers.slice(0, 4).map((p) => {
+            const targetX =
+              p.cursorX ??
+              (p.camera
+                ? (-p.camera.x + viewportSize.width / 2) /
+                  Math.max(0.15, p.camera.zoom)
+                : 0);
+            const targetY =
+              p.cursorY ??
+              (p.camera
+                ? (-p.camera.y + viewportSize.height / 2) /
+                  Math.max(0.15, p.camera.zoom)
+                : 0);
+            return (
+              <button
+                key={p.clientId}
+                type="button"
+                onClick={() => onJump(targetX, targetY)}
+                title={`Jump to ${p.name}`}
+                style={{ backgroundColor: p.color }}
+                className="w-4 h-4 rounded-full text-[9px] font-bold text-white flex items-center justify-center ring-1 ring-white hover:scale-110 transition cursor-pointer"
+              >
+                {p.name[0]?.toUpperCase()}
+              </button>
+            );
+          })}
+          {peers.length === 0 && (
+            <span className="text-[10px] text-[#8e8e93]">Solo</span>
+          )}
+        </div>
+      </div>
+
+      {/* Minimap World Surface */}
       <div
-        style={{
-          left: viewX,
-          top: viewY,
-          width: Math.max(10, viewW),
-          height: Math.max(8, viewH),
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const wx = bounds.minX + (e.clientX - r.left) / scale;
+          const wy = bounds.minY + (e.clientY - r.top) / scale;
+          onJump(wx, wy);
         }}
-        className="absolute border-2 border-indigo-600 bg-indigo-500/10 rounded-[3px] pointer-events-none"
-      />
+        style={{ width: mapW, height: mapH }}
+        className="relative overflow-hidden cursor-pointer"
+      >
+        {widgets
+          .filter((w) => w.type !== "connector" && w.type !== "pen")
+          .slice(0, 140)
+          .map((w) => (
+            <div
+              key={w.id}
+              style={{
+                left: (w.x - bounds.minX) * scale,
+                top: (w.y - bounds.minY) * scale,
+                width: Math.max(3, w.width * scale),
+                height: Math.max(3, w.height * scale),
+                backgroundColor:
+                  w.type === "frame"
+                    ? "rgba(148,163,184,0.22)"
+                    : w.type === "image"
+                      ? "#38bdf8"
+                      : w.style.fill || "#6366f1",
+              }}
+              className="absolute rounded-[2px] border border-black/10"
+            />
+          ))}
+
+        {/* Remote Collaborators' Viewports & Live Radar Cursor Beacons */}
+        {peers.map((p) => {
+          const hasCam = Boolean(p.camera);
+          const pZoom = Math.max(0.15, p.camera?.zoom ?? 1);
+          const pViewX = hasCam
+            ? (-(p.camera!.x) / pZoom - bounds.minX) * scale
+            : null;
+          const pViewY = hasCam
+            ? (-(p.camera!.y) / pZoom - bounds.minY) * scale
+            : null;
+          const pViewW = hasCam ? (viewportSize.width / pZoom) * scale : 0;
+          const pViewH = hasCam ? (viewportSize.height / pZoom) * scale : 0;
+
+          const beaconWorldX =
+            p.cursorX ??
+            (hasCam
+              ? (-(p.camera!.x) + viewportSize.width / 2) / pZoom
+              : null);
+          const beaconWorldY =
+            p.cursorY ??
+            (hasCam
+              ? (-(p.camera!.y) + viewportSize.height / 2) / pZoom
+              : null);
+
+          return (
+            <div key={p.clientId}>
+              {pViewX !== null && pViewY !== null && (
+                <div
+                  style={{
+                    left: pViewX,
+                    top: pViewY,
+                    width: Math.max(10, pViewW),
+                    height: Math.max(8, pViewH),
+                    borderColor: p.color,
+                  }}
+                  className="absolute border border-dashed rounded-[2px] opacity-65 pointer-events-none"
+                />
+              )}
+              {beaconWorldX !== null && beaconWorldY !== null && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onJump(beaconWorldX, beaconWorldY);
+                  }}
+                  title={`Jump to ${p.name}`}
+                  style={{
+                    left: (beaconWorldX - bounds.minX) * scale,
+                    top: (beaconWorldY - bounds.minY) * scale,
+                    backgroundColor: p.color,
+                  }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full ring-2 ring-white shadow-xs cursor-pointer z-10"
+                />
+              )}
+            </div>
+          );
+        })}
+
+        {/* Local User Active Viewport */}
+        <div
+          style={{
+            left: viewX,
+            top: viewY,
+            width: Math.max(10, viewW),
+            height: Math.max(8, viewH),
+          }}
+          className="absolute border-2 border-[#3859ff] bg-[#3859ff]/10 rounded-[3px] pointer-events-none"
+        />
+      </div>
     </div>
   );
 }

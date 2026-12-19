@@ -130,7 +130,7 @@ export interface SidekickChatMessage {
   createdAt: string;
   persona?: SidekickPersonaId;
   attachedApp?: {
-    connectorId: "gdrive" | "notion" | "slack" | "gmail";
+    connectorId: "gdrive" | "github" | "notion" | "slack" | "gmail";
     label: string;
   } | null;
   attachedImage?: {

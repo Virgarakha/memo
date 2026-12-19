@@ -15,6 +15,7 @@ import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import PublishTemplateModal from "@/components/templates/PublishTemplateModal";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import TeamMembersModal from "@/components/dashboard/TeamMembersModal";
+import McpAgentsModal, { AntigravityMark } from "@/components/mcp/McpAgentsModal";
 import type {
   Board,
   CanvasWidget,
@@ -37,6 +38,7 @@ import {
   LayoutTemplate,
   Loader2,
   LogOut,
+  Menu,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -198,6 +200,7 @@ export default function DashboardClient({
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [creatingKey, setCreatingKey] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -223,6 +226,7 @@ export default function DashboardClient({
   const [showNewTeamModal, setShowNewTeamModal] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [showTeamMembersModal, setShowTeamMembersModal] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
 
   const [openMenuBoardId, setOpenMenuBoardId] = useState<string | null>(null);
   const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
@@ -875,13 +879,36 @@ export default function DashboardClient({
         )}
       </AnimatePresence>
 
-      {/* Left Sidebar */}
-      <aside className="w-60 shrink-0 bg-white border-r border-[#e6e6e3] flex flex-col justify-between">
-        <div className="p-3.5 space-y-3.5">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          onClick={() => setMobileSidebarOpen(false)}
+          className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+
+      {/* Left Sidebar (Slide-over drawer on mobile, static column on md+) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-[#e6e6e3] flex flex-col justify-between transition-transform duration-200 ease-out md:static md:w-60 md:shrink-0 md:translate-x-0 ${
+          mobileSidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+        }`}
+      >
+        <div className="p-3.5 space-y-3.5 overflow-y-auto">
           <div className="px-1 py-0.5 flex items-center justify-between">
-            <Link href="/dashboard">
+            <Link
+              href="/dashboard"
+              onClick={() => setMobileSidebarOpen(false)}
+            >
               <MiroBrandLogo size="sm" showWordmark />
             </Link>
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Close sidebar"
+              className="md:hidden w-7 h-7 rounded-[6px] hover:bg-[#f2f2f0] text-[#6e6e73] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
           <div className="relative">
@@ -1010,7 +1037,10 @@ export default function DashboardClient({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setNav({ type: item.id })}
+                  onClick={() => {
+                    setNav({ type: item.id });
+                    setMobileSidebarOpen(false);
+                  }}
                   className={`w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] transition cursor-pointer ${
                     active
                       ? "bg-[#f2f2ef] text-[#1c1c1e] font-medium"
@@ -1027,6 +1057,23 @@ export default function DashboardClient({
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setShowMcpModal(true);
+              }}
+              className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[#555861] hover:bg-[#f7f7f5] hover:text-[#1c1c1e] transition cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <AntigravityMark className="w-3.5 h-3.5" />
+                <span>MCP &amp; Agents</span>
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-[#eef2ff] text-[#3859ff] text-[10px] font-semibold">
+                Antigravity
+              </span>
+            </button>
           </nav>
 
           {/* Spaces */}
@@ -1061,7 +1108,10 @@ export default function DashboardClient({
                     <button
                       key={sp.id}
                       type="button"
-                      onClick={() => setNav({ type: "space", spaceId: sp.id })}
+                      onClick={() => {
+                        setNav({ type: "space", spaceId: sp.id });
+                        setMobileSidebarOpen(false);
+                      }}
                       className={`w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] transition cursor-pointer ${
                         active
                           ? "bg-[#f2f2ef] text-[#1c1c1e] font-medium"
@@ -1128,26 +1178,58 @@ export default function DashboardClient({
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 bg-white border-b border-[#e6e6e3] px-6 flex items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-sm">
+        <header className="h-14 bg-white border-b border-[#e6e6e3] px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-4 sticky top-0 z-20">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open workspace menu"
+            className="md:hidden w-9 h-9 rounded-[8px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] flex items-center justify-center text-[#1c1c1e] shrink-0 cursor-pointer"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          <div className="relative flex-1 max-w-sm min-w-0">
             <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search boards and templates..."
-              className="w-full h-8 pl-8.5 pr-12 text-[13px] rounded-[7px] bg-[#f4f4f2] border border-transparent focus:bg-white focus:border-[#dcdcd8] focus:outline-none transition"
+              placeholder="Search boards..."
+              className="w-full h-9 sm:h-8 pl-8.5 pr-3 sm:pr-12 text-[16px] sm:text-[13px] rounded-[7px] bg-[#f4f4f2] border border-transparent focus:bg-white focus:border-[#dcdcd8] focus:outline-none transition"
             />
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 px-1.5 rounded-[4px] bg-white border border-[#e4e4e0] text-[10.5px] font-mono text-[#6e6e73] hover:text-[#1c1c1e] cursor-pointer"
+              className="hidden sm:inline-flex items-center absolute right-1.5 top-1/2 -translate-y-1/2 h-5 px-1.5 rounded-[4px] bg-white border border-[#e4e4e0] text-[10.5px] font-mono text-[#6e6e73] hover:text-[#1c1c1e] cursor-pointer"
             >
               ⌘K
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={Boolean(creatingKey)}
+              onClick={() => void handleCreateBoard("blank")}
+              className="md:hidden inline-flex items-center gap-1 h-9 px-3 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white text-xs font-medium transition cursor-pointer"
+            >
+              {creatingKey === "blank" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+              <span>New</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowMcpModal(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[7px] border border-[#dce2ff] bg-[#f6f8ff] hover:bg-[#eef2ff] text-[12.5px] font-medium text-[#1c1c1e] transition cursor-pointer"
+            >
+              <AntigravityMark className="w-3.5 h-3.5" />
+              <span>MCP &amp; Agents</span>
+            </button>
+
             <button
               type="button"
               onClick={() => importTemplateInputRef.current?.click()}
@@ -1170,7 +1252,7 @@ export default function DashboardClient({
           </div>
         </header>
 
-        <div className="flex-1 p-6 sm:p-7 space-y-7 overflow-y-auto">
+        <div className="flex-1 p-4 sm:p-7 space-y-6 sm:space-y-7 overflow-y-auto">
           {highlightedTemplate && (
             <div className="rounded-[10px] bg-white border border-[#e4e4e0] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
@@ -1513,7 +1595,7 @@ export default function DashboardClient({
                                 className={`absolute right-2 top-2 w-6.5 h-6.5 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
                                   isStarred
                                     ? "bg-white border border-[#e4e4e0] text-[#1c1c1e]"
-                                    : "bg-white/85 border border-[#e4e4e0] text-[#8e8e93] opacity-0 group-hover:opacity-100 hover:text-[#1c1c1e]"
+                                    : "bg-white/90 border border-[#e4e4e0] text-[#8e8e93] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#1c1c1e]"
                                 }`}
                               >
                                 <Star
@@ -2121,6 +2203,11 @@ export default function DashboardClient({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <McpAgentsModal
+        open={showMcpModal}
+        onClose={() => setShowMcpModal(false)}
+      />
     </div>
   );
 }

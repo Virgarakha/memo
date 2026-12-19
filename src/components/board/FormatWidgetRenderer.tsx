@@ -6,7 +6,11 @@ import MiroDiagramCardWidget, {
 } from "@/components/board/MiroDiagramCardWidget";
 import MiroTableViewWidget from "@/components/board/MiroTableViewWidget";
 import CodeBlockWidget from "@/components/board/CodeBlockWidget";
-import type { CanvasWidget, WidgetStyle } from "@/types/memo";
+import type {
+  CanvasWidget,
+  FlowTargetFormat,
+  WidgetStyle,
+} from "@/types/memo";
 import { generateUuid } from "@/lib/id";
 import {
   ArrowLeft,
@@ -19,6 +23,7 @@ import {
   Globe,
   Grid2x2,
   GripHorizontal,
+  Loader2,
   Lock,
   Map as MapIcon,
   MousePointerClick,
@@ -26,7 +31,6 @@ import {
   Play,
   Plus,
   Smartphone,
-  Sparkles,
   Square,
   Trash2,
   Video,
@@ -45,8 +49,9 @@ interface FormatWidgetRendererProps {
     widgetId: string,
     patch: { content?: string; style?: WidgetStyle; width?: number; height?: number }
   ) => void;
-  onRunFlowNode: (flowWidget: CanvasWidget) => void;
+  onRunFlowNode: (flowWidget: CanvasWidget, runPipeline?: boolean) => void;
   onTogglePlayTalktrack: (talktrackWidget: CanvasWidget) => void;
+  onOpenPrototypePlayer?: (prototypeWidget: CanvasWidget) => void;
   onOpenDiagramFocus?: (
     widgetId: string,
     launchMode: DiagramFocusLaunchMode
@@ -70,6 +75,7 @@ export default function FormatWidgetRenderer({
   onUpdateWidget,
   onRunFlowNode,
   onTogglePlayTalktrack,
+  onOpenPrototypePlayer,
   onOpenDiagramFocus,
   onGenerateErdFromCode,
   renderResizeHandle,
@@ -645,7 +651,18 @@ export default function FormatWidgetRenderer({
           Smartphone,
           "bg-violet-100",
           "text-violet-700",
-          "Prototype"
+          "Prototype",
+          onOpenPrototypePlayer ? (
+            <button
+              type="button"
+              onClick={() => onOpenPrototypePlayer(widget)}
+              title="Open interactive Device Player"
+              className="px-2 py-0.5 rounded-md bg-[#1c1c1e] hover:bg-black text-white text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Play className="w-2.5 h-2.5 fill-current" />
+              <span>Play</span>
+            </button>
+          ) : undefined
         )}
 
         {/* Screen Tabs */}
@@ -1370,14 +1387,15 @@ export default function FormatWidgetRenderer({
   }
 
   // ==========================================================================
-  // 10. FLOWS NODE ON CANVAS (Executable Visual AI Pipeline Step)
+  // 10. FLOWS NODE ON CANVAS (Executable Multi-Step AI DAG Pipeline Node)
   // ==========================================================================
   if (widget.type === "flow") {
     const data = widget.style.flowData ?? {
       targetFormat: "table",
-      prompt: "Sintesis otomatis dari input hulu",
+      prompt: "Synthesize upstream canvas context into structured output.",
       status: "idle",
     };
+    const isRunning = data.status === "running";
 
     return (
       <div
@@ -1389,31 +1407,52 @@ export default function FormatWidgetRenderer({
           minHeight: widget.height,
           outline: outlineStyle,
         }}
-        className="absolute rounded-2xl bg-white shadow-lg flex flex-col border border-violet-200"
+        className={`absolute rounded-2xl bg-white shadow-lg flex flex-col border transition-colors ${
+          isRunning ? "border-[#3859ff] ring-2 ring-[#3859ff]/20" : "border-[#dcdce5]"
+        }`}
       >
         {renderCardHeader(
           Workflow,
           "bg-violet-100",
           "text-violet-700",
-          "Flow Step"
+          "AI Flow",
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 ${
+              isRunning
+                ? "bg-[#eef2ff] text-[#3859ff]"
+                : data.status === "done"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : data.status === "error"
+                    ? "bg-rose-50 text-rose-700"
+                    : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {isRunning && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+            <span>
+              {isRunning
+                ? "Running"
+                : data.status === "done"
+                  ? "Synced"
+                  : data.status === "error"
+                    ? "Error"
+                    : "Ready"}
+            </span>
+          </span>
         )}
 
         <div
           onPointerDown={stopCanvasEvents}
-          className="p-3.5 flex flex-col justify-between gap-2.5 flex-1 bg-gradient-to-br from-violet-50/50 to-white rounded-b-2xl"
+          className="p-3.5 flex flex-col justify-between gap-2.5 flex-1 bg-[#fcfcfd] rounded-b-2xl"
         >
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-[11px] font-semibold text-slate-500">
-              Output Format:
+            <span className="text-[11px] font-medium text-[#656871]">
+              Output artifact
             </span>
             <select
-              disabled={!editable}
+              disabled={!editable || isRunning}
               value={data.targetFormat}
               onChange={(e) => {
-                const nextFmt = e.target.value as
-                  | "table"
-                  | "doc"
-                  | "prototype";
+                const nextFmt = e.target.value as FlowTargetFormat;
                 onUpdateWidget(widget.id, {
                   style: {
                     ...widget.style,
@@ -1424,10 +1463,12 @@ export default function FormatWidgetRenderer({
                   },
                 });
               }}
-              className="px-2 py-1 rounded-lg border border-violet-200 bg-white text-xs font-bold text-violet-800"
+              className="h-7 px-2 rounded-lg border border-[#dcdce5] bg-white text-[11.5px] font-semibold text-[#1c1c1e] focus:outline-none focus:border-[#3859ff]"
             >
               <option value="table">Table</option>
               <option value="doc">Doc (PRD)</option>
+              <option value="kanban">Kanban Board</option>
+              <option value="diagram">Mermaid Diagram</option>
               <option value="prototype">UI Prototype</option>
             </select>
           </div>
@@ -1435,6 +1476,7 @@ export default function FormatWidgetRenderer({
           {editable ? (
             <textarea
               rows={2}
+              disabled={isRunning}
               value={data.prompt}
               onKeyDown={stopCanvasEvents}
               onChange={(e) =>
@@ -1445,27 +1487,44 @@ export default function FormatWidgetRenderer({
                   },
                 })
               }
-              className="w-full p-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 resize-none focus:outline-none focus:border-violet-500 select-text"
+              placeholder="Describe how this node transforms upstream inputs..."
+              className="w-full p-2 rounded-xl border border-[#e4e4e0] bg-white text-xs text-[#1c1c1e] resize-none focus:outline-none focus:border-[#3859ff] select-text"
             />
           ) : (
-            <p className="text-xs text-slate-600">{data.prompt}</p>
+            <p className="text-xs text-[#555861]">{data.prompt}</p>
           )}
 
           {data.lastSummary && (
-            <p className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-lg">
+            <p className="text-[10.5px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200/70 px-2 py-1 rounded-lg truncate">
               ✓ {data.lastSummary}
             </p>
           )}
 
           {editable && (
-            <button
-              type="button"
-              onClick={() => onRunFlowNode(widget)}
-              className="w-full py-2 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Run Flow Synthesis
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => onRunFlowNode(widget, true)}
+                className="flex-1 h-8 px-3 rounded-lg bg-[#1c1c1e] hover:bg-black disabled:opacity-60 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                {isRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3 h-3 fill-current" />
+                )}
+                <span>{isRunning ? "Running Flow…" : "Run Flow"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => onRunFlowNode(widget, false)}
+                title="Run only this node without downstream steps"
+                className="h-8 px-2.5 rounded-lg border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] disabled:opacity-50 text-[11px] font-medium text-[#555861] transition cursor-pointer"
+              >
+                Step
+              </button>
+            </div>
           )}
         </div>
 

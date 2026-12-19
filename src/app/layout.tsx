@@ -7,6 +7,7 @@ import {
   Open_Sans,
 } from "next/font/google";
 import "./globals.css";
+import PwaRegistrar from "@/components/pwa/PwaRegistrar";
 
 const notoSans = Noto_Sans({
   variable: "--font-noto-sans",
@@ -49,6 +50,11 @@ export const metadata: Metadata = {
   title: "Memo — The Innovation Workspace",
   description:
     "Infinite collaborative whiteboard with Teams, Spaces, Smart Connectors, Miro Formats, Slides Presentation, and Live Multiplayer Cursors.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Memo",
+  },
 };
 
 export default function RootLayout({
@@ -62,6 +68,7 @@ export default function RootLayout({
       className={`${notoSans.variable} ${openSans.variable} ${figtree.variable} ${caveat.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-[#ffffff] text-[#1c1c1e] font-sans">
+        <PwaRegistrar />
         {children}
       </body>
     </html>

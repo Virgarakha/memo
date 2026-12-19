@@ -148,6 +148,7 @@ export default function MiroLandingNavbar({
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileSection, setMobileSection] = useState<string | null>("Product");
   const navRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -167,16 +168,17 @@ export default function MiroLandingNavbar({
       <nav
         ref={navRef}
         aria-label="Main navigation"
-        className="relative box-border h-[72px] w-full px-4 py-2"
+        className="relative box-border h-[64px] sm:h-[72px] w-full px-2.5 sm:px-4 py-1.5 sm:py-2"
       >
-        <div className="flex h-full items-center gap-6 rounded-2xl bg-white px-4 lg:px-10 shadow-[0_1px_2px_rgba(110,79,3,0.05)] border border-[#191812]/[0.04]">
+        <div className="flex h-full items-center gap-2 sm:gap-4 lg:gap-6 rounded-xl sm:rounded-2xl bg-white px-2.5 sm:px-4 lg:px-10 shadow-[0_1px_2px_rgba(110,79,3,0.05)] border border-[#191812]/[0.04]">
           {/* Mobile menu toggle */}
-          <div className="flex items-center lg:hidden">
+          <div className="flex items-center lg:hidden shrink-0">
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
               aria-label={mobileOpen ? "Close menu" : "Open menu"}
-              className="flex size-9 items-center justify-center rounded-md text-[#191812] hover:bg-[#f4f4f1] transition-colors cursor-pointer"
+              aria-expanded={mobileOpen}
+              className="flex size-9 items-center justify-center rounded-lg text-[#191812] hover:bg-[#f4f4f1] active:bg-[#eeeeeb] transition-colors cursor-pointer"
             >
               {mobileOpen ? (
                 <X className="size-5" />
@@ -186,13 +188,18 @@ export default function MiroLandingNavbar({
             </button>
           </div>
 
-          {/* Brand Logo */}
+          {/* Brand Logo (compact on small mobile so right CTAs never overflow) */}
           <Link
             href="/"
             aria-label="Memo home page"
             className="rounded-md flex items-center shrink-0"
           >
-            <MiroBrandLogo size="md" showWordmark />
+            <span className="sm:hidden">
+              <MiroBrandLogo size="sm" showWordmark />
+            </span>
+            <span className="hidden sm:inline-flex">
+              <MiroBrandLogo size="md" showWordmark />
+            </span>
           </Link>
 
           {/* Desktop Navigation Items */}
@@ -232,7 +239,7 @@ export default function MiroLandingNavbar({
           </ul>
 
           {/* Right Actions */}
-          <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <a
               href="https://github.com/Virgarakha/memo"
               target="_blank"
@@ -246,13 +253,13 @@ export default function MiroLandingNavbar({
               <>
                 <Link
                   href="/board/new"
-                  className="hidden sm:inline-flex items-center justify-center h-9.5 px-3.5 rounded-[10px] border border-[#dededc] bg-white hover:bg-[#f4f4f1] text-[14px] font-medium text-[#191812] transition-colors"
+                  className="hidden sm:inline-flex items-center justify-center h-9 sm:h-9.5 px-3.5 rounded-[10px] border border-[#dededc] bg-white hover:bg-[#f4f4f1] text-[13.5px] sm:text-[14px] font-medium text-[#191812] transition-colors"
                 >
                   New board
                 </Link>
                 <Link
                   href="/dashboard"
-                  className="inline-flex items-center justify-center h-9.5 px-4 rounded-[10px] bg-[#3859ff] hover:bg-[#314cd9] text-white text-[14px] font-medium transition-colors"
+                  className="inline-flex items-center justify-center h-8.5 sm:h-9.5 px-3 sm:px-4 rounded-[9px] sm:rounded-[10px] bg-[#3859ff] hover:bg-[#314cd9] text-white text-[13px] sm:text-[14px] font-medium whitespace-nowrap transition-colors"
                 >
                   Go to Boards
                 </Link>
@@ -261,13 +268,13 @@ export default function MiroLandingNavbar({
               <>
                 <Link
                   href="/login"
-                  className="inline-flex items-center justify-center h-9.5 px-3.5 rounded-[10px] border border-[#dededc] bg-white hover:bg-[#f4f4f1] text-[14px] font-medium text-[#191812] transition-colors"
+                  className="inline-flex items-center justify-center h-8.5 sm:h-9.5 px-2.5 sm:px-3.5 rounded-[9px] sm:rounded-[10px] border border-[#dededc] bg-white hover:bg-[#f4f4f1] text-[13px] sm:text-[14px] font-medium text-[#191812] whitespace-nowrap transition-colors"
                 >
                   Login
                 </Link>
                 <Link
                   href={primaryCtaHref}
-                  className="inline-flex items-center justify-center h-9.5 px-4 rounded-[10px] bg-[#3859ff] hover:bg-[#314cd9] text-white text-[14px] font-medium transition-colors"
+                  className="inline-flex items-center justify-center h-8.5 sm:h-9.5 px-3 sm:px-4 rounded-[9px] sm:rounded-[10px] bg-[#3859ff] hover:bg-[#314cd9] text-white text-[13px] sm:text-[14px] font-medium whitespace-nowrap transition-colors"
                 >
                   Sign up free
                 </Link>
@@ -319,57 +326,136 @@ export default function MiroLandingNavbar({
           </div>
         ) : null}
 
-        {/* Mobile Menu Drawer */}
+        {/* Mobile Full Accordion Menu Drawer */}
         {mobileOpen ? (
-          <div className="lg:hidden absolute left-4 right-4 top-[72px] z-50 rounded-2xl bg-white border border-[#dededc] shadow-[0_16px_40px_rgba(25,24,18,0.12)] p-5 max-h-[80vh] overflow-y-auto space-y-5">
-            {MENU_KEYS.map((key) => (
-              <div key={key}>
-                <p className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[#6c6b65] mb-2">
-                  {key}
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {MEGA_MENUS[key][0].items.map((it) => (
-                    <Link
-                      key={it.label}
-                      href={it.href}
-                      onClick={() => setMobileOpen(false)}
-                      className="rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium text-[#191812] hover:bg-[#f4f4f1]"
-                    >
-                      {it.label}
-                    </Link>
-                  ))}
+          <>
+            <div
+              onClick={() => setMobileOpen(false)}
+              className="lg:hidden fixed inset-0 top-[64px] bg-black/20 backdrop-blur-[1px] z-40"
+            />
+            <div className="lg:hidden absolute left-2.5 right-2.5 top-[64px] sm:top-[72px] z-50 rounded-2xl bg-white border border-[#dededc] shadow-[0_18px_44px_rgba(25,24,18,0.16)] p-4 max-h-[calc(100dvh-76px)] overflow-y-auto flex flex-col gap-2">
+              <div className="divide-y divide-[#eeeeeb]">
+                {MENU_KEYS.map((key) => {
+                  const expanded = mobileSection === key;
+                  return (
+                    <div key={key} className="py-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMobileSection((prev) =>
+                            prev === key ? null : key
+                          )
+                        }
+                        className="w-full flex items-center justify-between py-2 px-1 text-[15px] font-semibold text-[#191812] cursor-pointer"
+                      >
+                        <span>{key}</span>
+                        <ChevronDown
+                          className={`size-4 text-[#42413a] transition-transform ${
+                            expanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {expanded ? (
+                        <div className="pb-2.5 pt-1 space-y-3">
+                          {MEGA_MENUS[key].map((col) => (
+                            <div key={col.heading}>
+                              <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6c6b65] mb-1">
+                                {col.heading}
+                              </p>
+                              <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-1">
+                                {col.items.map((it) => {
+                                  const isExt = it.href.startsWith("http");
+                                  return isExt ? (
+                                    <a
+                                      key={it.label}
+                                      href={it.href}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={() => setMobileOpen(false)}
+                                      className="rounded-lg px-2.5 py-2 text-[13.5px] font-medium text-[#191812] hover:bg-[#f4f4f1] active:bg-[#eeeeeb]"
+                                    >
+                                      {it.label}
+                                    </a>
+                                  ) : (
+                                    <Link
+                                      key={it.label}
+                                      href={it.href}
+                                      onClick={() => setMobileOpen(false)}
+                                      className="rounded-lg px-2.5 py-2 text-[13.5px] font-medium text-[#191812] hover:bg-[#f4f4f1] active:bg-[#eeeeeb]"
+                                    >
+                                      {it.label}
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                <div className="py-1.5 flex items-center justify-between gap-2">
+                  <a
+                    href="#get-started"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex-1 py-2 px-1 text-[15px] font-semibold text-[#191812]"
+                  >
+                    Pricing
+                  </a>
+                  <a
+                    href="https://github.com/Virgarakha/memo"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileOpen(false)}
+                    className="py-2 px-2 text-[13.5px] font-medium text-[#42413a]"
+                  >
+                    Contact sales ↗
+                  </a>
                 </div>
               </div>
-            ))}
-            <div className="pt-3 border-t border-[#eeeeeb] flex flex-col gap-2">
-              {isLoggedIn ? (
-                <Link
-                  href="/dashboard"
-                  onClick={() => setMobileOpen(false)}
-                  className="h-10 rounded-[10px] bg-[#3859ff] text-white font-medium text-[14px] flex items-center justify-center"
-                >
-                  Go to Boards
-                </Link>
-              ) : (
-                <>
-                  <Link
-                    href="/login"
-                    onClick={() => setMobileOpen(false)}
-                    className="h-10 rounded-[10px] border border-[#dededc] text-[#191812] font-medium text-[14px] flex items-center justify-center"
-                  >
-                    Login
-                  </Link>
-                  <Link
-                    href="/login?mode=signup"
-                    onClick={() => setMobileOpen(false)}
-                    className="h-10 rounded-[10px] bg-[#3859ff] text-white font-medium text-[14px] flex items-center justify-center"
-                  >
-                    Sign up free
-                  </Link>
-                </>
-              )}
+
+              <div className="pt-2 border-t border-[#eeeeeb] grid grid-cols-2 gap-2">
+                {isLoggedIn ? (
+                  <>
+                    <Link
+                      href="/board/new"
+                      onClick={() => setMobileOpen(false)}
+                      className="h-11 rounded-[10px] border border-[#dededc] text-[#191812] font-medium text-[14px] flex items-center justify-center"
+                    >
+                      New board
+                    </Link>
+                    <Link
+                      href="/dashboard"
+                      onClick={() => setMobileOpen(false)}
+                      className="h-11 rounded-[10px] bg-[#3859ff] text-white font-medium text-[14px] flex items-center justify-center"
+                    >
+                      Go to Boards
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/login"
+                      onClick={() => setMobileOpen(false)}
+                      className="h-11 rounded-[10px] border border-[#dededc] text-[#191812] font-medium text-[14px] flex items-center justify-center"
+                    >
+                      Login
+                    </Link>
+                    <Link
+                      href="/login?mode=signup"
+                      onClick={() => setMobileOpen(false)}
+                      className="h-11 rounded-[10px] bg-[#3859ff] text-white font-medium text-[14px] flex items-center justify-center"
+                    >
+                      Sign up free
+                    </Link>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
+          </>
         ) : null}
       </nav>
     </div>

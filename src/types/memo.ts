@@ -24,6 +24,8 @@ export type PaymentOrder =
   Database["public"]["Tables"]["payment_orders"]["Row"];
 export type CreatorPayout =
   Database["public"]["Tables"]["creator_payouts"]["Row"];
+export type McpAccessToken =
+  Database["public"]["Tables"]["mcp_access_tokens"]["Row"];
 
 export type PlanTier = "free" | "starter" | "business";
 
@@ -167,11 +169,20 @@ export interface TalktrackWidgetData {
   keyframes: TalktrackKeyframe[];
 }
 
+export type FlowTargetFormat =
+  | "table"
+  | "doc"
+  | "kanban"
+  | "diagram"
+  | "prototype";
+
 export interface FlowWidgetData {
-  targetFormat: "table" | "doc" | "prototype";
+  targetFormat: FlowTargetFormat;
   prompt: string;
-  status: "idle" | "done";
+  status: "idle" | "running" | "done" | "error";
   lastSummary?: string;
+  outputWidgetId?: string | null;
+  lastRunAt?: string;
 }
 
 export type DiagramShapeKind =
@@ -355,6 +366,7 @@ export interface WidgetStyle {
   diagramData?: DiagramWidgetData;
   codeData?: CodeWidgetData;
   stickerData?: StickerWidgetData;
+  githubRepo?: string;
 }
 
 export interface CanvasWidget {
@@ -411,6 +423,7 @@ export type CanvasTool =
   | "connector"
   | "frame"
   | "pen"
+  | "laser"
   | "comment"
   | "stamp";
 

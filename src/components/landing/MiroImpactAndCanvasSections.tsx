@@ -176,7 +176,7 @@ export default function MiroImpactAndCanvasSections({
       {/* 1. Customer Impact, Video Testimonials & Scale Facts */}
       <section
         id="impact"
-        className="relative w-full py-16 sm:py-24 px-4 sm:px-8 flex flex-col items-center overflow-hidden"
+        className="relative w-full py-12 sm:py-24 px-3.5 sm:px-8 flex flex-col items-center overflow-hidden"
       >
         <div className="relative w-full max-w-[1160px] flex flex-col items-center">
           {/* Floating Collaborator & Sidekick Pills on Desktop */}
@@ -198,20 +198,20 @@ export default function MiroImpactAndCanvasSections({
             </span>
           </div>
 
-          <h2 className="font-miro-apris text-[34px] sm:text-[46px] leading-[1.08] tracking-[-0.02em] text-[#191812] text-center max-w-[760px] text-balance">
+          <h2 className="font-miro-apris text-[30px] min-[390px]:text-[34px] sm:text-[46px] leading-[1.08] tracking-[-0.02em] text-[#191812] text-center max-w-[760px] text-balance">
             The only thing more important than moving fast is moving the needle
           </h2>
 
-          <p className="mt-4 text-[16px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[540px]">
+          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[540px]">
             See how over 250,000 companies are getting great done in Miro
           </p>
 
-          {/* 3 Portrait Video Testimonial Cards */}
-          <div className="mt-12 w-full max-w-[1008px] grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* 3 Portrait Video Testimonial Cards (Swipeable horizontal snap on mobile or clean 3-col grid on md+) */}
+          <div className="mt-9 sm:mt-12 w-full max-w-[1008px] flex md:grid md:grid-cols-3 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible miro-no-scrollbar snap-x snap-mandatory pb-2 md:pb-0">
             {TESTIMONIAL_CARDS.map((card) => (
               <div
                 key={card.id}
-                className="group relative h-[410px] sm:h-[428px] rounded-[24px] overflow-hidden bg-[#191812] shadow-[0_12px_32px_rgba(25,24,18,0.10)] flex flex-col justify-between p-7"
+                className="group snap-center shrink-0 w-[78vw] max-w-[300px] md:w-auto md:max-w-none relative h-[350px] sm:h-[428px] rounded-[20px] sm:rounded-[24px] overflow-hidden bg-[#191812] shadow-[0_12px_32px_rgba(25,24,18,0.10)] flex flex-col justify-between p-5 sm:p-7"
               >
                 <video
                   src={card.videoSrc}
@@ -234,16 +234,16 @@ export default function MiroImpactAndCanvasSections({
                   <img
                     src={card.logoSrc}
                     alt={card.company}
-                    className="h-7 w-auto max-w-[130px] object-contain brightness-0 invert opacity-95"
+                    className="h-6 sm:h-7 w-auto max-w-[125px] object-contain brightness-0 invert opacity-95"
                   />
                 </div>
 
                 {/* Bottom Metric */}
                 <div className="relative z-10 text-white">
-                  <p className="font-miro-apris text-[48px] sm:text-[54px] leading-none tracking-[-0.02em]">
+                  <p className="font-miro-apris text-[42px] sm:text-[54px] leading-none tracking-[-0.02em]">
                     {card.stat}
                   </p>
-                  <p className="mt-2 text-[15px] font-medium text-white/90">
+                  <p className="mt-1.5 sm:mt-2 text-[14px] sm:text-[15px] font-medium text-white/90">
                     {card.label}
                   </p>
                 </div>
@@ -252,13 +252,13 @@ export default function MiroImpactAndCanvasSections({
           </div>
 
           {/* 3 Scale Facts */}
-          <div className="mt-14 pt-6 w-full max-w-[820px] grid grid-cols-1 sm:grid-cols-3 gap-8 text-center">
+          <div className="mt-10 sm:mt-14 pt-4 sm:pt-6 w-full max-w-[820px] grid grid-cols-1 min-[480px]:grid-cols-3 gap-6 sm:gap-8 text-center">
             {SCALE_FACTS.map((fact) => (
               <div key={fact.value} className="flex flex-col items-center">
-                <p className="font-miro-apris text-[44px] sm:text-[52px] leading-none text-[#191812]">
+                <p className="font-miro-apris text-[38px] sm:text-[52px] leading-none text-[#191812]">
                   {fact.value}
                 </p>
-                <p className="mt-2.5 text-[14.5px] text-[#555a6a]">
+                <p className="mt-2 text-[13.5px] sm:text-[14.5px] text-[#555a6a]">
                   {fact.label}
                 </p>
               </div>
@@ -270,18 +270,18 @@ export default function MiroImpactAndCanvasSections({
       {/* 2. Experience the Intelligent Canvas (Horizontal Canvas Window) */}
       <section
         id="intelligent-canvas"
-        className="w-full py-14 sm:py-20 px-4 sm:px-6"
+        className="w-full py-10 sm:py-20 px-2.5 sm:px-6"
       >
-        <div className="max-w-[1320px] mx-auto rounded-[32px] bg-white border border-[#dededc]/80 shadow-[0_8px_30px_rgba(25,24,18,0.04)] p-6 sm:p-10 overflow-hidden">
+        <div className="max-w-[1320px] mx-auto rounded-[24px] sm:rounded-[32px] bg-white border border-[#dededc]/80 shadow-[0_8px_30px_rgba(25,24,18,0.04)] p-4 sm:p-10 overflow-hidden">
           {/* Canvas Frame Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-7 border-b border-[#eeeeeb]">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="font-miro-roobert text-[26px] sm:text-[34px] font-normal tracking-[-0.02em] text-[#191812]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pb-5 sm:pb-7 border-b border-[#eeeeeb]">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-3">
+              <h2 className="font-miro-roobert text-[23px] sm:text-[34px] font-normal tracking-[-0.02em] leading-[1.15] text-[#191812]">
                 Experience the Intelligent Canvas
               </h2>
 
               {/* Miro Format Pill: Slides */}
-              <div className="inline-flex items-center gap-2 rounded-xl border border-[#e0e2e8] bg-[#fafafc] px-3 py-1.5 shadow-2xs">
+              <div className="inline-flex items-center gap-2 rounded-xl border border-[#e0e2e8] bg-[#fafafc] px-2.5 sm:px-3 py-1.5 shadow-2xs shrink-0">
                 <svg
                   width="14"
                   height="12"
@@ -306,7 +306,7 @@ export default function MiroImpactAndCanvasSections({
                     fill="#DB4F4F"
                   />
                 </svg>
-                <span className="text-[13px] font-medium text-[#1c1c1e]">
+                <span className="text-[12.5px] sm:text-[13px] font-medium text-[#1c1c1e]">
                   Slides
                 </span>
                 <span className="h-3.5 w-px bg-[#e0e2e8]" />
@@ -317,8 +317,8 @@ export default function MiroImpactAndCanvasSections({
             </div>
 
             {/* Collaborator Chris + Carousel Buttons */}
-            <div className="flex items-center gap-3">
-              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f1] px-3 py-1 border border-[#dededc] text-[12.5px] font-medium text-[#191812]">
+            <div className="flex items-center justify-between sm:justify-end gap-3">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f1] px-3 py-1 border border-[#dededc] text-[12px] sm:text-[12.5px] font-medium text-[#191812]">
                 <span className="size-2 rounded-full bg-[#3859ff]" />
                 Chris
               </div>
@@ -326,17 +326,17 @@ export default function MiroImpactAndCanvasSections({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => scrollContainer(canvasTrackRef, -1, 560)}
+                  onClick={() => scrollContainer(canvasTrackRef, -1, 340)}
                   aria-label="Previous slide"
-                  className="size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
+                  className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="size-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollContainer(canvasTrackRef, 1, 560)}
+                  onClick={() => scrollContainer(canvasTrackRef, 1, 340)}
                   aria-label="Next slide"
-                  className="size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
+                  className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
                 >
                   <ArrowRight className="size-4" />
                 </button>
@@ -347,14 +347,14 @@ export default function MiroImpactAndCanvasSections({
           {/* 4 Horizontal Feature Cards */}
           <div
             ref={canvasTrackRef}
-            className="mt-8 flex items-stretch gap-6 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-2"
+            className="mt-6 sm:mt-8 flex items-stretch gap-4 sm:gap-6 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-2"
           >
             {INTELLIGENT_CANVAS_CARDS.map((card) => (
               <div
                 key={card.id}
-                className="snap-start shrink-0 w-[85vw] sm:w-[520px] lg:w-[580px] flex flex-col gap-4"
+                className="snap-start shrink-0 w-[calc(100vw-56px)] max-w-[460px] sm:max-w-none sm:w-[520px] lg:w-[580px] flex flex-col gap-3.5 sm:gap-4"
               >
-                <div className="w-full aspect-[1.778/1] rounded-[20px] bg-[#f4f4f1] border border-[#e6e6e3] overflow-hidden">
+                <div className="w-full aspect-[1.778/1] rounded-[16px] sm:rounded-[20px] bg-[#f4f4f1] border border-[#e6e6e3] overflow-hidden">
                   <img
                     src={card.imageSrc}
                     alt={card.title}
@@ -363,12 +363,12 @@ export default function MiroImpactAndCanvasSections({
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-1">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 px-0.5 sm:px-1">
                   <div className="max-w-[430px]">
-                    <h3 className="text-[20px] font-medium text-[#191812] tracking-[-0.015em]">
+                    <h3 className="text-[18px] sm:text-[20px] font-medium text-[#191812] tracking-[-0.015em]">
                       {card.title}
                     </h3>
-                    <p className="mt-1 text-[14.5px] leading-[1.48] text-[#555a6a]">
+                    <p className="mt-1 text-[14px] sm:text-[14.5px] leading-[1.48] text-[#555a6a]">
                       {card.description}
                     </p>
                   </div>
@@ -387,9 +387,9 @@ export default function MiroImpactAndCanvasSections({
       </section>
 
       {/* 3. Dark Spotlight Banner: "The AI platform for teamwork" */}
-      <section id="teamwork-ai" className="w-full px-4 py-6">
+      <section id="teamwork-ai" className="w-full px-2.5 sm:px-4 py-4 sm:py-6">
         <div
-          className="relative w-full max-w-[1360px] mx-auto rounded-[32px] bg-[#191812] text-white py-20 sm:py-28 px-6 sm:px-12 overflow-hidden flex flex-col items-center text-center"
+          className="relative w-full max-w-[1360px] mx-auto rounded-[24px] sm:rounded-[32px] bg-[#191812] text-white py-12 sm:py-28 px-4 sm:px-12 overflow-hidden flex flex-col items-center text-center"
           style={{
             backgroundImage:
               "radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px)",
@@ -397,23 +397,23 @@ export default function MiroImpactAndCanvasSections({
           }}
         >
           <div className="relative z-10 max-w-[720px] flex flex-col items-center">
-            <h2 className="font-miro-apris text-[36px] sm:text-[50px] leading-[1.06] text-white">
+            <h2 className="font-miro-apris text-[32px] sm:text-[50px] leading-[1.08] text-white text-balance">
               The AI platform for teamwork
             </h2>
-            <p className="mt-4 text-[16px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[540px]">
+            <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[540px]">
               Move beyond individual AI productivity to team and cross-team
               collaboration with AI.
             </p>
             <Link
               href={isLoggedIn ? "/dashboard" : "/login?mode=signup"}
-              className="mt-7 inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-[#f4f4f1] text-[#191812] text-[14.5px] font-medium transition-colors"
+              className="mt-6 sm:mt-7 w-full sm:w-auto inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-[#f4f4f1] text-[#191812] text-[14.5px] font-medium transition-colors"
             >
               Explore Intelligent Canvas
             </Link>
           </div>
 
           {/* Interactive Video Showcase */}
-          <div className="relative z-10 mt-12 w-full max-w-[940px] aspect-video rounded-[24px] overflow-hidden border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
+          <div className="relative z-10 mt-8 sm:mt-12 w-full max-w-[940px] aspect-video rounded-[16px] sm:rounded-[24px] overflow-hidden border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
             {playingYoutube ? (
               <iframe
                 src="https://www.youtube-nocookie.com/embed/MjEgM6-O7Ts?autoplay=1&rel=0"
@@ -436,8 +436,8 @@ export default function MiroImpactAndCanvasSections({
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
                 <div className="absolute inset-0 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center">
-                  <span className="size-16 sm:size-20 rounded-full bg-white/95 text-[#191812] shadow-[0_8px_28px_rgba(0,0,0,0.3)] flex items-center justify-center transition-transform group-hover:scale-105">
-                    <Play className="size-7 fill-[#191812] ml-1" />
+                  <span className="size-13 sm:size-20 rounded-full bg-white/95 text-[#191812] shadow-[0_8px_28px_rgba(0,0,0,0.3)] flex items-center justify-center transition-transform group-hover:scale-105">
+                    <Play className="size-5 sm:size-7 fill-[#191812] ml-0.5 sm:ml-1" />
                   </span>
                 </div>
               </button>
@@ -449,28 +449,28 @@ export default function MiroImpactAndCanvasSections({
       {/* 4. "Need help getting started?" 6-Card Carousel */}
       <section
         id="get-started"
-        className="w-full py-16 sm:py-20 px-4 sm:px-8 overflow-hidden"
+        className="w-full py-12 sm:py-20 px-3.5 sm:px-8 overflow-hidden"
       >
         <div className="max-w-[1200px] mx-auto">
-          <div className="flex items-center justify-between gap-4 mb-8">
-            <h2 className="font-miro-roobert text-[28px] sm:text-[36px] font-normal tracking-[-0.02em] text-[#191812]">
+          <div className="flex items-center justify-between gap-3 mb-6 sm:mb-8">
+            <h2 className="font-miro-roobert text-[24px] sm:text-[36px] font-normal tracking-[-0.02em] leading-[1.15] text-[#191812]">
               Need help getting started?
             </h2>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => scrollContainer(resourceTrackRef, -1, 320)}
+                onClick={() => scrollContainer(resourceTrackRef, -1, 270)}
                 aria-label="Scroll resources left"
-                className="size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
+                className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="size-4" />
               </button>
               <button
                 type="button"
-                onClick={() => scrollContainer(resourceTrackRef, 1, 320)}
+                onClick={() => scrollContainer(resourceTrackRef, 1, 270)}
                 aria-label="Scroll resources right"
-                className="size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
+                className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
               >
                 <ArrowRight className="size-4" />
               </button>
@@ -479,16 +479,16 @@ export default function MiroImpactAndCanvasSections({
 
           <div
             ref={resourceTrackRef}
-            className="flex items-stretch gap-5 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-4"
+            className="flex items-stretch gap-3.5 sm:gap-5 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-4"
           >
             {GETTING_STARTED_CARDS.map((card) => {
               const isExternal = card.href.startsWith("http");
               const resolved = resolveCta(card.href);
               const inner = (
-                <div className="group w-[264px] h-[330px] rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-6 flex flex-col justify-between transition-all overflow-hidden relative">
+                <div className="group w-[236px] sm:w-[264px] h-[296px] sm:h-[330px] rounded-[20px] sm:rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-5 sm:p-6 flex flex-col justify-between transition-all overflow-hidden relative">
                   {/* Top Row: Category Pill + Arrow Up Right Button */}
                   <div className="flex items-center justify-between gap-2 relative z-10">
-                    <span className="inline-flex items-center rounded-lg bg-[#f4f4f1] px-2.5 py-1 text-[12px] font-medium text-[#42413a]">
+                    <span className="inline-flex items-center rounded-lg bg-[#f4f4f1] px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#42413a]">
                       {card.badge}
                     </span>
                     <span className="size-8 rounded-full bg-[#f4f4f1] group-hover:bg-[#191812] group-hover:text-white text-[#191812] flex items-center justify-center transition-colors">
@@ -503,12 +503,12 @@ export default function MiroImpactAndCanvasSections({
                       alt={card.title}
                       loading="lazy"
                       decoding="async"
-                      className="max-h-[168px] w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+                      className="max-h-[146px] sm:max-h-[168px] w-auto object-contain transition-transform duration-300 group-hover:scale-105"
                     />
                   </div>
 
                   {/* Title */}
-                  <h3 className="text-[18px] font-medium leading-snug text-[#191812] tracking-[-0.01em] relative z-10">
+                  <h3 className="text-[17px] sm:text-[18px] font-medium leading-snug text-[#191812] tracking-[-0.01em] relative z-10">
                     {card.title}
                   </h3>
                 </div>

@@ -586,6 +586,45 @@ export type Database = {
           },
         ]
       }
+      mcp_access_tokens: {
+        Row: {
+          created_at: string
+          id: string
+          label: string
+          last_used_at: string | null
+          token_hash: string
+          token_prefix: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          label?: string
+          last_used_at?: string | null
+          token_hash: string
+          token_prefix: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          label?: string
+          last_used_at?: string | null
+          token_hash?: string
+          token_prefix?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mcp_access_tokens_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           actor_id: string | null
@@ -1084,6 +1123,14 @@ export type Database = {
     }
     Functions: {
       get_board_session_info: { Args: { p_board_id: string }; Returns: Json }
+      mcp_execute_action: {
+        Args: {
+          p_token_hash: string
+          p_action: string
+          p_payload?: Json
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

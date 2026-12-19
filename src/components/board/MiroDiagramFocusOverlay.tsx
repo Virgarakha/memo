@@ -843,21 +843,30 @@ export default function MiroDiagramFocusOverlay({
           <button
             type="button"
             onClick={onBackToCanvas}
-            className="h-8 px-3 rounded-[8px] hover:bg-[#f2f2f4] text-[#1c1c1e] text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="h-8 px-2.5 sm:px-3 rounded-[8px] hover:bg-[#f2f2f4] text-[#1c1c1e] text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
             <Minimize2 className="w-3.5 h-3.5 text-[#555a6a]" />
-            <span>Back to canvas</span>
+            <span className="hidden sm:inline">Back to canvas</span>
+            <span className="sm:hidden">Done</span>
           </button>
         </div>
       </header>
 
       {/* 2. MAIN WORKSPACE ROW: LEFT SIDEBAR (SHAPES OR MERMAID) + CENTER DIAGRAM CANVAS */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
+        {/* Mobile Backdrop for Shapes / Mermaid Drawer */}
+        {leftPanel !== null && (
+          <div
+            onClick={() => setLeftPanel(null)}
+            className="md:hidden absolute inset-0 bg-black/20 z-10"
+          />
+        )}
+
         {/* LEFT PANEL A: SHAPES LIBRARY (SCREENSHOT 2) */}
         {leftPanel === "shapes" && (
           <aside
             onWheel={(e) => e.stopPropagation()}
-            className="w-[248px] bg-white border-r border-[#ececef] flex flex-col shrink-0 z-20"
+            className="absolute md:relative inset-y-0 left-0 w-[min(256px,82vw)] md:w-[248px] bg-white border-r border-[#ececef] shadow-xl md:shadow-none flex flex-col shrink-0 z-20"
           >
             <div className="p-3 border-b border-[#f1f1f4]">
               <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[#f4f4f6]">
@@ -940,7 +949,15 @@ export default function MiroDiagramFocusOverlay({
                               item.kind
                             );
                           }}
-                          onClick={() => addStandaloneShape(item.kind)}
+                          onClick={() => {
+                            addStandaloneShape(item.kind);
+                            if (
+                              typeof window !== "undefined" &&
+                              window.innerWidth < 768
+                            ) {
+                              setLeftPanel(null);
+                            }
+                          }}
                           title={`${item.label} (Klik atau tarik ke kanvas)`}
                           className="h-9 rounded-lg hover:bg-[#f2f2f5] text-[#1c1c1e] flex items-center justify-center transition cursor-pointer"
                         >
@@ -1022,7 +1039,15 @@ export default function MiroDiagramFocusOverlay({
                               item.kind
                             );
                           }}
-                          onClick={() => addStandaloneShape(item.kind)}
+                          onClick={() => {
+                            addStandaloneShape(item.kind);
+                            if (
+                              typeof window !== "undefined" &&
+                              window.innerWidth < 768
+                            ) {
+                              setLeftPanel(null);
+                            }
+                          }}
                           title={`${item.label} (Klik atau tarik ke kanvas)`}
                           className="h-9 rounded-lg hover:bg-[#eff1fe] text-[#1e295b] flex items-center justify-center transition cursor-pointer"
                         >
@@ -1054,7 +1079,7 @@ export default function MiroDiagramFocusOverlay({
         {leftPanel === "code" && (
           <aside
             onWheel={(e) => e.stopPropagation()}
-            className="w-[330px] bg-white border-r border-[#ececef] flex flex-col shrink-0 z-20"
+            className="absolute md:relative inset-y-0 left-0 w-[min(320px,88vw)] md:w-[330px] bg-white border-r border-[#ececef] shadow-xl md:shadow-none flex flex-col shrink-0 z-20"
           >
             <div className="h-11 px-3.5 border-b border-[#f1f1f4] flex items-center justify-between">
               <div className="flex items-center gap-2">
