@@ -6,6 +6,7 @@ import MiroDiagramCardWidget, {
 } from "@/components/board/MiroDiagramCardWidget";
 import MiroTableViewWidget from "@/components/board/MiroTableViewWidget";
 import CodeBlockWidget from "@/components/board/CodeBlockWidget";
+import ArtifactSandboxWidget from "@/components/board/ArtifactSandboxWidget";
 import type {
   CanvasWidget,
   FlowTargetFormat,
@@ -60,6 +61,7 @@ interface FormatWidgetRendererProps {
     launchMode: DiagramFocusLaunchMode
   ) => void;
   onGenerateErdFromCode?: (widget: CanvasWidget, code: string) => void;
+  onAskAiForArtifact?: (widget: CanvasWidget) => void;
   renderResizeHandle: () => React.ReactNode;
   renderAnchors: () => React.ReactNode;
 }
@@ -82,6 +84,7 @@ export default function FormatWidgetRenderer({
   onOpenDocFocus,
   onOpenDiagramFocus,
   onGenerateErdFromCode,
+  onAskAiForArtifact,
   renderResizeHandle,
   renderAnchors,
 }: FormatWidgetRendererProps) {
@@ -1784,6 +1787,23 @@ export default function FormatWidgetRenderer({
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}
         onGenerateErdFromCode={onGenerateErdFromCode}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
+    );
+  }
+
+  // 12. LIVE INTERACTIVE HTML / CHART ARTIFACT SANDBOX
+  if (widget.type === "artifact") {
+    return (
+      <ArtifactSandboxWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        outlineStyle={outlineStyle}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
+        onAskAiForArtifact={onAskAiForArtifact}
         renderAnchors={renderAnchors}
         renderResizeHandle={renderResizeHandle}
       />

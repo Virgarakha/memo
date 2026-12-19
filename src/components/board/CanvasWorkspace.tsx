@@ -33,6 +33,7 @@ import VoiceHuddleBar, {
 } from "@/components/board/VoiceHuddleBar";
 import TeamScreenShare from "@/components/board/TeamScreenShare";
 import NotificationBell from "@/components/notifications/NotificationBell";
+import BoardPagesMenu from "@/components/board/BoardPagesMenu";
 import FormatsMenu from "@/components/board/FormatsMenu";
 import FormatWidgetRenderer from "@/components/board/FormatWidgetRenderer";
 import type { DiagramFocusLaunchMode } from "@/components/board/MiroDiagramCardWidget";
@@ -97,6 +98,10 @@ import CommentsDrawer, {
 import AiIllustrationModal from "@/components/board/AiIllustrationModal";
 import ImageEditorModal from "@/components/board/ImageEditorModal";
 import BoardInsightsDrawer from "@/components/board/BoardInsightsDrawer";
+import WorkshopSuiteModal from "@/components/board/WorkshopSuiteModal";
+import ComponentLibraryDrawer from "@/components/board/ComponentLibraryDrawer";
+import MeetingToBoardModal from "@/components/board/MeetingToBoardModal";
+import BoardWebhooksModal from "@/components/board/BoardWebhooksModal";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 import {
   applyMultiSelectLayout,
@@ -156,9 +161,12 @@ import type {
   BoardAccessRequest,
   BoardComment,
   BoardMember,
+  BoardPageDef,
   BoardSessionInfo,
   CanvasTool,
   CanvasWidget,
+  ConnectorArrowStyle,
+  ConnectorLineStyle,
   ConnectorRouting,
   FlowTransitionType,
   HistoryCommand,
@@ -179,6 +187,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  Blocks,
   Check,
   Circle,
   Cloud,
@@ -211,6 +220,7 @@ import {
   Map as MapOverviewIcon,
   Maximize2,
   MessageCircleMore,
+  Mic,
   Minus,
   MonitorUp,
   MoreHorizontal,
@@ -244,6 +254,8 @@ import {
   Unlock,
   Upload,
   Video,
+  Vote,
+  Webhook,
   WifiOff,
   Workflow,
   X,
@@ -496,11 +508,80 @@ export default function CanvasWorkspace({
     !embedViewOnly && (canEdit || effectiveRole === "commenter");
 
   const [board, setBoard] = useState<Board>(initialBoard);
-  const [widgets, setWidgets] = useState<CanvasWidget[]>(initialWidgets);
+
+  // Multi-Page Boards (Figma-style pages inside 1 board)
+  const boardPages = useMemo<BoardPageDef[]>(() => {
+    const raw: unknown = board.pages;
+    if (Array.isArray(raw) && raw.length > 0) {
+      const valid: BoardPageDef[] = [];
+      for (const item of raw) {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.id === "string" && rec.id.trim()) {
+            valid.push({
+              id: rec.id,
+              name: (
+                typeof rec.name === "string" && rec.name.trim()
+                  ? rec.name
+                  : "Untitled Page"
+              ).slice(0, 48),
+            });
+          }
+        }
+      }
+      if (valid.length > 0) return valid;
+    }
+    return [{ id: "main", name: "Page 1" }];
+  }, [board]);
+
+  const [activePageId, setActivePageId] = useState<string>(
+    () => boardPages[0]?.id ?? "main"
+  );
+  const resolvedActivePageId = boardPages.some((p) => p.id === activePageId)
+    ? activePageId
+    : (boardPages[0]?.id ?? "main");
+  const activePageIdRef = useRef<string>(resolvedActivePageId);
+  useEffect(() => {
+    activePageIdRef.current = resolvedActivePageId;
+  }, [resolvedActivePageId]);
+
+  const [widgets, setWidgetsState] = useState<CanvasWidget[]>(initialWidgets);
+  const setWidgets = useCallback(
+    (updater: React.SetStateAction<CanvasWidget[]>) => {
+      setWidgetsState((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        const pageId = activePageIdRef.current || "main";
+        let changed = false;
+        const stamped = next.map((w) => {
+          if (w.page_id) return w;
+          changed = true;
+          return { ...w, page_id: pageId };
+        });
+        return changed ? stamped : next;
+      });
+    },
+    []
+  );
   const widgetsRef = useRef<CanvasWidget[]>(initialWidgets);
   useEffect(() => {
     widgetsRef.current = widgets;
   }, [widgets]);
+
+  const pageWidgets = useMemo(
+    () =>
+      widgets.filter((w) => (w.page_id || "main") === resolvedActivePageId),
+    [widgets, resolvedActivePageId]
+  );
+
+  const widgetCountByPage = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const pg of boardPages) counts[pg.id] = 0;
+    for (const w of widgets) {
+      const pid = w.page_id || "main";
+      counts[pid] = (counts[pid] ?? 0) + 1;
+    }
+    return counts;
+  }, [boardPages, widgets]);
 
   const [comments, setComments] = useState<BoardComment[]>(initialComments);
   const [members, setMembers] = useState<BoardMember[]>(initialMembers);
@@ -584,6 +665,16 @@ export default function CanvasWorkspace({
   const [githubSyncTargetWidget, setGithubSyncTargetWidget] =
     useState<CanvasWidget | null>(null);
   const [showGitHubSyncModal, setShowGitHubSyncModal] = useState(false);
+  const [showWorkshopModal, setShowWorkshopModal] = useState(false);
+  const [workshopLiveBadge, setWorkshopLiveBadge] = useState<string | null>(
+    null
+  );
+  const [showComponentLibrary, setShowComponentLibrary] = useState(false);
+  const [showMeetingModal, setShowMeetingModal] = useState(false);
+  const [showWebhooksModal, setShowWebhooksModal] = useState(false);
+  const [webhooksInitialTab, setWebhooksInitialTab] = useState<
+    "webhooks" | "github_push"
+  >("webhooks");
   const [showPrototypePlayer, setShowPrototypePlayer] =
     useState(initialPrototypeMode);
   const [prototypeTargetId, setPrototypeTargetId] = useState<string | null>(
@@ -846,8 +937,8 @@ export default function CanvasWorkspace({
   );
 
   const frameFlowGraph = useMemo(
-    () => resolvePresentationFrameFlow(widgets),
-    [widgets]
+    () => resolvePresentationFrameFlow(pageWidgets),
+    [pageWidgets]
   );
 
   const frames = frameFlowGraph.orderedFrames;
@@ -1484,6 +1575,7 @@ export default function CanvasWorkspace({
         sorted.map((w) => ({
           id: w.id,
           board_id: board.id,
+          page_id: w.page_id || activePageIdRef.current || "main",
           parent_frame_id: w.parent_frame_id,
           type: w.type,
           x: w.x,
@@ -6028,6 +6120,10 @@ export default function CanvasWorkspace({
       author_color: newComment.author_color,
     });
     void dispatchCommentNotifications(cleanText, newComment, false);
+    dispatchBoardWebhook(
+      "comment.created",
+      `New comment by ${persona.name}: "${cleanText.slice(0, 140)}"`
+    );
   }
 
   async function dispatchCommentNotifications(
@@ -6198,6 +6294,173 @@ export default function CanvasWorkspace({
   // ============================================================================
   // Miro Formats, Sidekicks, Executable Flows & Talktrack Recorder/Player
   // ============================================================================
+  function dispatchBoardWebhook(
+    event:
+      | "comment.created"
+      | "widget.created"
+      | "flow.completed"
+      | "github.pushed",
+    summary: string,
+    meta?: Record<string, unknown>
+  ) {
+    if (persona.isVisitor || embedViewOnly) return;
+    void fetch("/api/webhooks/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        boardId: board.id,
+        boardTitle: board.title,
+        event,
+        summary,
+        actorName: persona.name,
+        meta,
+      }),
+    }).catch(() => {});
+  }
+
+  async function insertWidgetsAtViewportCenter(
+    rawItems: CanvasWidget[],
+    toastLabel: string
+  ) {
+    if (!canEdit || rawItems.length === 0) return;
+    const before = widgetsRef.current;
+    const baseZ = before.reduce((m, w) => Math.max(m, w.z_index), 0);
+    const spawn = getViewportSpawnOrigin();
+
+    const spatial = rawItems.filter((w) => w.type !== "connector");
+    const minX =
+      spatial.length > 0 ? Math.min(...spatial.map((w) => w.x)) : 0;
+    const minY =
+      spatial.length > 0 ? Math.min(...spatial.map((w) => w.y)) : 0;
+    const dx = spawn.x - minX;
+    const dy = spawn.y - minY;
+
+    const prepared: CanvasWidget[] = rawItems.map((w, idx) => ({
+      ...w,
+      board_id: board.id,
+      page_id: resolvedActivePageId,
+      x: w.type === "connector" ? w.x : Math.round(w.x + dx),
+      y: w.type === "connector" ? w.y : Math.round(w.y + dy),
+      z_index: baseZ + idx + 1,
+    }));
+
+    const after = [...before, ...prepared];
+    widgetsRef.current = after;
+    setWidgets(after);
+    const selectableIds = prepared
+      .filter((w) => w.type !== "connector")
+      .map((w) => w.id);
+    if (selectableIds.length > 0) {
+      setSelectedIds(selectableIds);
+    }
+    pushHistory(toastLabel, before, after);
+    broadcastWidgetsUpsert(prepared, true);
+    await persistWidgetsUpsert(prepared);
+    showClipboardFeedback(toastLabel);
+    dispatchBoardWebhook(
+      "widget.created",
+      `${persona.name}: ${toastLabel} (${prepared.length} items)`
+    );
+  }
+
+  async function handleApplyWorkshopVotes(
+    votesByWidgetId: Record<string, number>
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const updated: CanvasWidget[] = [];
+    const nowIso = new Date().toISOString();
+    const after = before.map((w) => {
+      const addVotes = votesByWidgetId[w.id];
+      if (!addVotes) return w;
+      const next: CanvasWidget = {
+        ...w,
+        style: {
+          ...w.style,
+          votes: (w.style.votes ?? 0) + addVotes,
+        },
+        updated_at: nowIso,
+      };
+      updated.push(next);
+      return next;
+    });
+    if (updated.length === 0) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Apply Blind Dot-Votes", before, after);
+    broadcastWidgetsUpsert(updated, true);
+    await persistWidgetsUpsert(updated);
+    showClipboardFeedback(`Applied votes to ${updated.length} items ✓`);
+  }
+
+  async function handleSaveStoryPointsToWidget(
+    widgetId: string,
+    points: string
+  ) {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const nowIso = new Date().toISOString();
+    let changed: CanvasWidget | null = null;
+    const after = before.map((w) => {
+      if (w.id !== widgetId) return w;
+      changed = {
+        ...w,
+        style: {
+          ...w.style,
+          storyPoints: points,
+        },
+        updated_at: nowIso,
+      };
+      return changed;
+    });
+    if (!changed) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Save Story Points", before, after);
+    broadcastWidgetsUpsert([changed], true);
+    await persistWidgetsUpsert([changed]);
+    showClipboardFeedback(`Saved ${points} story points to card ✓`);
+  }
+
+  async function handleStampGitHubIssues(
+    created: Array<{ widgetId: string; issueNumber: number; htmlUrl: string }>,
+    repo: string
+  ) {
+    if (!canEdit || created.length === 0) return;
+    const map = new Map(created.map((c) => [c.widgetId, c]));
+    const before = widgetsRef.current;
+    const nowIso = new Date().toISOString();
+    const updated: CanvasWidget[] = [];
+    const after = before.map((w) => {
+      const hit = map.get(w.id);
+      if (!hit) return w;
+      const next: CanvasWidget = {
+        ...w,
+        style: {
+          ...w.style,
+          githubIssueNumber: hit.issueNumber,
+          githubIssueUrl: hit.htmlUrl,
+        },
+        updated_at: nowIso,
+      };
+      updated.push(next);
+      return next;
+    });
+    if (updated.length === 0) return;
+    widgetsRef.current = after;
+    setWidgets(after);
+    pushHistory("Push to GitHub Issues", before, after);
+    broadcastWidgetsUpsert(updated, true);
+    await persistWidgetsUpsert(updated);
+    showClipboardFeedback(
+      `Created ${created.length} GitHub issue(s) in ${repo} ✓`
+    );
+    dispatchBoardWebhook(
+      "github.pushed",
+      `${persona.name} created ${created.length} GitHub issue(s) in ${repo}`
+    );
+  }
+
   function getViewportSpawnOrigin(): { x: number; y: number } {
     const cam = cameraRef.current;
     return {
@@ -6216,6 +6479,7 @@ export default function CanvasWorkspace({
     const spawn = getViewportSpawnOrigin();
     const created = buildFormatPreset(category, presetKey, {
       boardId: board.id,
+      pageId: resolvedActivePageId,
       originX: spawn.x,
       originY: spawn.y,
       baseZ,
@@ -6530,6 +6794,7 @@ export default function CanvasWorkspace({
     const spawn = resolveSidekickSpawnOrigin();
     const created = buildWidgetsFromSidekickDrop(drop, {
       boardId: board.id,
+      pageId: resolvedActivePageId,
       originX: spawn.x,
       originY: spawn.y,
       baseZ,
@@ -6787,6 +7052,12 @@ export default function CanvasWorkspace({
       chain.length > 1
         ? `Executed ${chain.length}-step AI Flow pipeline ✓`
         : "AI Flow step executed ✓"
+    );
+    dispatchBoardWebhook(
+      "flow.completed",
+      chain.length > 1
+        ? `${persona.name} ran ${chain.length}-step AI Flow pipeline`
+        : `${persona.name} ran AI Flow "${flowWidget.content || "Flow"}"`
     );
   }
 
@@ -7894,7 +8165,7 @@ export default function CanvasWorkspace({
 
   const culledWidgets = useMemo(() => {
     const selSet = new Set(selectedIds);
-    const visibleItems = widgets.filter((w) => {
+    const visibleItems = pageWidgets.filter((w) => {
       if (w.style.hidden) return false;
       if (w.parent_frame_id) {
         const parent = widgetMap.get(w.parent_frame_id);
@@ -7917,7 +8188,7 @@ export default function CanvasWorkspace({
       if (a.type !== "frame" && b.type === "frame") return 1;
       return a.z_index - b.z_index;
     });
-  }, [widgets, selectedIds, editingWidgetId, visibleWorldRect, widgetMap]);
+  }, [pageWidgets, selectedIds, editingWidgetId, visibleWorldRect, widgetMap]);
 
   // Compute CSS clip-path for child widgets inside a Frame with Figma `Clip Content` enabled
   const computeChildClipInfo = useCallback(
@@ -8012,6 +8283,14 @@ export default function CanvasWorkspace({
 
   const primarySelected =
     selectedIds.length > 0 ? widgetMap.get(selectedIds[0]) ?? null : null;
+
+  const selectedWidgetsList = useMemo(
+    () =>
+      selectedIds
+        .map((id) => widgetMap.get(id))
+        .filter((w): w is CanvasWidget => Boolean(w)),
+    [selectedIds, widgetMap]
+  );
 
   const hasGroupedInSelection = useMemo(
     () => selectedIds.some((id) => Boolean(widgetMap.get(id)?.style.groupId)),
@@ -8147,6 +8426,111 @@ export default function CanvasWorkspace({
                 </span>
               </span>
             )}
+
+            {/* Multi-Page Switcher Pill (Figma-style Pages inside 1 Board) */}
+            <BoardPagesMenu
+              pages={boardPages}
+              activePageId={resolvedActivePageId}
+              widgetCountByPage={widgetCountByPage}
+              canEdit={canEdit}
+              onSelectPage={(pid) => {
+                setSelectedIds([]);
+                setEditingWidgetId(null);
+                setActivePageId(pid);
+              }}
+              onAddPage={(customName) => {
+                const newId = `pg-${generateUuid().slice(0, 8)}`;
+                const nextPages: BoardPageDef[] = [
+                  ...boardPages,
+                  {
+                    id: newId,
+                    name: customName || `Page ${boardPages.length + 1}`,
+                  },
+                ];
+                setSelectedIds([]);
+                setEditingWidgetId(null);
+                setActivePageId(newId);
+                void handlePatchBoard({
+                  pages: nextPages as unknown as NonNullable<Json>,
+                });
+                showClipboardFeedback(`Created ${nextPages[nextPages.length - 1].name} ✓`);
+              }}
+              onRenamePage={(pid, nextName) => {
+                const nextPages = boardPages.map((p) =>
+                  p.id === pid ? { ...p, name: nextName } : p
+                );
+                void handlePatchBoard({
+                  pages: nextPages as unknown as NonNullable<Json>,
+                });
+              }}
+              onDuplicatePage={(pid) => {
+                const srcPage = boardPages.find((p) => p.id === pid);
+                if (!srcPage) return;
+                const newId = `pg-${generateUuid().slice(0, 8)}`;
+                const nextPages: BoardPageDef[] = [
+                  ...boardPages,
+                  { id: newId, name: `${srcPage.name} Copy` },
+                ];
+                const sourceItems = widgetsRef.current.filter(
+                  (w) => (w.page_id || "main") === pid
+                );
+                const idMap = new Map<string, string>();
+                for (const item of sourceItems) {
+                  idMap.set(item.id, generateUuid());
+                }
+                const cloned: CanvasWidget[] = sourceItems.map((item) => ({
+                  ...item,
+                  id: idMap.get(item.id)!,
+                  page_id: newId,
+                  parent_frame_id:
+                    item.parent_frame_id && idMap.has(item.parent_frame_id)
+                      ? idMap.get(item.parent_frame_id)!
+                      : null,
+                  style: {
+                    ...item.style,
+                    fromId:
+                      item.style.fromId && idMap.has(item.style.fromId)
+                        ? idMap.get(item.style.fromId)!
+                        : item.style.fromId,
+                    toId:
+                      item.style.toId && idMap.has(item.style.toId)
+                        ? idMap.get(item.style.toId)!
+                        : item.style.toId,
+                  },
+                }));
+                setActivePageId(newId);
+                setSelectedIds([]);
+                if (cloned.length > 0) {
+                  setWidgets((prev) => [...prev, ...cloned]);
+                  broadcastWidgetsUpsert(cloned, true);
+                  void persistWidgetsUpsert(cloned);
+                }
+                void handlePatchBoard({
+                  pages: nextPages as unknown as NonNullable<Json>,
+                });
+                showClipboardFeedback(`Duplicated ${srcPage.name} ✓`);
+              }}
+              onDeletePage={(pid) => {
+                if (boardPages.length <= 1) return;
+                const nextPages = boardPages.filter((p) => p.id !== pid);
+                const toDeleteIds = widgetsRef.current
+                  .filter((w) => (w.page_id || "main") === pid)
+                  .map((w) => w.id);
+                if (resolvedActivePageId === pid) {
+                  setActivePageId(nextPages[0]?.id ?? "main");
+                  setSelectedIds([]);
+                }
+                if (toDeleteIds.length > 0) {
+                  const delSet = new Set(toDeleteIds);
+                  setWidgets((prev) => prev.filter((w) => !delSet.has(w.id)));
+                  void persistWidgetsDelete(toDeleteIds);
+                }
+                void handlePatchBoard({
+                  pages: nextPages as unknown as NonNullable<Json>,
+                });
+                showClipboardFeedback("Page deleted");
+              }}
+            />
 
             {/* Board Grid Settings Popover */}
             {canEdit && (
@@ -8644,8 +9028,22 @@ export default function CanvasWorkspace({
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
 
-            {/* Zone 3: Primary Board Actions (MCP, Insights, Sidekick, Present, Share) */}
+            {/* Zone 3: Primary Board Actions (Workshop Live Pill, Insights, MCP, Sidekick, Present, Share) */}
             <div className="flex items-center gap-1 shrink-0">
+              {workshopLiveBadge && (
+                <button
+                  type="button"
+                  onClick={() => setShowWorkshopModal(true)}
+                  title="Open active Workshop session"
+                  className="h-8 px-2.5 rounded-[7px] bg-[#eef2ff] border border-[#c7d4ff] text-[#3859ff] text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#e1e8ff] transition cursor-pointer"
+                >
+                  <Vote className="w-3.5 h-3.5 shrink-0" />
+                  <span className="max-w-[96px] truncate">
+                    {workshopLiveBadge}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -8911,9 +9309,83 @@ export default function CanvasWorkspace({
       <AnimatePresence>
         {showLayersPanel && !embedViewOnly && presentingIndex === null && (
           <LayersPanel
-            widgets={widgets}
+            widgets={pageWidgets}
             selectedIds={selectedIds}
             canEdit={canEdit}
+            pages={boardPages}
+            activePageId={resolvedActivePageId}
+            widgetCountByPage={widgetCountByPage}
+            onSelectPage={(pid) => {
+              setSelectedIds([]);
+              setEditingWidgetId(null);
+              setActivePageId(pid);
+            }}
+            onAddPage={() => {
+              const newId = `pg-${generateUuid().slice(0, 8)}`;
+              const nextPages: BoardPageDef[] = [
+                ...boardPages,
+                { id: newId, name: `Page ${boardPages.length + 1}` },
+              ];
+              setSelectedIds([]);
+              setEditingWidgetId(null);
+              setActivePageId(newId);
+              void handlePatchBoard({ pages: nextPages as unknown as NonNullable<Json> });
+              showClipboardFeedback(`Created Page ${boardPages.length + 1} ✓`);
+            }}
+            onRenamePage={(pid, nextName) => {
+              const nextPages = boardPages.map((p) =>
+                p.id === pid ? { ...p, name: nextName } : p
+              );
+              void handlePatchBoard({ pages: nextPages as unknown as NonNullable<Json> });
+            }}
+            onDuplicatePage={(pid) => {
+              const srcPage = boardPages.find((p) => p.id === pid);
+              if (!srcPage) return;
+              const newId = `pg-${generateUuid().slice(0, 8)}`;
+              const nextPages: BoardPageDef[] = [
+                ...boardPages,
+                { id: newId, name: `${srcPage.name} Copy` },
+              ];
+              const sourceItems = widgetsRef.current.filter(
+                (w) => (w.page_id || "main") === pid
+              );
+              const idMap = new Map<string, string>();
+              for (const item of sourceItems) idMap.set(item.id, generateUuid());
+              const cloned: CanvasWidget[] = sourceItems.map((item) => ({
+                ...item,
+                id: idMap.get(item.id)!,
+                page_id: newId,
+                parent_frame_id:
+                  item.parent_frame_id && idMap.has(item.parent_frame_id)
+                    ? idMap.get(item.parent_frame_id)!
+                    : null,
+              }));
+              setActivePageId(newId);
+              setSelectedIds([]);
+              if (cloned.length > 0) {
+                setWidgets((prev) => [...prev, ...cloned]);
+                broadcastWidgetsUpsert(cloned, true);
+                void persistWidgetsUpsert(cloned);
+              }
+              void handlePatchBoard({ pages: nextPages as unknown as NonNullable<Json> });
+            }}
+            onDeletePage={(pid) => {
+              if (boardPages.length <= 1) return;
+              const nextPages = boardPages.filter((p) => p.id !== pid);
+              const toDeleteIds = widgetsRef.current
+                .filter((w) => (w.page_id || "main") === pid)
+                .map((w) => w.id);
+              if (resolvedActivePageId === pid) {
+                setActivePageId(nextPages[0]?.id ?? "main");
+                setSelectedIds([]);
+              }
+              if (toDeleteIds.length > 0) {
+                const delSet = new Set(toDeleteIds);
+                setWidgets((prev) => prev.filter((w) => !delSet.has(w.id)));
+                void persistWidgetsDelete(toDeleteIds);
+              }
+              void handlePatchBoard({ pages: nextPages as unknown as NonNullable<Json> });
+            }}
             onSelectLayerIds={handleSelectLayerIds}
             onRenameLayer={handleRenameLayer}
             onRenameGroup={handleRenameGroup}
@@ -9463,6 +9935,27 @@ export default function CanvasWorkspace({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileBoardMenu(false);
+                      setShowWorkshopModal(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#eef2ff] flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Vote className="w-4 h-4 text-[#3859ff] shrink-0" />
+                      <span className="font-medium">
+                        Workshop: Voting &amp; Poker
+                      </span>
+                    </span>
+                    {workshopLiveBadge && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#eef2ff] text-[10.5px] font-semibold text-[#3859ff]">
+                        Live
+                      </span>
+                    )}
+                  </button>
+
                   {(canEdit || board.private_mode_active) && (
                     <button
                       type="button"
@@ -9561,6 +10054,53 @@ export default function CanvasWorkspace({
                     >
                       <LayoutPanelLeft className="w-4 h-4 text-[#555861] shrink-0" />
                       <span className="font-medium">Spaces &amp; Boards</span>
+                    </button>
+                  )}
+
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowComponentLibrary(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <Blocks className="w-4 h-4 text-[#555861] shrink-0" />
+                        <span className="font-medium">
+                          Components &amp; Icon Kits
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMobileBoardMenu(false);
+                          setShowMeetingModal(true);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#eef2ff] flex items-center gap-2.5 text-left cursor-pointer"
+                      >
+                        <Mic className="w-4 h-4 text-[#3859ff] shrink-0" />
+                        <span className="font-medium">AI Meeting-to-Board</span>
+                      </button>
+                    </>
+                  )}
+
+                  {!persona.isVisitor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBoardMenu(false);
+                        setWebhooksInitialTab("webhooks");
+                        setShowWebhooksModal(true);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[10px] hover:bg-[#f3f3f1] flex items-center gap-2.5 text-left cursor-pointer"
+                    >
+                      <Webhook className="w-4 h-4 text-[#555861] shrink-0" />
+                      <span className="font-medium">
+                        Webhooks &amp; GitHub Push
+                      </span>
                     </button>
                   )}
 
@@ -9852,6 +10392,17 @@ export default function CanvasWorkspace({
               setShowStampWheel(true);
               setActiveTool("stamp");
             }}
+            onOpenWorkshop={() => setShowWorkshopModal(true)}
+            onOpenComponentLibrary={() => setShowComponentLibrary(true)}
+            onOpenMeetingSynthesizer={() => setShowMeetingModal(true)}
+            onOpenWebhooks={
+              !persona.isVisitor
+                ? () => {
+                    setWebhooksInitialTab("webhooks");
+                    setShowWebhooksModal(true);
+                  }
+                : undefined
+            }
             onClose={() => setShowFormatsMenu(false)}
           />
         )}
@@ -10188,24 +10739,112 @@ export default function CanvasWorkspace({
               )}
 
               {primarySelected.type === "connector" && (
-                <select
-                  disabled={primarySelected.is_locked}
-                  value={primarySelected.style.routing || "curved"}
-                  onChange={(e) => {
-                    const nextRouting = e.target.value as ConnectorRouting;
-                    setConnectorRouting(nextRouting);
-                    mutateSelectedWidgets("Connector Routing", (w) => ({
-                      ...w,
-                      style: { ...w.style, routing: nextRouting },
-                    }));
-                  }}
-                  title="Connector Style"
-                  className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
-                >
-                  <option value="curved">Curved</option>
-                  <option value="elbow">Elbow</option>
-                  <option value="straight">Straight</option>
-                </select>
+                <div className="flex items-center gap-0.5">
+                  <select
+                    disabled={primarySelected.is_locked}
+                    value={primarySelected.style.routing || "curved"}
+                    onChange={(e) => {
+                      const nextRouting = e.target.value as ConnectorRouting;
+                      setConnectorRouting(nextRouting);
+                      mutateSelectedWidgets("Connector Routing", (w) => ({
+                        ...w,
+                        style: { ...w.style, routing: nextRouting },
+                      }));
+                    }}
+                    title="Connector Path Routing"
+                    className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                  >
+                    <option value="curved">Curved</option>
+                    <option value="elbow">Elbow</option>
+                    <option value="straight">Straight</option>
+                  </select>
+
+                  <select
+                    disabled={primarySelected.is_locked}
+                    value={primarySelected.style.lineStyle || "solid"}
+                    onChange={(e) => {
+                      const nextLine = e.target.value as ConnectorLineStyle;
+                      mutateSelectedWidgets("Connector Line Style", (w) => ({
+                        ...w,
+                        style: { ...w.style, lineStyle: nextLine },
+                      }));
+                    }}
+                    title="Line Dash Style"
+                    className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+
+                  <select
+                    disabled={primarySelected.is_locked}
+                    value={
+                      primarySelected.style.startArrowStyle ??
+                      (primarySelected.style.startArrow ? "arrow" : "none")
+                    }
+                    onChange={(e) => {
+                      const nextCap = e.target.value as ConnectorArrowStyle;
+                      mutateSelectedWidgets("Start Arrowhead", (w) => ({
+                        ...w,
+                        style: {
+                          ...w.style,
+                          startArrowStyle: nextCap,
+                          startArrow: nextCap !== "none",
+                        },
+                      }));
+                    }}
+                    title="Start Cap Style"
+                    className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                  >
+                    <option value="none">Start: None</option>
+                    <option value="arrow">Start: Arrow</option>
+                    <option value="diamond">Start: Diamond</option>
+                    <option value="circle">Start: Dot</option>
+                    <option value="crowfoot">Start: 1:N ERD</option>
+                  </select>
+
+                  <select
+                    disabled={primarySelected.is_locked}
+                    value={
+                      primarySelected.style.endArrowStyle ??
+                      (primarySelected.style.endArrow === false
+                        ? "none"
+                        : "arrow")
+                    }
+                    onChange={(e) => {
+                      const nextCap = e.target.value as ConnectorArrowStyle;
+                      mutateSelectedWidgets("End Arrowhead", (w) => ({
+                        ...w,
+                        style: {
+                          ...w.style,
+                          endArrowStyle: nextCap,
+                          endArrow: nextCap !== "none",
+                        },
+                      }));
+                    }}
+                    title="End Cap Style"
+                    className="h-7 px-1.5 rounded-[6px] hover:bg-[#f2f2f3] bg-transparent font-medium text-[11.5px] cursor-pointer focus:outline-none"
+                  >
+                    <option value="arrow">End: Arrow</option>
+                    <option value="none">End: None</option>
+                    <option value="diamond">End: Diamond</option>
+                    <option value="circle">End: Dot</option>
+                    <option value="crowfoot">End: 1:N ERD</option>
+                  </select>
+
+                  {!primarySelected.is_locked && (
+                    <button
+                      type="button"
+                      onClick={() => startEditingWidget(primarySelected.id)}
+                      title="Edit Connector Edge Label"
+                      className="h-7 px-2 rounded-[6px] hover:bg-[#f2f2f3] text-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <TypeIcon className="w-3 h-3 text-[#555861]" />
+                      <span>Label</span>
+                    </button>
+                  )}
+                </div>
               )}
 
               {/* 4. Mind Map Icon-Only Quick Branching */}
@@ -10445,7 +11084,7 @@ export default function CanvasWorkspace({
                 </div>
               )}
 
-              {/* 7. Quick Add Frame Icon when non-Frame selected */}
+              {/* 7. Quick Add Frame, Save Component & Push to GitHub Icons */}
               {primarySelected.type !== "frame" && (
                 <button
                   type="button"
@@ -10456,6 +11095,37 @@ export default function CanvasWorkspace({
                   <FrameIcon className="w-3.5 h-3.5" />
                 </button>
               )}
+
+              {!persona.isVisitor && (
+                <button
+                  type="button"
+                  onClick={() => setShowComponentLibrary(true)}
+                  title="Save selection to Team Component Library"
+                  className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-[#555861] hover:text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+                >
+                  <Blocks className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {!persona.isVisitor &&
+                selectedWidgetsList.some(
+                  (w) =>
+                    w.type === "sticky" ||
+                    w.type === "shape" ||
+                    w.type === "text"
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWebhooksInitialTab("github_push");
+                      setShowWebhooksModal(true);
+                    }}
+                    title="Push selected items as GitHub Issues"
+                    className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+                  >
+                    <GitHubMark className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
               {/* 7B. Unlink Interactive Hotspot button when widget has a hotspot target */}
               {primarySelected.type !== "frame" &&
@@ -11066,9 +11736,9 @@ export default function CanvasWorkspace({
               : "cursor-crosshair"
         }`}
       >
-        {/* Blank Board Quick-Start Empty State (Auto-hides once any widget is added) */}
+        {/* Blank Board Quick-Start Empty State (Auto-hides once any widget is added on active page) */}
         <AnimatePresence>
-          {widgets.length === 0 &&
+          {pageWidgets.length === 0 &&
             canEdit &&
             !embedViewOnly &&
             presentingIndex === null &&
@@ -11586,23 +12256,46 @@ export default function CanvasWorkspace({
                     </div>
                   )}
 
-                  {/* Sticky Footer: Author + Voting Reaction */}
-                  <div className="pt-2 flex items-center justify-between text-[10px] opacity-75">
-                    <span className="truncate font-semibold max-w-[110px]">
+                  {/* Sticky Footer: Author + Story Points + GitHub Issue + Voting Reaction */}
+                  <div className="pt-2 flex items-center justify-between gap-1 text-[10px] opacity-85">
+                    <span className="truncate font-semibold max-w-[82px] opacity-80">
                       {isMaskedByPrivateMode ? "Anonim" : w.author_name}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => handleVoteSticky(w, e)}
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full transition cursor-pointer ${
-                        (w.style.votes ?? 0) > 0
-                          ? "bg-slate-900/15 font-bold opacity-100"
-                          : "opacity-0 group-hover:opacity-100 hover:bg-slate-900/10"
-                      }`}
-                    >
-                      <ThumbsUp className="w-2.5 h-2.5" />
-                      <span>{w.style.votes ?? 0}</span>
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {w.style.storyPoints && (
+                        <span
+                          title="Planning Poker Story Points"
+                          className="px-1.5 py-0.5 rounded-full bg-[#3859ff] text-white font-bold text-[9.5px] leading-none"
+                        >
+                          {w.style.storyPoints} pt
+                        </span>
+                      )}
+                      {w.style.githubIssueNumber && (
+                        <a
+                          href={w.style.githubIssueUrl || "#"}
+                          target="_blank"
+                          rel="noreferrer"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          title={`Open GitHub Issue #${w.style.githubIssueNumber}`}
+                          className="px-1.5 py-0.5 rounded-full bg-[#1c1c1e] text-white font-bold text-[9.5px] leading-none hover:bg-[#3859ff] transition"
+                        >
+                          #{w.style.githubIssueNumber}
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => handleVoteSticky(w, e)}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full transition cursor-pointer ${
+                          (w.style.votes ?? 0) > 0
+                            ? "bg-slate-900/15 font-bold opacity-100"
+                            : "opacity-0 group-hover:opacity-100 hover:bg-slate-900/10"
+                        }`}
+                      >
+                        <ThumbsUp className="w-2.5 h-2.5" />
+                        <span>{w.style.votes ?? 0}</span>
+                      </button>
+                    </div>
                   </div>
 
                   {activeTool === "connector" && <AnchorDots widget={w} />}
@@ -11687,6 +12380,28 @@ export default function CanvasWorkspace({
                       />
                     )}
                   </svg>
+
+                  {(w.style.storyPoints || w.style.githubIssueNumber) && (
+                    <div className="absolute -top-2.5 right-2 z-20 flex items-center gap-1">
+                      {w.style.storyPoints && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#3859ff] text-white font-bold text-[9.5px] shadow-xs">
+                          {w.style.storyPoints} pt
+                        </span>
+                      )}
+                      {w.style.githubIssueNumber && (
+                        <a
+                          href={w.style.githubIssueUrl || "#"}
+                          target="_blank"
+                          rel="noreferrer"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="px-1.5 py-0.5 rounded-full bg-[#1c1c1e] text-white font-bold text-[9.5px] shadow-xs hover:bg-[#3859ff] transition"
+                        >
+                          #{w.style.githubIssueNumber}
+                        </a>
+                      )}
+                    </div>
+                  )}
 
                   <div
                     className="relative z-10 w-full px-5 py-3 font-medium leading-relaxed"
@@ -12049,6 +12764,10 @@ export default function CanvasWorkspace({
                     }
                   }}
                   onGenerateErdFromCode={handleGenerateErdFromCode}
+                  onAskAiForArtifact={(aw) => {
+                    setSelectedIds([aw.id]);
+                    openAiSidekickExpanded();
+                  }}
                   renderAnchors={() =>
                     activeTool === "connector" ? <AnchorDots widget={w} /> : null
                   }
@@ -12086,6 +12805,48 @@ export default function CanvasWorkspace({
                 orient="auto-start-reverse"
               >
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="context-stroke" />
+              </marker>
+              <marker
+                id="canvas-diamond"
+                viewBox="0 0 12 12"
+                refX="10"
+                refY="6"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path
+                  d="M 1 6 L 6 2 L 11 6 L 6 10 z"
+                  fill="context-stroke"
+                />
+              </marker>
+              <marker
+                id="canvas-circle"
+                viewBox="0 0 10 10"
+                refX="5"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto-start-reverse"
+              >
+                <circle cx="5" cy="5" r="3.5" fill="context-stroke" />
+              </marker>
+              <marker
+                id="canvas-crowfoot"
+                viewBox="0 0 14 14"
+                refX="12"
+                refY="7"
+                markerWidth="8.5"
+                markerHeight="8.5"
+                orient="auto-start-reverse"
+              >
+                <path
+                  d="M 1 7 L 13 2 M 1 7 L 13 7 M 1 7 L 13 12 M 4 2 L 4 12"
+                  fill="none"
+                  stroke="context-stroke"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
               </marker>
               <marker
                 id="prototype-flow-arrowhead"
@@ -12164,11 +12925,34 @@ export default function CanvasWorkspace({
                           ? (w.style.strokeWidth || 2.5) + 1
                           : w.style.strokeWidth || 2.5
                       }
-                      markerEnd={
-                        w.style.endArrow === false
-                          ? undefined
-                          : "url(#canvas-arrowhead)"
+                      strokeDasharray={
+                        w.style.lineStyle === "dashed"
+                          ? "8 5"
+                          : w.style.lineStyle === "dotted"
+                            ? "2.5 4.5"
+                            : undefined
                       }
+                      strokeLinecap="round"
+                      markerStart={(() => {
+                        const cap =
+                          w.style.startArrowStyle ??
+                          (w.style.startArrow ? "arrow" : "none");
+                        if (cap === "arrow") return "url(#canvas-arrowhead)";
+                        if (cap === "diamond") return "url(#canvas-diamond)";
+                        if (cap === "circle") return "url(#canvas-circle)";
+                        if (cap === "crowfoot") return "url(#canvas-crowfoot)";
+                        return undefined;
+                      })()}
+                      markerEnd={(() => {
+                        const cap =
+                          w.style.endArrowStyle ??
+                          (w.style.endArrow === false ? "none" : "arrow");
+                        if (cap === "arrow") return "url(#canvas-arrowhead)";
+                        if (cap === "diamond") return "url(#canvas-diamond)";
+                        if (cap === "circle") return "url(#canvas-circle)";
+                        if (cap === "crowfoot") return "url(#canvas-crowfoot)";
+                        return undefined;
+                      })()}
                       className="pointer-events-none"
                     />
                     {(w.content || editingWidgetId === w.id) && (
@@ -13069,9 +13853,9 @@ export default function CanvasWorkspace({
 
         {/* Interactive Minimap & Live Collaborator Radar (Toggled from Miro Bottom-Right Overview Bar) */}
         {!embedViewOnly && showMinimap && (
-          widgets.length > 0 || peerList.length > 0 ? (
+          pageWidgets.length > 0 || peerList.length > 0 ? (
             <Minimap
-              widgets={widgets}
+              widgets={pageWidgets}
               peers={peerList}
               camera={camera}
               viewportSize={viewportSize}
@@ -14035,6 +14819,85 @@ export default function CanvasWorkspace({
           />
         )}
       </AnimatePresence>
+
+      {/* Feature 3: Realtime Blind Dot-Voting & Agile Planning Poker Workshop Suite */}
+      {!embedViewOnly && (
+        <WorkshopSuiteModal
+          open={showWorkshopModal}
+          boardId={board.id}
+          persona={{
+            clientId: persona.clientId,
+            name: persona.name,
+            color: persona.color,
+          }}
+          widgets={pageWidgets}
+          canEdit={canEdit}
+          onFocusWidget={(wId) => {
+            focusWidgetOnMount(wId);
+            setSelectedIds([wId]);
+          }}
+          onApplyVotesToCanvas={(map) => void handleApplyWorkshopVotes(map)}
+          onSaveStoryPointsToWidget={(wId, pts) =>
+            void handleSaveStoryPointsToWidget(wId, pts)
+          }
+          onActiveBadgeChange={setWorkshopLiveBadge}
+          onClose={() => setShowWorkshopModal(false)}
+        />
+      )}
+
+      {/* Feature 4: Reusable Component Library & Cloud/UI Icon Kits Drawer */}
+      <AnimatePresence>
+        {showComponentLibrary && canEdit && (
+          <ComponentLibraryDrawer
+            open={showComponentLibrary}
+            teamId={board.team_id}
+            boardId={board.id}
+            activePageId={resolvedActivePageId}
+            userId={persona.userId}
+            authorName={persona.name}
+            selectedWidgets={selectedWidgetsList}
+            canEdit={canEdit}
+            onInsertWidgets={(items, label) =>
+              void insertWidgetsAtViewportCenter(items, label)
+            }
+            onClose={() => setShowComponentLibrary(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Feature 5: AI Meeting-to-Board Live Recorder & Transcript Synthesizer */}
+      {!embedViewOnly && canEdit && (
+        <MeetingToBoardModal
+          open={showMeetingModal}
+          boardId={board.id}
+          activePageId={resolvedActivePageId}
+          userId={persona.userId}
+          authorName={persona.name}
+          onDropWidgets={(items, label) =>
+            void insertWidgetsAtViewportCenter(items, label)
+          }
+          onClose={() => setShowMeetingModal(false)}
+        />
+      )}
+
+      {/* Feature 6: Two-Way GitHub Issue Creation & Outgoing Board Webhooks */}
+      {!embedViewOnly && !persona.isVisitor && showWebhooksModal && (
+        <BoardWebhooksModal
+          key={webhooksInitialTab}
+          open={showWebhooksModal}
+          initialTab={webhooksInitialTab}
+          boardId={board.id}
+          boardTitle={board.title}
+          userId={persona.userId}
+          actorName={persona.name}
+          selectedWidgets={selectedWidgetsList}
+          onStampGitHubIssues={(created, repo) =>
+            void handleStampGitHubIssues(created, repo)
+          }
+          onNotify={(msg) => showClipboardFeedback(msg)}
+          onClose={() => setShowWebhooksModal(false)}
+        />
+      )}
     </div>
   );
 }

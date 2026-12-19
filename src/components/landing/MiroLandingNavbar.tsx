@@ -54,7 +54,7 @@ const MEGA_MENUS: Record<string, NavColumn[]> = {
       heading: "Featured",
       items: [
         { label: "Explore AI Playbooks", href: "#use-cases" },
-        { label: "Explore Templates", href: "#get-started" },
+        { label: "Explore Templates", href: "/explore" },
       ],
     },
     {
@@ -229,6 +229,14 @@ export default function MiroLandingNavbar({
               );
             })}
             <li>
+              <Link
+                href="/explore"
+                className="inline-flex items-center rounded-md px-3 py-2 text-[14px] font-medium text-[#191812] hover:bg-[#f4f4f1] transition-colors"
+              >
+                Explore
+              </Link>
+            </li>
+            <li>
               <a
                 href="#get-started"
                 className="inline-flex items-center rounded-md px-3 py-2 text-[14px] font-medium text-[#191812] hover:bg-[#f4f4f1] transition-colors"
@@ -398,10 +406,17 @@ export default function MiroLandingNavbar({
                 })}
 
                 <div className="py-1.5 flex items-center justify-between gap-2">
+                  <Link
+                    href="/explore"
+                    onClick={() => setMobileOpen(false)}
+                    className="py-2 px-1 text-[15px] font-semibold text-[#3859ff]"
+                  >
+                    Explore
+                  </Link>
                   <a
                     href="#get-started"
                     onClick={() => setMobileOpen(false)}
-                    className="flex-1 py-2 px-1 text-[15px] font-semibold text-[#191812]"
+                    className="flex-1 py-2 px-2 text-[15px] font-semibold text-[#191812]"
                   >
                     Pricing
                   </a>
@@ -412,7 +427,7 @@ export default function MiroLandingNavbar({
                     onClick={() => setMobileOpen(false)}
                     className="py-2 px-2 text-[13.5px] font-medium text-[#42413a]"
                   >
-                    Contact sales ↗
+                    GitHub ↗
                   </a>
                 </div>
               </div>

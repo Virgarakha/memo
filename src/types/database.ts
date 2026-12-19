@@ -293,6 +293,67 @@ export type Database = {
           },
         ]
       }
+      board_webhooks: {
+        Row: {
+          board_id: string
+          created_at: string
+          created_by: string | null
+          events: string[]
+          id: string
+          is_active: boolean
+          last_status_code: number | null
+          last_triggered_at: string | null
+          name: string
+          provider: string
+          secret: string
+          target_url: string
+        }
+        ComputedFields: never
+        Insert: {
+          board_id: string
+          created_at?: string
+          created_by?: string | null
+          events?: string[]
+          id?: string
+          is_active?: boolean
+          last_status_code?: number | null
+          last_triggered_at?: string | null
+          name: string
+          provider?: string
+          secret?: string
+          target_url: string
+        }
+        Update: {
+          board_id?: string
+          created_at?: string
+          created_by?: string | null
+          events?: string[]
+          id?: string
+          is_active?: boolean
+          last_status_code?: number | null
+          last_triggered_at?: string | null
+          name?: string
+          provider?: string
+          secret?: string
+          target_url?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "board_webhooks_board_id_fkey"
+            columns: ["board_id"]
+            isOneToOne: false
+            referencedRelation: "boards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "board_webhooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       board_widgets: {
         Row: {
           author_name: string
@@ -303,6 +364,7 @@ export type Database = {
           height: number
           id: string
           is_locked: boolean
+          page_id: string
           parent_frame_id: string | null
           rotation: number
           style: NonNullable<Json>
@@ -323,6 +385,7 @@ export type Database = {
           height?: number
           id?: string
           is_locked?: boolean
+          page_id?: string
           parent_frame_id?: string | null
           rotation?: number
           style?: NonNullable<Json>
@@ -342,6 +405,7 @@ export type Database = {
           height?: number
           id?: string
           is_locked?: boolean
+          page_id?: string
           parent_frame_id?: string | null
           rotation?: number
           style?: NonNullable<Json>
@@ -385,6 +449,7 @@ export type Database = {
           is_archived: boolean
           last_opened_at: string
           owner_id: string
+          pages: NonNullable<Json>
           private_mode_active: boolean
           public_access: string
           space_id: string | null
@@ -405,6 +470,7 @@ export type Database = {
           is_archived?: boolean
           last_opened_at?: string
           owner_id: string
+          pages?: NonNullable<Json>
           private_mode_active?: boolean
           public_access?: string
           space_id?: string | null
@@ -424,6 +490,7 @@ export type Database = {
           is_archived?: boolean
           last_opened_at?: string
           owner_id?: string
+          pages?: NonNullable<Json>
           private_mode_active?: boolean
           public_access?: string
           space_id?: string | null
@@ -1117,18 +1184,70 @@ export type Database = {
           },
         ]
       }
+      workspace_components: {
+        Row: {
+          category: string
+          created_at: string
+          creator_id: string | null
+          creator_name: string
+          id: string
+          name: string
+          team_id: string
+          widget_count: number
+          widgets_snapshot: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          created_at?: string
+          creator_id?: string | null
+          creator_name?: string
+          id?: string
+          name: string
+          team_id: string
+          widget_count?: number
+          widgets_snapshot?: NonNullable<Json>
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          creator_id?: string | null
+          creator_name?: string
+          id?: string
+          name?: string
+          team_id?: string
+          widget_count?: number
+          widgets_snapshot?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_components_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_components_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
       get_board_session_info: { Args: { p_board_id: string }; Returns: Json }
+      increment_template_downloads: {
+        Args: { p_template_id: string }
+        Returns: undefined
+      }
       mcp_execute_action: {
-        Args: {
-          p_token_hash: string
-          p_action: string
-          p_payload?: Json
-        }
+        Args: { p_action: string; p_payload?: Json; p_token_hash: string }
         Returns: Json
       }
     }
@@ -1263,3 +1382,4 @@ export const Constants = {
     Enums: {},
   },
 } as const
+

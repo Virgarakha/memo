@@ -1058,6 +1058,20 @@ export default function DashboardClient({
               );
             })}
 
+            <Link
+              href="/explore"
+              onClick={() => setMobileSidebarOpen(false)}
+              className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[#555861] hover:bg-[#f7f7f5] hover:text-[#1c1c1e] transition"
+            >
+              <span className="flex items-center gap-2.5">
+                <Globe className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Explore Community</span>
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-[#f2f2ef] text-[#555861] text-[10px] font-semibold">
+                Hub
+              </span>
+            </Link>
+
             <button
               type="button"
               onClick={() => {

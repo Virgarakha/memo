@@ -2,15 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "motion/react";
-import type { CanvasWidget } from "@/types/memo";
+import type { BoardPageDef, CanvasWidget } from "@/types/memo";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Code2,
   Columns3,
+  Copy,
   Eye,
   EyeOff,
   FileText,
@@ -25,13 +27,17 @@ import {
   Layers,
   Lock,
   Map as MapIcon,
+  Pencil,
   PenTool,
+  Play,
+  Plus,
   Search,
   Shapes,
   Smartphone,
   Sparkles,
   StickyNote,
   Table2,
+  Trash2,
   Type as TypeIcon,
   Ungroup,
   Unlock,
@@ -44,6 +50,14 @@ interface LayersPanelProps {
   widgets: CanvasWidget[];
   selectedIds: string[];
   canEdit: boolean;
+  pages?: BoardPageDef[];
+  activePageId?: string;
+  widgetCountByPage?: Record<string, number>;
+  onSelectPage?: (pageId: string) => void;
+  onAddPage?: () => void;
+  onRenamePage?: (pageId: string, name: string) => void;
+  onDuplicatePage?: (pageId: string) => void;
+  onDeletePage?: (pageId: string) => void;
   onSelectLayerIds: (ids: string[], focusCamera?: boolean) => void;
   onRenameLayer: (widgetId: string, newName: string) => void;
   onRenameGroup: (groupId: string, newName: string) => void;
@@ -103,6 +117,8 @@ function LayerTypeIcon({ type }: { type: CanvasWidget["type"] }) {
       return <GitFork className={cls} />;
     case "code":
       return <Code2 className={cls} />;
+    case "artifact":
+      return <Play className="w-3.5 h-3.5 text-[#3859ff] shrink-0" />;
     case "sticker":
       return <Sparkles className={cls} />;
     default:
@@ -203,6 +219,14 @@ export default function LayersPanel({
   widgets,
   selectedIds,
   canEdit,
+  pages = [],
+  activePageId = "main",
+  widgetCountByPage = {},
+  onSelectPage,
+  onAddPage,
+  onRenamePage,
+  onDuplicatePage,
+  onDeletePage,
   onSelectLayerIds,
   onRenameLayer,
   onRenameGroup,
@@ -216,6 +240,9 @@ export default function LayersPanel({
   onClose,
 }: LayersPanelProps) {
   const [search, setSearch] = useState("");
+  const [pagesExpanded, setPagesExpanded] = useState(true);
+  const [renamingPageId, setRenamingPageId] = useState<string | null>(null);
+  const [renamingPageDraft, setRenamingPageDraft] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -649,6 +676,134 @@ export default function LayersPanel({
           </button>
         </div>
       </div>
+
+      {pages.length > 0 && onSelectPage && (
+        <div className="border-b border-[#ecece9] bg-[#fcfcfb]">
+          <div className="px-2.5 py-1.5 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setPagesExpanded((v) => !v)}
+              className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#656871] hover:text-[#1c1c1e] cursor-pointer"
+            >
+              {pagesExpanded ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronRight className="w-3 h-3" />
+              )}
+              <span>Pages ({pages.length})</span>
+            </button>
+            {canEdit && onAddPage && (
+              <button
+                type="button"
+                onClick={onAddPage}
+                title="Add new page"
+                className="w-5.5 h-5.5 rounded-[5px] hover:bg-[#eeeeeb] text-[#555861] hover:text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {pagesExpanded && (
+            <div className="px-1.5 pb-1.5 max-h-36 overflow-y-auto space-y-0.5">
+              {pages.map((pg) => {
+                const isActive = pg.id === activePageId;
+                const isRen = renamingPageId === pg.id;
+                const count = widgetCountByPage[pg.id] ?? 0;
+                return (
+                  <div
+                    key={pg.id}
+                    className={`group flex items-center justify-between gap-1 px-2 py-1 rounded-[6px] text-xs transition ${
+                      isActive
+                        ? "bg-[#eef2ff] text-[#3859ff] font-semibold"
+                        : "text-[#3a3d45] hover:bg-[#f2f2ef]"
+                    }`}
+                  >
+                    {isRen ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={renamingPageDraft}
+                        onChange={(e) => setRenamingPageDraft(e.target.value)}
+                        onBlur={() => {
+                          if (renamingPageDraft.trim() && onRenamePage) {
+                            onRenamePage(pg.id, renamingPageDraft.trim());
+                          }
+                          setRenamingPageId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") {
+                            if (renamingPageDraft.trim() && onRenamePage) {
+                              onRenamePage(pg.id, renamingPageDraft.trim());
+                            }
+                            setRenamingPageId(null);
+                          }
+                          if (e.key === "Escape") setRenamingPageId(null);
+                        }}
+                        className="flex-1 min-w-0 px-1 py-0.2 rounded bg-white border border-[#3859ff] text-xs text-[#1c1c1e] focus:outline-none select-text"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPage(pg.id)}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        {isActive ? (
+                          <Check className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <span className="w-3 shrink-0" />
+                        )}
+                        <span className="truncate">{pg.name}</span>
+                        <span className="text-[10px] opacity-60 tabular-nums shrink-0">
+                          {count}
+                        </span>
+                      </button>
+                    )}
+
+                    {canEdit && !isRen && (
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                        {onRenamePage && (
+                          <button
+                            type="button"
+                            title="Rename page"
+                            onClick={() => {
+                              setRenamingPageId(pg.id);
+                              setRenamingPageDraft(pg.name);
+                            }}
+                            className="p-0.5 rounded hover:bg-black/8 text-[#656871] cursor-pointer"
+                          >
+                            <Pencil className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                        {onDuplicatePage && (
+                          <button
+                            type="button"
+                            title="Duplicate page"
+                            onClick={() => onDuplicatePage(pg.id)}
+                            className="p-0.5 rounded hover:bg-black/8 text-[#656871] cursor-pointer"
+                          >
+                            <Copy className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                        {onDeletePage && pages.length > 1 && (
+                          <button
+                            type="button"
+                            title="Delete page"
+                            onClick={() => onDeletePage(pg.id)}
+                            className="p-0.5 rounded hover:bg-rose-50 text-[#656871] hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="p-2 border-b border-[#ecece9]">
         <div className="relative">

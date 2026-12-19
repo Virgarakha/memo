@@ -5,12 +5,18 @@ import {
   parseMermaidToDiagram,
 } from "@/lib/diagram-engine";
 import { DEFAULT_CODE_SNIPPET } from "@/components/board/CodeBlockWidget";
+import {
+  DEFAULT_ARTIFACT_CALCULATOR_HTML,
+  DEFAULT_ARTIFACT_DASHBOARD_HTML,
+  DEFAULT_ARTIFACT_LANDING_HTML,
+} from "@/components/board/ArtifactSandboxWidget";
 import { generateUuid } from "@/lib/id";
 
 export type FormatCategoryKey =
   | "prototype"
   | "diagram"
   | "code"
+  | "artifact"
   | "table"
   | "timeline"
   | "kanban"
@@ -24,6 +30,7 @@ export type FormatCategoryKey =
 
 export interface FormatBuildContext {
   boardId: string;
+  pageId?: string;
   originX: number;
   originY: number;
   baseZ: number;
@@ -41,6 +48,7 @@ function makeWidget(
   return {
     id: partial.id ?? generateUuid(),
     board_id: ctx.boardId,
+    page_id: partial.page_id ?? ctx.pageId ?? "main",
     parent_frame_id: partial.parent_frame_id,
     type: partial.type,
     x: Math.round(partial.x),
@@ -922,6 +930,39 @@ export function buildFormatPreset(
               : isPy
                 ? `def cluster_sticky_notes(notes: list[str]) -> dict[str, list[str]]:\n    clusters: dict[str, list[str]] = {}\n    for note in notes:\n        key = note.split()[0].lower() if note else "general"\n        clusters.setdefault(key, []).append(note)\n    return clusters`
                 : DEFAULT_CODE_SNIPPET,
+          },
+        },
+      }),
+    ];
+  }
+
+  // 13. LIVE INTERACTIVE HTML / TAILWIND / CHART ARTIFACT SANDBOX
+  if (category === "artifact") {
+    const isCalc = presetKey === "calculator";
+    const isLanding = presetKey === "landing";
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "artifact",
+        x,
+        y,
+        width: isCalc ? 440 : isLanding ? 460 : 580,
+        height: isCalc ? 400 : isLanding ? 410 : 420,
+        z_index: z + 1,
+        content: isCalc
+          ? "ROI & Savings Calculator"
+          : isLanding
+            ? "Interactive Concept Card"
+            : "Live KPI Dashboard Artifact",
+        style: {
+          artifactData: {
+            preset: isCalc ? "calculator" : isLanding ? "landing" : "dashboard",
+            theme: isLanding ? "dark" : "light",
+            html: isCalc
+              ? DEFAULT_ARTIFACT_CALCULATOR_HTML
+              : isLanding
+                ? DEFAULT_ARTIFACT_LANDING_HTML
+                : DEFAULT_ARTIFACT_DASHBOARD_HTML,
           },
         },
       }),

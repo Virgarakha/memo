@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
 import {
   BarChart3,
+  Blocks,
   ChevronRight,
   Code2,
   Columns3,
@@ -15,7 +16,9 @@ import {
   Grid2x2,
   LayoutTemplate,
   Map as MapIcon,
+  Mic,
   Network,
+  Play,
   Presentation,
   Smartphone,
   Sparkles,
@@ -24,6 +27,7 @@ import {
   Video,
   Vote,
   Wand2,
+  Webhook,
   Workflow,
   X,
 } from "lucide-react";
@@ -57,6 +61,16 @@ const FORMAT_MENU_ENTRIES: FormatMenuEntry[] = [
     templates: [
       { key: "typescript", label: "TypeScript snippet" },
       { key: "python", label: "Python script" },
+    ],
+  },
+  {
+    key: "artifact",
+    label: "Live UI Sandbox",
+    Icon: Play,
+    simplePreset: { key: "dashboard", label: "KPI Dashboard" },
+    templates: [
+      { key: "calculator", label: "ROI Calculator" },
+      { key: "landing", label: "Interactive Concept" },
     ],
   },
   {
@@ -162,6 +176,10 @@ interface FormatsMenuProps {
   onOpenInsightsDrawer?: () => void;
   onOpenTemplates?: () => void;
   onOpenStamps?: () => void;
+  onOpenWorkshop?: () => void;
+  onOpenComponentLibrary?: () => void;
+  onOpenMeetingSynthesizer?: () => void;
+  onOpenWebhooks?: () => void;
   onClose: () => void;
 }
 
@@ -179,6 +197,10 @@ export default function FormatsMenu({
   onOpenInsightsDrawer,
   onOpenTemplates,
   onOpenStamps,
+  onOpenWorkshop,
+  onOpenComponentLibrary,
+  onOpenMeetingSynthesizer,
+  onOpenWebhooks,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -320,7 +342,11 @@ export default function FormatsMenu({
             </>
           )}
 
-          {(onOpenGitHubSync ||
+          {(onOpenWorkshop ||
+            onOpenComponentLibrary ||
+            onOpenMeetingSynthesizer ||
+            onOpenWebhooks ||
+            onOpenGitHubSync ||
             onOpenPrototypePlayer ||
             onOpenMcpModal ||
             onOpenInsightsDrawer) && (
@@ -329,6 +355,66 @@ export default function FormatsMenu({
               <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
                 Apps &amp; Integrations
               </p>
+              {onOpenWorkshop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenWorkshop();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Vote className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span className="truncate">Workshop: Voting &amp; Poker</span>
+                  </span>
+                </button>
+              )}
+              {onOpenComponentLibrary && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenComponentLibrary();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Blocks className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Components &amp; Icon Kits</span>
+                  </span>
+                </button>
+              )}
+              {onOpenMeetingSynthesizer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenMeetingSynthesizer();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Mic className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span className="truncate">AI Meeting-to-Board</span>
+                  </span>
+                </button>
+              )}
+              {onOpenWebhooks && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenWebhooks();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Webhook className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Webhooks &amp; GitHub Push</span>
+                  </span>
+                </button>
+              )}
               {onOpenGitHubSync && (
                 <button
                   type="button"

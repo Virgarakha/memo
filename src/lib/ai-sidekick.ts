@@ -679,6 +679,7 @@ export function buildWidgetsFromSidekickDrop(
   drop: SidekickCanvasDrop,
   params: {
     boardId: string;
+    pageId?: string;
     originX: number;
     originY: number;
     baseZ: number;
@@ -686,7 +687,7 @@ export function buildWidgetsFromSidekickDrop(
     authorName: string;
   }
 ): CanvasWidget[] {
-  const { boardId, originX, originY, baseZ, userId, authorName } = params;
+  const { boardId, pageId = "main", originX, originY, baseZ, userId, authorName } = params;
   let z = baseZ + 1;
 
   const mk = (
@@ -697,6 +698,7 @@ export function buildWidgetsFromSidekickDrop(
   ): CanvasWidget => ({
     id: partial.id ?? generateUuid(),
     board_id: boardId,
+    page_id: partial.page_id ?? pageId,
     parent_frame_id: partial.parent_frame_id,
     type: partial.type,
     x: Math.round(partial.x),

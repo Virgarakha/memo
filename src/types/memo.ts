@@ -26,6 +26,15 @@ export type CreatorPayout =
   Database["public"]["Tables"]["creator_payouts"]["Row"];
 export type McpAccessToken =
   Database["public"]["Tables"]["mcp_access_tokens"]["Row"];
+export type WorkspaceComponent =
+  Database["public"]["Tables"]["workspace_components"]["Row"];
+export type BoardWebhook =
+  Database["public"]["Tables"]["board_webhooks"]["Row"];
+
+export interface BoardPageDef {
+  id: string;
+  name: string;
+}
 
 export type PlanTier = "free" | "starter" | "business";
 
@@ -50,10 +59,18 @@ export type WidgetType =
   | "flow"
   | "diagram"
   | "code"
-  | "sticker";
+  | "sticker"
+  | "artifact";
 
 export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
 export type ConnectorRouting = "straight" | "curved" | "elbow";
+export type ConnectorArrowStyle =
+  | "none"
+  | "arrow"
+  | "diamond"
+  | "circle"
+  | "crowfoot";
+export type ConnectorLineStyle = "solid" | "dashed" | "dotted";
 export type EffectiveRole = "owner" | "editor" | "commenter" | "viewer" | "none";
 export type AccessLevel = "none" | "view" | "comment" | "edit";
 
@@ -290,6 +307,12 @@ export interface StickerWidgetData {
   badgeColor?: string;
 }
 
+export interface ArtifactWidgetData {
+  preset?: "dashboard" | "calculator" | "landing" | "chart" | "custom";
+  html: string;
+  theme?: "light" | "dark";
+}
+
 export interface EmbedWidgetData {
   rawUrl: string;
   embedUrl: string;
@@ -354,6 +377,10 @@ export interface WidgetStyle {
   routing?: ConnectorRouting;
   endArrow?: boolean;
   startArrow?: boolean;
+  startArrowStyle?: ConnectorArrowStyle;
+  endArrowStyle?: ConnectorArrowStyle;
+  lineStyle?: ConnectorLineStyle;
+  label?: string;
   // Freehand pen points relative to (x, y)
   points?: Array<[number, number]>;
   // Reactions / Votes
@@ -379,12 +406,18 @@ export interface WidgetStyle {
   diagramData?: DiagramWidgetData;
   codeData?: CodeWidgetData;
   stickerData?: StickerWidgetData;
+  artifactData?: ArtifactWidgetData;
   githubRepo?: string;
+  githubIssueNumber?: number;
+  githubIssueUrl?: string;
+  storyPoints?: string | number;
+  iconKey?: string;
 }
 
 export interface CanvasWidget {
   id: string;
   board_id: string;
+  page_id?: string;
   parent_frame_id: string | null;
   type: WidgetType;
   x: number;

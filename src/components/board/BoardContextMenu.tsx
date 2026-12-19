@@ -183,6 +183,8 @@ function formatWidgetTypeName(type: CanvasWidget["type"]): string {
       return "Diagram";
     case "code":
       return "Code block";
+    case "artifact":
+      return "Live UI Sandbox";
     case "sticker":
       return "Reaction";
     case "embed":
