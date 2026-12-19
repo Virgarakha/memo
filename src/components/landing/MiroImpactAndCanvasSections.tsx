@@ -3,170 +3,360 @@
 import React, { useRef } from "react";
 import Link from "next/link";
 import {
-  Activity,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  ClipboardList,
-  Cpu,
-  Database,
-  Download,
-  GitCompareArrows,
-  GitFork,
-  Layers,
-  LayoutTemplate,
+  Check,
   Maximize2,
   Mic,
   MoreVertical,
   Play,
   Sparkles,
-  Users,
-  Vote,
-  Workflow,
 } from "lucide-react";
 
-const IMPACT_HIGHLIGHT_CARDS = [
-  {
-    id: "ai-flows",
-    tag: "AI Visual Flows",
-    stat: "3.6x",
-    label: "faster from messy stickies to structured specs & schemas",
-    detail: "Chain upstream boards straight into Docs, Kanban, Mermaid diagrams, and KPIs.",
-    gradient: "from-[#111827] via-[#1e293b] to-[#134e4a]",
-    accent: "#2dd4bf",
-    Icon: Workflow,
-  },
-  {
-    id: "mcp-agents",
-    tag: "Native MCP Server",
-    stat: "5+",
-    label: "AI coding agents connected directly to your Memo canvas",
-    detail: "Antigravity, Claude, Cursor, Codex, and Kiro read and draw live via MCP.",
-    gradient: "from-[#171725] via-[#1e1b4b] to-[#312e81]",
-    accent: "#818cf8",
-    Icon: Cpu,
-  },
-  {
-    id: "open-source",
-    tag: "100% Open Source",
-    stat: "$0",
-    label: "per seat — unlimited boards, collaborators, and self-hosting",
-    detail: "No paywalls, no seat tax, full .memo backup & offline-first PWA support.",
-    gradient: "from-[#1c1917] via-[#292524] to-[#1e3a5f]",
-    accent: "#60a5fa",
-    Icon: Layers,
-  },
-];
-
 const SCALE_FACTS = [
-  { value: "25+", label: "native canvas widgets & formats in Memo" },
-  { value: "100%", label: "open-source & free with zero seat limits" },
-  { value: "Real-time", label: "WebRTC voice huddle, cursors & live polls" },
+  { value: "25+", label: "native canvas widgets, formats & diagrams" },
+  { value: "$0", label: "per seat — open source with zero paywalls" },
+  { value: "5", label: "canvas themes, live voice huddle & offline PWA" },
 ];
 
-const INTELLIGENT_CANVAS_CARDS = [
+const CANVAS_CAROUSEL_ITEMS = [
   {
     id: "canvas",
     badge: "Canvas Engine",
-    title: "Memo Intelligent Canvas",
+    title: "Frames, layers, and five canvas themes",
     description:
-      "Shape ideas on an infinite multiplayer board with frames, auto-layout, 5 themes, and pressure-sensitive pen ink.",
+      "Organize sprawling boards with Figma-style nested frames, saved camera bookmarks, and instant switching between Paper, Obsidian, and Blueprint.",
     href: "/board/new",
-    accent: "#3859ff",
-    Icon: Layers,
-    bullets: ["Figma-style frames & layers", "Visual Diff & Cherry-Pick history", "Offline-first PWA sync"],
   },
   {
-    id: "create",
-    badge: "AI Flows & Diagrams",
-    title: "Create anything from anything",
+    id: "diagrams",
+    badge: "Diagrams & SQL",
+    title: "Mermaid flows and two-way SQL ERDs",
     description:
-      "Turn a prompt, SQL schema, or sticky cluster into Mermaid diagrams, Prisma models, live prototypes, or .PPTX slides.",
+      "Draw flowcharts, model relational tables visually, and export clean PostgreSQL DDL, Prisma, or Drizzle schemas directly from your board.",
     href: "/board/new?template=flowchart",
-    accent: "#14b8a6",
-    Icon: GitFork,
-    bullets: ["2-way SQL / Prisma / Drizzle ERD", "Make Real sketch-to-UI sandbox", "Chained multi-step AI Flows"],
   },
   {
     id: "mcp",
-    badge: "MCP Protocol",
-    title: "Connect any AI agent via MCP",
+    badge: "Native MCP",
+    title: "Connect Antigravity, Claude, and Cursor",
     description:
-      "Give Google Antigravity, Claude, Cursor, and Codex secure API tokens to inspect and draw directly on Memo boards.",
-    href: "/board/new",
-    accent: "#7c3aed",
-    Icon: Cpu,
-    bullets: ["One-click MCP config snippets", "Scoped personal access tokens", "Live agent cursor presence"],
+      "Generate a personal token and let your coding agent inspect boards, draw architecture diagrams, or create sprint specs over HTTP MCP.",
+    href: "/dashboard",
   },
   {
-    id: "connect",
-    badge: "Live Data & Intake",
-    title: "Forms, Live Polls & API Cards",
+    id: "embed",
+    badge: "Forms & Embeds",
+    title: "Public intake forms and single-frame embeds",
     description:
-      "Collect public responses without login via /form/[id], run QR audience polls, and track GitHub or REST API KPIs live.",
+      "Collect cards without login via /form links, run QR audience polls, or embed one isolated frame (?frame=) into Notion, Linear, or docs.",
     href: "/dashboard",
-    accent: "#f59e0b",
-    Icon: Activity,
-    bullets: ["Public Form-to-Board collector", "QR Live Polls & Word Clouds", "GitHub README live SVG embed"],
   },
-];
+] as const;
 
 const GETTING_STARTED_CARDS = [
   {
     id: "open-source",
     badge: "Open Source",
-    title: "100% Free & Self-Hostable",
-    subtitle: "Inspect the code, deploy on Vercel + Supabase, or use memoco.online.",
+    title: "Self-host or use memoco.online",
+    subtitle: "Inspect the source on GitHub or deploy on Vercel + Supabase.",
     href: "https://github.com/Virgarakha/memo",
-    Icon: Layers,
-    accent: "bg-indigo-50 text-[#3859ff]",
   },
   {
     id: "templates",
     badge: "Templates",
-    title: "Get started fast in Memo",
-    subtitle: "Start from flowcharts, Kanban sprints, retros, or mind maps.",
+    title: "Start from a ready layout",
+    subtitle: "Flowcharts, Kanban sprints, retros, and mind maps built in.",
     href: "/board/new?template=brainstorm",
-    Icon: LayoutTemplate,
-    accent: "bg-teal-50 text-teal-700",
   },
   {
     id: "explore",
-    badge: "Community Hub",
-    title: "Explore Memo boards",
-    subtitle: "Clone community templates published by makers and teams.",
+    badge: "Community",
+    title: "Explore public Memo boards",
+    subtitle: "Clone workflows and templates shared by other makers.",
     href: "/explore",
-    Icon: Users,
-    accent: "bg-amber-50 text-amber-700",
   },
   {
     id: "forms",
     badge: "Intake Forms",
     title: "Collect ideas via public link",
-    subtitle: "Share /form links or QR codes that drop stickies live on canvas.",
+    subtitle: "Turn any frame into a zero-login form or QR dropbox.",
     href: "/board/new",
-    Icon: ClipboardList,
-    accent: "bg-rose-50 text-rose-700",
   },
   {
     id: "db-designer",
     badge: "DB Studio",
     title: "Visual SQL & Prisma ERD",
-    subtitle: "Design database tables visually and export production schemas.",
+    subtitle: "Design database tables visually and export production code.",
     href: "/board/new?template=flowchart",
-    Icon: Database,
-    accent: "bg-violet-50 text-violet-700",
   },
   {
     id: "export",
     badge: "Export Studio",
-    title: "Ship decks, code & docs",
-    subtitle: "Export any Memo board to .PPTX, React TSX, PRD Markdown, or SVG.",
+    title: "Ship decks, code & backups",
+    subtitle: "Export to .PPTX, React TSX, Markdown, SVG, or .memo JSON.",
     href: "/dashboard",
-    Icon: Download,
-    accent: "bg-sky-50 text-sky-700",
   },
-];
+] as const;
+
+function CanvasFeatureArtwork({ id }: { id: string }) {
+  if (id === "canvas") {
+    return (
+      <div className="w-full h-full flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-[#555a6a]">
+            Frame · Q4 Workspace
+          </span>
+          <div className="flex items-center gap-1.5">
+            {["#fbfaf7", "#141418", "#0f2942", "#f5efe0", "#09090b"].map(
+              (hex, i) => (
+                <span
+                  key={hex}
+                  style={{ backgroundColor: hex }}
+                  className={`size-4 rounded-full border ${
+                    i === 0
+                      ? "border-[#3859ff] ring-2 ring-[#3859ff]/20"
+                      : "border-[#d8d8d2]"
+                  }`}
+                />
+              )
+            )}
+          </div>
+        </div>
+        <div className="grid grid-cols-12 gap-2.5 flex-1">
+          <div className="col-span-4 rounded-xl bg-white border border-[#e6e5e0] p-2.5 space-y-1.5 text-[10.5px]">
+            <p className="font-semibold text-[#191812] text-[10px] uppercase tracking-wider text-[#6c6b65]">
+              Layers
+            </p>
+            {["Frame 01", "  Sprint Table", "  Brief Doc", "Frame 02"].map(
+              (layer, idx) => (
+                <div
+                  key={layer}
+                  className={`px-2 py-1 rounded-md truncate ${
+                    idx === 0
+                      ? "bg-[#eef2ff] text-[#3859ff] font-semibold"
+                      : "text-[#42413a]"
+                  }`}
+                >
+                  {layer}
+                </div>
+              )
+            )}
+          </div>
+          <div className="col-span-8 rounded-xl bg-white border border-[#3859ff]/40 p-3 flex flex-col justify-between relative">
+            <span className="text-[10px] font-semibold text-[#3859ff]">
+              Frame 01 · Auto-layout
+            </span>
+            <div className="grid grid-cols-2 gap-2 my-2">
+              <div className="h-14 rounded-lg bg-[#fff5b8] border border-[#ebd97e] p-2 text-[10px] font-medium text-[#191812]">
+                Crop covers 16:9
+              </div>
+              <div className="h-14 rounded-lg bg-[#e8f5ee] border border-[#c3e6d3] p-2 text-[10px] font-medium text-[#191812]">
+                Saved camera views
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-[#6c6b65]">
+              <span>Padding 24px · R16</span>
+              <span>Synced</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === "diagrams") {
+    return (
+      <div className="w-full h-full flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between text-[11px] text-[#555a6a]">
+          <span className="font-medium">Visual DB Designer</span>
+          <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white border border-[#e4e4e0] text-[#191812]">
+            SQL · Prisma · Drizzle
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-4 items-center flex-1 relative">
+          <div className="rounded-xl bg-white border border-[#dfded8] p-3 space-y-1.5 shadow-2xs">
+            <p className="font-mono text-[11px] font-semibold text-[#191812] pb-1.5 border-b border-[#f0efe9]">
+              boards
+            </p>
+            <div className="font-mono text-[10px] space-y-1 text-[#555a6a]">
+              <div className="flex justify-between">
+                <span className="text-[#191812] font-medium">id</span>
+                <span>uuid PK</span>
+              </div>
+              <div className="flex justify-between">
+                <span>title</span>
+                <span>text</span>
+              </div>
+              <div className="flex justify-between">
+                <span>camera_views</span>
+                <span>jsonb</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#dfded8] p-3 space-y-1.5 shadow-2xs">
+            <p className="font-mono text-[11px] font-semibold text-[#191812] pb-1.5 border-b border-[#f0efe9]">
+              board_widgets
+            </p>
+            <div className="font-mono text-[10px] space-y-1 text-[#555a6a]">
+              <div className="flex justify-between">
+                <span className="text-[#191812] font-medium">id</span>
+                <span>uuid PK</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#3859ff]">board_id</span>
+                <span>FK → boards</span>
+              </div>
+              <div className="flex justify-between">
+                <span>type</span>
+                <span>text</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === "mcp") {
+    return (
+      <div className="w-full h-full flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between text-[11px] text-[#555a6a]">
+          <span className="font-mono">mcp_config.json</span>
+          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-[#0f766e]">
+            <span className="size-1.5 rounded-full bg-[#14b8a6]" />
+            HTTP MCP live
+          </span>
+        </div>
+        <div className="rounded-xl bg-[#191812] text-[#f4f4f1] p-3.5 font-mono text-[10.5px] leading-[1.6] overflow-hidden flex-1 flex flex-col justify-center">
+          <p className="text-[#9e9d96]">{"// Antigravity · Claude · Cursor"}</p>
+          <p>{`{ "memo-canvas": {`}</p>
+          <p className="pl-3 text-[#fde050]">{`"serverUrl": "https://memoco.online/api/mcp"`}</p>
+          <p>{`} }`}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full h-full flex flex-col justify-between gap-3">
+      <div className="flex items-center justify-between text-[11px] text-[#555a6a]">
+        <span className="font-medium">Live Poll &amp; Single-Frame Embed</span>
+        <span className="font-mono text-[10px] text-[#3859ff]">
+          /embed?frame=01
+        </span>
+      </div>
+      <div className="rounded-xl bg-white border border-[#e4e4e0] p-3.5 space-y-2.5 flex-1 flex flex-col justify-center">
+        {[
+          { label: "PDF page drop importer", pct: "72%", w: "w-[72%]", bg: "bg-[#3859ff]" },
+          { label: "AI affinity clustering", pct: "54%", w: "w-[54%]", bg: "bg-[#0f766e]" },
+          { label: "Dark canvas themes", pct: "41%", w: "w-[41%]", bg: "bg-[#191812]" },
+        ].map((bar) => (
+          <div key={bar.label} className="space-y-1">
+            <div className="flex justify-between text-[10.5px] font-medium text-[#191812]">
+              <span>{bar.label}</span>
+              <span className="text-[#6c6b65] tabular-nums">{bar.pct}</span>
+            </div>
+            <div className="h-2 rounded-full bg-[#f2f1ed] overflow-hidden">
+              <div className={`h-full rounded-full ${bar.w} ${bar.bg}`} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ResourceSchematic({ id }: { id: string }) {
+  if (id === "open-source") {
+    return (
+      <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 flex flex-col justify-between font-mono text-[10px] text-[#555a6a]">
+        <div className="flex items-center justify-between">
+          <span className="text-[#191812] font-semibold">MIT License</span>
+          <span className="text-[#0f766e]">$0 / seat</span>
+        </div>
+        <div className="space-y-1">
+          <div className="h-1.5 w-3/4 rounded-full bg-[#dededc]" />
+          <div className="h-1.5 w-1/2 rounded-full bg-[#e8e7e2]" />
+        </div>
+        <span className="text-[9.5px] text-[#8a8983]">git clone memo.git</span>
+      </div>
+    );
+  }
+  if (id === "templates") {
+    return (
+      <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 grid grid-cols-3 gap-2 items-center">
+        <div className="h-12 rounded-md bg-[#fff5b8] border border-[#ead980]" />
+        <div className="h-12 rounded-md bg-[#eaf6f2] border border-[#c3e6d3]" />
+        <div className="h-12 rounded-md bg-[#eef2ff] border border-[#cfd9ff]" />
+      </div>
+    );
+  }
+  if (id === "explore") {
+    return (
+      <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 grid grid-cols-2 gap-2">
+        <div className="rounded-lg bg-white border border-[#e6e5e0] p-2 flex flex-col justify-between">
+          <div className="h-1.5 w-10 rounded bg-[#191812]/70" />
+          <div className="flex gap-1">
+            <span className="size-3 rounded-sm bg-[#fde050]" />
+            <span className="size-3 rounded-sm bg-[#e0e2e8]" />
+          </div>
+        </div>
+        <div className="rounded-lg bg-white border border-[#e6e5e0] p-2 flex flex-col justify-between">
+          <div className="h-1.5 w-8 rounded bg-[#3859ff]/70" />
+          <div className="flex gap-1">
+            <span className="size-3 rounded-sm bg-[#d1f7ea]" />
+            <span className="size-3 rounded-sm bg-[#eef2ff]" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === "forms") {
+    return (
+      <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 flex flex-col justify-center gap-2">
+        <div className="h-5 rounded-md bg-white border border-[#dededc] px-2 flex items-center text-[9.5px] text-[#8a8983]">
+          Idea title...
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="h-5 flex-1 rounded-md bg-white border border-[#dededc]" />
+          <span className="h-5 px-2.5 rounded-md bg-[#191812] text-white text-[9.5px] flex items-center font-medium">
+            Submit
+          </span>
+        </div>
+      </div>
+    );
+  }
+  if (id === "db-designer") {
+    return (
+      <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 flex items-center justify-between gap-2 font-mono text-[9px]">
+        <div className="flex-1 rounded-md bg-white border border-[#dededc] p-1.5 space-y-1">
+          <div className="font-semibold text-[#191812]">users</div>
+          <div className="text-[#8a8983]">id uuid</div>
+        </div>
+        <span className="text-[#8a8983]">→</span>
+        <div className="flex-1 rounded-md bg-white border border-[#dededc] p-1.5 space-y-1">
+          <div className="font-semibold text-[#191812]">boards</div>
+          <div className="text-[#3859ff]">owner_id</div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 flex items-center justify-center gap-2 font-mono text-[10px]">
+      {[".PPTX", ".TSX", ".SVG"].map((ext) => (
+        <span
+          key={ext}
+          className="px-2 py-1 rounded-md bg-white border border-[#dededc] text-[#191812] font-medium"
+        >
+          {ext}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export default function MiroImpactAndCanvasSections({
   isLoggedIn,
@@ -193,15 +383,15 @@ export default function MiroImpactAndCanvasSections({
 
   return (
     <div className="w-full flex flex-col">
-      {/* 1. Memo Platform Impact & Scale Facts */}
+      {/* 1. Warm Editorial Craft Pillars (No dark AI-slop gradients!) */}
       <section
         id="impact"
         className="relative w-full py-12 sm:py-24 px-3.5 sm:px-8 flex flex-col items-center overflow-hidden"
       >
         <div className="relative w-full max-w-[1160px] flex flex-col items-center">
-          {/* Floating Collaborator & Sidekick Pills on Desktop */}
-          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white pl-1.5 pr-3 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.08)] border border-[#dededc] absolute left-4 top-2">
-            <span className="size-6 rounded-full bg-[#14b8a6] text-white text-[10px] font-bold flex items-center justify-center">
+          {/* Subtle Floating Collaborator & Sidekick Pills on Desktop */}
+          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white pl-1.5 pr-3 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.06)] border border-[#dededc] absolute left-4 top-2">
+            <span className="size-6 rounded-full bg-[#0f766e] text-white text-[10px] font-bold flex items-center justify-center">
               A
             </span>
             <span className="text-[12.5px] font-medium text-[#191812]">
@@ -209,60 +399,133 @@ export default function MiroImpactAndCanvasSections({
             </span>
           </div>
 
-          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full p-[1.5px] miro-ai-gradient-ring shadow-[0_4px_14px_rgba(0,0,0,0.08)] absolute right-6 top-6">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12.5px] font-medium text-[#191812]">
-              <Sparkles className="size-3.5 text-[#3859ff]" />
+          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.06)] border border-[#dededc] absolute right-6 top-6">
+            <Sparkles className="size-3.5 text-[#3859ff]" />
+            <span className="text-[12.5px] font-medium text-[#191812]">
               Memo Sidekick
             </span>
           </div>
 
-          <h2 className="font-miro-apris text-[30px] min-[390px]:text-[34px] sm:text-[46px] leading-[1.08] tracking-[-0.02em] text-[#191812] text-center max-w-[760px] text-balance">
-            The only thing more important than moving fast is moving the needle
+          <h2 className="font-miro-apris text-[30px] min-[390px]:text-[34px] sm:text-[46px] leading-[1.08] tracking-[-0.02em] text-[#191812] text-center max-w-[740px] text-balance">
+            Built to move ideas from rough notes to shipped software
           </h2>
 
-          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[560px]">
-            See how modern product, design, and engineering teams build together
-            in Memo
+          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[540px]">
+            One shared visual space for product teams, designers, engineers, and
+            the AI agents they work with.
           </p>
 
-          {/* 3 Native Memo Highlight Cards */}
-          <div className="mt-9 sm:mt-12 w-full max-w-[1008px] flex md:grid md:grid-cols-3 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible miro-no-scrollbar snap-x snap-mandatory pb-2 md:pb-0">
-            {IMPACT_HIGHLIGHT_CARDS.map((card) => (
-              <div
-                key={card.id}
-                className={`group snap-center shrink-0 w-[80vw] max-w-[310px] md:w-auto md:max-w-none relative h-[340px] sm:h-[390px] rounded-[20px] sm:rounded-[24px] overflow-hidden bg-gradient-to-br ${card.gradient} shadow-[0_12px_32px_rgba(25,24,18,0.12)] flex flex-col justify-between p-6 sm:p-7 text-white`}
-              >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -right-12 -top-12 size-44 rounded-full opacity-20 blur-2xl"
-                  style={{ backgroundColor: card.accent }}
-                />
-
-                {/* Top Tag */}
-                <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[11.5px] font-semibold text-white/95">
-                    <card.Icon className="size-3.5" style={{ color: card.accent }} />
-                    {card.tag}
-                  </span>
+          {/* 3 Warm Tactile Miro-Editorial Showcase Cards */}
+          <div className="mt-9 sm:mt-12 w-full max-w-[1040px] flex md:grid md:grid-cols-3 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible miro-no-scrollbar snap-x snap-mandatory pb-2 md:pb-0">
+            {/* Card 1: Warm Butter Paper — AI Affinity Clustering */}
+            <div className="snap-center shrink-0 w-[82vw] max-w-[320px] md:w-auto md:max-w-none rounded-[24px] bg-[#fff9e3] border border-[#efe2ad] p-6 flex flex-col justify-between min-h-[340px] sm:min-h-[372px]">
+              <div className="rounded-2xl bg-white/95 border border-[#ece6cf] p-3.5 shadow-[0_4px_14px_rgba(25,24,18,0.04)] space-y-2">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#555a6a]">
+                  <span>Theme Frame · Onboarding</span>
+                  <span className="text-[#0f766e]">Clustered</span>
                 </div>
-
-                {/* Bottom Metric */}
-                <div className="relative z-10 space-y-2.5">
-                  <p className="font-miro-apris text-[44px] sm:text-[56px] leading-none tracking-[-0.02em]">
-                    {card.stat}
-                  </p>
-                  <p className="text-[15px] sm:text-[16px] font-semibold text-white leading-snug">
-                    {card.label}
-                  </p>
-                  <p className="text-[12.5px] text-white/70 leading-relaxed">
-                    {card.detail}
-                  </p>
+                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                  <div className="p-2 rounded-lg bg-[#fff4b3] text-[#191812] font-medium">
+                    Keep shared boards saved
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#e6f7ef] text-[#191812] font-medium">
+                    16:9 cover cropper
+                  </div>
+                </div>
+                <div className="pt-1.5 border-t border-[#f2efe4] flex items-center gap-1.5 text-[10.5px] text-[#42413a]">
+                  <Check className="size-3 text-[#0f766e]" />
+                  <span>Executive synthesis doc created</span>
                 </div>
               </div>
-            ))}
+
+              <div className="mt-6 space-y-1.5">
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#7a6416]">
+                  Affinity Synthesis
+                </p>
+                <h3 className="font-miro-apris text-[25px] leading-[1.15] text-[#191812]">
+                  Turn messy stickies into clear next steps
+                </h3>
+                <p className="text-[13.5px] leading-[1.5] text-[#4c4a42]">
+                  Select brainstorm notes and group them into themed frames plus
+                  an actionable checklist in one click.
+                </p>
+              </div>
+            </div>
+
+            {/* Card 2: Soft Periwinkle Paper — Native MCP Server */}
+            <div className="snap-center shrink-0 w-[82vw] max-w-[320px] md:w-auto md:max-w-none rounded-[24px] bg-[#eef3ff] border border-[#d6e0ff] p-6 flex flex-col justify-between min-h-[340px] sm:min-h-[372px]">
+              <div className="rounded-2xl bg-white/95 border border-[#dce4fa] p-3.5 shadow-[0_4px_14px_rgba(25,24,18,0.04)] space-y-2">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#555a6a]">
+                  <span className="font-mono text-[#3859ff]">memo-canvas</span>
+                  <span className="text-[10px] text-[#6c6b65]">MCP</span>
+                </div>
+                <div className="space-y-1.5 font-mono text-[10px] text-[#191812]">
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#f6f8ff] border border-[#e3e9ff] truncate">
+                    memo_create_diagram_from_mermaid()
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#f6f8ff] border border-[#e3e9ff] truncate">
+                    memo_create_erd_from_sql()
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 space-y-1.5">
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#314cd9]">
+                  Model Context Protocol
+                </p>
+                <h3 className="font-miro-apris text-[25px] leading-[1.15] text-[#191812]">
+                  Let your coding agents draw live on canvas
+                </h3>
+                <p className="text-[13.5px] leading-[1.5] text-[#454a5c]">
+                  Connect Antigravity, Claude Code, Cursor, or Codex directly to
+                  inspect boards and generate diagrams.
+                </p>
+              </div>
+            </div>
+
+            {/* Card 3: Soft Eucalyptus Paper — Open Source & Portable */}
+            <div className="snap-center shrink-0 w-[82vw] max-w-[320px] md:w-auto md:max-w-none rounded-[24px] bg-[#eaf6f2] border border-[#cce7dd] p-6 flex flex-col justify-between min-h-[340px] sm:min-h-[372px]">
+              <div className="rounded-2xl bg-white/95 border border-[#d6ebe3] p-3.5 shadow-[0_4px_14px_rgba(25,24,18,0.04)] space-y-2">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#555a6a]">
+                  <span>Workspace Ownership</span>
+                  <span className="text-[#0f766e]">MIT</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  <div className="px-2.5 py-2 rounded-lg bg-[#f4fbf8] border border-[#d8eee6]">
+                    <span className="block font-semibold text-[#191812]">
+                      Unlimited
+                    </span>
+                    <span className="text-[#6c6b65] text-[9.5px]">
+                      boards &amp; guests
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 rounded-lg bg-[#f4fbf8] border border-[#d8eee6]">
+                    <span className="block font-semibold text-[#191812]">
+                      Offline PWA
+                    </span>
+                    <span className="text-[#6c6b65] text-[9.5px]">
+                      + .memo backup
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 space-y-1.5">
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#0f766e]">
+                  100% Open Source
+                </p>
+                <h3 className="font-miro-apris text-[25px] leading-[1.15] text-[#191812]">
+                  Zero seat tax, yours to self-host anytime
+                </h3>
+                <p className="text-[13.5px] leading-[1.5] text-[#3f524c]">
+                  Use Memo free on memoco.online or deploy your own instance on
+                  Vercel and Supabase in minutes.
+                </p>
+              </div>
+            </div>
           </div>
 
-          {/* 3 Scale Facts */}
+          {/* 3 Clean Factual Scale Numbers */}
           <div className="mt-10 sm:mt-14 pt-4 sm:pt-6 w-full max-w-[820px] grid grid-cols-1 min-[480px]:grid-cols-3 gap-6 sm:gap-8 text-center">
             {SCALE_FACTS.map((fact) => (
               <div key={fact.value} className="flex flex-col items-center">
@@ -278,7 +541,7 @@ export default function MiroImpactAndCanvasSections({
         </div>
       </section>
 
-      {/* 2. Experience Memo Intelligent Canvas (Horizontal Canvas Window) */}
+      {/* 2. Experience the Memo Canvas (Miro-Style Horizontal White Canvas Window) */}
       <section
         id="intelligent-canvas"
         className="w-full py-10 sm:py-20 px-2.5 sm:px-6"
@@ -291,9 +554,8 @@ export default function MiroImpactAndCanvasSections({
                 Experience the Memo Canvas
               </h2>
 
-              {/* Memo Format Pill: Slides */}
               <div className="inline-flex items-center gap-2 rounded-xl border border-[#e0e2e8] bg-[#fafafc] px-2.5 sm:px-3 py-1.5 shadow-2xs shrink-0">
-                <span className="size-2.5 rounded-full bg-[#14b8a6]" />
+                <span className="size-2.5 rounded-full bg-[#0f766e]" />
                 <span className="text-[12.5px] sm:text-[13px] font-medium text-[#1c1c1e]">
                   Memo Slides
                 </span>
@@ -304,7 +566,6 @@ export default function MiroImpactAndCanvasSections({
               </div>
             </div>
 
-            {/* Collaborator + Carousel Buttons */}
             <div className="flex items-center justify-between sm:justify-end gap-3">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f1] px-3 py-1 border border-[#dededc] text-[12px] sm:text-[12.5px] font-medium text-[#191812]">
                 <span className="size-2 rounded-full bg-[#3859ff]" />
@@ -332,54 +593,25 @@ export default function MiroImpactAndCanvasSections({
             </div>
           </div>
 
-          {/* 4 Horizontal Native Memo Feature Cards */}
+          {/* 4 Bespoke Miniature Canvas Showcase Cards */}
           <div
             ref={canvasTrackRef}
             className="mt-6 sm:mt-8 flex items-stretch gap-4 sm:gap-6 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-2"
           >
-            {INTELLIGENT_CANVAS_CARDS.map((card) => (
+            {CANVAS_CAROUSEL_ITEMS.map((card) => (
               <div
                 key={card.id}
                 className="snap-start shrink-0 w-[calc(100vw-56px)] max-w-[440px] sm:max-w-none sm:w-[480px] lg:w-[540px] flex flex-col gap-3.5 sm:gap-4"
               >
                 <div
-                  className="w-full rounded-[18px] sm:rounded-[22px] bg-[#fafaf8] border border-[#e6e6e3] p-5 sm:p-6 flex flex-col justify-between gap-4 min-h-[220px] sm:min-h-[250px]"
+                  className="w-full rounded-[18px] sm:rounded-[22px] bg-[#fbfaf7] border border-[#e6e5e0] p-5 sm:p-6 min-h-[235px] sm:min-h-[255px] flex"
                   style={{
                     backgroundImage:
-                      "radial-gradient(#dcdcd6 1px, transparent 1px)",
+                      "radial-gradient(rgba(25,24,18,0.11) 1px, transparent 1px)",
                     backgroundSize: "18px 18px",
                   }}
                 >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#e4e4e0] text-[11.5px] font-semibold text-[#191812] shadow-2xs"
-                    >
-                      <card.Icon
-                        className="size-3.5"
-                        style={{ color: card.accent }}
-                      />
-                      {card.badge}
-                    </span>
-                    <span
-                      className="size-2.5 rounded-full"
-                      style={{ backgroundColor: card.accent }}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2">
-                    {card.bullets.map((b) => (
-                      <div
-                        key={b}
-                        className="px-3.5 py-2.5 rounded-xl bg-white/95 border border-[#e8e8e4] shadow-2xs flex items-center gap-2.5 text-[13px] font-medium text-[#191812]"
-                      >
-                        <span
-                          className="size-2 rounded-full shrink-0"
-                          style={{ backgroundColor: card.accent }}
-                        />
-                        <span>{b}</span>
-                      </div>
-                    ))}
-                  </div>
+                  <CanvasFeatureArtwork id={card.id} />
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 px-0.5 sm:px-1">
@@ -405,104 +637,103 @@ export default function MiroImpactAndCanvasSections({
         </div>
       </section>
 
-      {/* 3. Dark Spotlight Banner: "The open-source AI platform for teamwork" */}
+      {/* 3. Warm Charcoal Editorial Spotlight (Cohesive Dark Canvas Stage, zero rainbow icon soup) */}
       <section id="teamwork-ai" className="w-full px-2.5 sm:px-4 py-4 sm:py-6">
         <div
           className="relative w-full max-w-[1360px] mx-auto rounded-[24px] sm:rounded-[32px] bg-[#191812] text-white py-12 sm:py-24 px-4 sm:px-12 overflow-hidden flex flex-col items-center text-center"
           style={{
             backgroundImage:
-              "radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px)",
+              "radial-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px)",
             backgroundSize: "22px 22px",
           }}
         >
-          <div className="relative z-10 max-w-[740px] flex flex-col items-center">
-            <span className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[12px] font-medium text-[#2dd4bf]">
-              <Sparkles className="size-3.5" />
-              Memo Platform Capabilities
-            </span>
+          <div className="relative z-10 max-w-[700px] flex flex-col items-center">
             <h2 className="font-miro-apris text-[32px] sm:text-[50px] leading-[1.08] text-white text-balance">
-              The open-source AI platform for teamwork
+              Present, huddle, and drop files right onto your board
             </h2>
-            <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[560px]">
-              Move beyond isolated AI chat tabs to real-time team and agent
-              collaboration on one shared Memo canvas.
+            <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[540px]">
+              Turn any chain of frames into a synced team presentation, talk
+              live via WebRTC audio, or drop PDFs and Excalidraw files directly
+              into your canvas.
             </p>
             <div className="mt-6 sm:mt-7 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
               <Link
                 href={isLoggedIn ? "/dashboard" : "/login?mode=signup"}
                 className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-[#f4f4f1] text-[#191812] text-[14.5px] font-medium transition-colors"
               >
-                Launch Memo Workspace
+                Open Memo Workspace
               </Link>
               <a
                 href="https://github.com/Virgarakha/memo"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[14.5px] font-medium transition-colors"
+                className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/14 text-white text-[14.5px] font-medium transition-colors"
               >
-                Star on GitHub ↗
+                View source on GitHub ↗
               </a>
             </div>
           </div>
 
-          {/* Interactive Memo Capabilities Bento Grid (replaces Miro YouTube embed) */}
-          <div className="relative z-10 mt-10 sm:mt-14 w-full max-w-[980px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 text-left">
-            {[
-              {
-                Icon: Workflow,
-                title: "AI Visual Flows",
-                desc: "Connect sticky notes and docs into chained AI steps that synthesize tables, PRDs, and Mermaid graphs.",
-                accent: "text-violet-400",
-              },
-              {
-                Icon: Mic,
-                title: "WebRTC Voice Huddle",
-                desc: "Jump into encrypted peer-to-peer board audio and screen sharing without leaving your canvas.",
-                accent: "text-emerald-400",
-              },
-              {
-                Icon: GitCompareArrows,
-                title: "Visual Diff & Cherry-Pick",
-                desc: "Inspect added, modified, and deleted widgets across snapshots and restore single objects cleanly.",
-                accent: "text-amber-400",
-              },
-              {
-                Icon: ClipboardList,
-                title: "Public Form-to-Board",
-                desc: "Turn any frame, Kanban, or table into a public /form link with QR code — zero login required.",
-                accent: "text-sky-400",
-              },
-              {
-                Icon: Vote,
-                title: "Live Polls & Word Cloud",
-                desc: "Run multiple-choice polls, 1–5 sentiment scales, and animated word clouds synced from audience phones.",
-                accent: "text-rose-400",
-              },
-              {
-                Icon: Database,
-                title: "2-Way Visual DB Designer",
-                desc: "Model tables visually on canvas and export production-ready PostgreSQL, Prisma, or Drizzle schemas.",
-                accent: "text-teal-400",
-              },
-            ].map((feat) => (
-              <div
-                key={feat.title}
-                className="rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] border border-white/10 p-5 space-y-2 transition-colors"
-              >
-                <feat.Icon className={`size-5 ${feat.accent}`} />
-                <h3 className="text-[15.5px] font-semibold text-white">
-                  {feat.title}
-                </h3>
-                <p className="text-[13px] leading-relaxed text-[#bdbcb8]">
-                  {feat.desc}
+          {/* Cohesive Dark Obsidian Canvas Preview Stage */}
+          <div className="relative z-10 mt-10 sm:mt-14 w-full max-w-[960px] rounded-[20px] bg-[#21201a] border border-white/12 p-4 sm:p-6 text-left shadow-[0_24px_60px_rgba(0,0,0,0.45)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b border-white/10 text-[12px]">
+              <div className="flex items-center gap-2">
+                <span className="size-2 rounded-full bg-[#14b8a6]" />
+                <span className="font-medium text-white">
+                  Obsidian Canvas · Keynote Present &amp; Live Huddle
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/8 border border-white/12 text-[11.5px] text-[#e6e5e0]">
+                <Mic className="size-3.5 text-[#14b8a6]" />
+                <span>3 in voice huddle</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-xl bg-[#191812] border border-white/10 p-4 space-y-2">
+                <span className="font-mono text-[10.5px] text-[#a4a39e]">
+                  01 · MULTI-FILE DROP
+                </span>
+                <p className="text-[14.5px] font-medium text-white">
+                  PDF, Markdown, CSV &amp; Excalidraw
+                </p>
+                <p className="text-[12.5px] leading-relaxed text-[#bdbcb8]">
+                  Drop a multi-page PDF to split every page into annotatable
+                  cards, or drop .excalidraw drawings to keep editing natively.
                 </p>
               </div>
-            ))}
+
+              <div className="rounded-xl bg-[#191812] border border-white/10 p-4 space-y-2">
+                <span className="font-mono text-[10.5px] text-[#a4a39e]">
+                  02 · TEAM PRESENTATIONS
+                </span>
+                <p className="text-[14.5px] font-medium text-white">
+                  Slide flow arrows &amp; live sync
+                </p>
+                <p className="text-[12.5px] leading-relaxed text-[#bdbcb8]">
+                  Link frames in any sequence, present full-screen in pure
+                  black, and keep remote teammates synced slide by slide.
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#191812] border border-white/10 p-4 space-y-2">
+                <span className="font-mono text-[10.5px] text-[#a4a39e]">
+                  03 · VERSION DIFF &amp; INBOX
+                </span>
+                <p className="text-[14.5px] font-medium text-white">
+                  Visual diff &amp; cross-board tasks
+                </p>
+                <p className="text-[12.5px] leading-relaxed text-[#bdbcb8]">
+                  Cherry-pick past objects from snapshot diffs and jump straight
+                  to open @mentions or Kanban cards from your dashboard.
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 4. "Need help getting started?" 6-Card Carousel */}
+      {/* 4. "Start building with Memo" 6-Card Editorial Carousel */}
       <section
         id="get-started"
         className="w-full py-12 sm:py-20 px-3.5 sm:px-8 overflow-hidden"
@@ -541,8 +772,7 @@ export default function MiroImpactAndCanvasSections({
               const isExternal = card.href.startsWith("http");
               const resolved = resolveCta(card.href);
               const inner = (
-                <div className="group w-[240px] sm:w-[270px] h-[270px] sm:h-[296px] rounded-[20px] sm:rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-5 sm:p-6 flex flex-col justify-between transition-all overflow-hidden relative">
-                  {/* Top Row: Category Pill + Arrow Up Right Button */}
+                <div className="group w-[248px] sm:w-[274px] h-[278px] sm:h-[296px] rounded-[20px] sm:rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-5 sm:p-6 flex flex-col justify-between transition-all overflow-hidden relative">
                   <div className="flex items-center justify-between gap-2 relative z-10">
                     <span className="inline-flex items-center rounded-lg bg-[#f4f4f1] px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#42413a]">
                       {card.badge}
@@ -552,16 +782,11 @@ export default function MiroImpactAndCanvasSections({
                     </span>
                   </div>
 
-                  {/* Clean Memo Icon Tile */}
-                  <div className="my-2 flex-1 flex items-center justify-start">
-                    <div
-                      className={`size-14 rounded-2xl ${card.accent} flex items-center justify-center transition-transform duration-300 group-hover:scale-105`}
-                    >
-                      <card.Icon className="size-7" />
-                    </div>
+                  {/* Minimal Bespoke Drafting Schematic */}
+                  <div className="my-3">
+                    <ResourceSchematic id={card.id} />
                   </div>
 
-                  {/* Title & Subtitle */}
                   <div className="space-y-1 relative z-10">
                     <h3 className="text-[17px] sm:text-[18px] font-medium leading-snug text-[#191812] tracking-[-0.01em]">
                       {card.title}

@@ -18,29 +18,29 @@ import {
 
 const AGENT_PROMPTS: Record<string, string> = {
   antigravity:
-    "Connect Antigravity via Memo MCP to turn our codebase and SQL schema into live architecture diagrams",
+    "Map our database migrations into visual ERD tables on this Memo board",
   claude:
-    "Map our product onboarding flow as a Mermaid diagram so the whole Memo workspace can review it",
+    "Turn these customer interview notes into themed clusters and a Q4 spec doc",
   cursor:
-    "Sync our PostgreSQL schema into Memo Visual DB Designer tables with 1:N relations",
+    "Draw our checkout API flow as a Mermaid sequence diagram with edge cases",
   codex:
-    "Break this Memo PRD doc into sprint Kanban cards, Gantt milestones, and KPI cards",
-  kiro: "Synthesize customer sticky notes into a prioritized Memo backlog table and AI flow",
+    "Convert this architecture frame into sprint Kanban cards and milestones",
+  kiro: "Synthesize this retro board into 3 clear action items for next week",
 };
 
-const ECOSYSTEM_INTEGRATIONS = [
-  "Google Antigravity",
+const ECOSYSTEM_WORDMARKS = [
+  "Antigravity",
   "Claude MCP",
   "Cursor",
   "OpenAI Codex",
   "Kiro",
-  "GitHub Issues & PRs",
-  "Supabase Realtime",
+  "GitHub",
+  "Supabase",
   "Mermaid.js",
-  "PostgreSQL & Prisma",
-  "Drizzle ORM",
-  "WebRTC Voice Huddle",
-  "Offline-First PWA",
+  "PostgreSQL",
+  "Prisma",
+  "WebRTC",
+  "Excalidraw",
 ];
 
 function CollaboratorPill({
@@ -128,19 +128,14 @@ export default function MiroHeroStage({
     <section id="hero" className="w-full px-2.5 sm:px-4 py-1.5 sm:py-2">
       <div className="relative w-full bg-white rounded-[24px] sm:rounded-[32px] min-h-0 sm:min-h-[750px] pt-8 sm:pt-[58px] pb-6 sm:pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-6 sm:gap-10">
         {/* Top Centered Heading + Signup Block */}
-        <div className="relative z-20 w-full max-w-[780px] px-4 sm:px-6 flex flex-col items-center text-center">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#dededc] bg-[#fafaf8] px-3 py-1 text-[12px] font-medium text-[#42413a]">
-            <span className="size-2 rounded-full bg-[#14b8a6]" />
-            <span>Memo · 100% Open-Source AI Visual Workspace</span>
-          </div>
-
-          <h1 className="font-miro-apris text-[34px] min-[390px]:text-[38px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance">
-            Human collaboration at the speed of AI
+        <div className="relative z-20 w-full max-w-[740px] px-4 sm:px-6 flex flex-col items-center text-center">
+          <h1 className="font-miro-apris text-[36px] min-[390px]:text-[40px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance">
+            Think together on one canvas, with your team and AI
           </h1>
 
-          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#555a6a] max-w-[560px] text-balance">
-            The open-source Memo Canvas where your team and AI agents brainstorm,
-            diagram, design schemas, and ship together.
+          <p className="mt-3.5 sm:mt-4 text-[15.5px] sm:text-[18.5px] leading-[1.48] text-[#555a6a] max-w-[540px] text-balance">
+            An open-source visual workspace for whiteboards, diagrams, docs,
+            presentations, and live MCP agents.
           </p>
 
           {/* Dynamic Signup Block */}
@@ -199,38 +194,64 @@ export default function MiroHeroStage({
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -left-20 sm:-left-16 xl:left-6 -top-4 sm:-top-2 w-[260px] sm:w-[330px] xl:w-[390px] cursor-grab z-10 animate-miro-float-slow opacity-95 md:opacity-100 select-none"
+            className="absolute -left-20 sm:-left-16 xl:left-6 -top-4 sm:-top-2 w-[260px] sm:w-[330px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow opacity-95 md:opacity-100 select-none"
           >
-            <div className="rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(25,24,18,0.08)] overflow-hidden">
-              <div className="px-3.5 py-2.5 bg-[#fafaf8] border-b border-[#ecece9] flex items-center justify-between">
+            <div className="rounded-[18px] bg-white border border-[#e6e5e0] shadow-[0_12px_34px_rgba(25,24,18,0.08)] overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#fbfaf7] border-b border-[#eeeeeb] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="size-5 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <Table2 className="size-3" />
-                  </span>
-                  <span className="text-[11.5px] font-semibold text-[#191812]">
-                    Memo Sprint Backlog
+                  <Table2 className="size-3.5 text-[#555a6a]" />
+                  <span className="text-[12px] font-semibold text-[#191812]">
+                    Q4 Delivery Table
                   </span>
                 </div>
-                <span className="text-[10px] font-mono text-[#6c6b65]">
-                  =SUM(B1:B4)
-                </span>
+                <span className="text-[10.5px] text-[#8a8983]">4 rows</span>
               </div>
-              <div className="p-3 space-y-2 text-[11px]">
+              <div className="divide-y divide-[#f2f1ed] text-[11.5px]">
                 {[
-                  { task: "MCP Agent Bridge", status: "Shipped", tone: "bg-emerald-50 text-emerald-700" },
-                  { task: "AI Visual Flows DAG", status: "Live", tone: "bg-indigo-50 text-indigo-700" },
-                  { task: "Public Intake Forms", status: "Active", tone: "bg-amber-50 text-amber-800" },
-                  { task: "Visual DB Designer", status: "Synced", tone: "bg-teal-50 text-teal-700" },
+                  {
+                    task: "PDF multi-page drop import",
+                    owner: "A",
+                    ownerBg: "#3859ff",
+                    status: "Shipped",
+                    pill: "bg-[#eaf6f2] text-[#0f766e]",
+                  },
+                  {
+                    task: "Single-frame Notion embed",
+                    owner: "R",
+                    ownerBg: "#191812",
+                    status: "In review",
+                    pill: "bg-[#fff8d6] text-[#8a5d00]",
+                  },
+                  {
+                    task: "MCP SQL → ERD sync",
+                    owner: "M",
+                    ownerBg: "#0f766e",
+                    status: "Shipped",
+                    pill: "bg-[#eaf6f2] text-[#0f766e]",
+                  },
+                  {
+                    task: "Keynote slide flow arrows",
+                    owner: "B",
+                    ownerBg: "#6c6b65",
+                    status: "Ready",
+                    pill: "bg-[#eef2ff] text-[#3859ff]",
+                  },
                 ].map((row) => (
                   <div
                     key={row.task}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#fafaf9] border border-[#f0f0ec]"
+                    className="px-4 py-2 flex items-center justify-between gap-2.5"
                   >
-                    <span className="font-medium text-[#191812] truncate">
+                    <span className="font-medium text-[#191812] truncate flex-1">
                       {row.task}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${row.tone}`}
+                      style={{ backgroundColor: row.ownerBg }}
+                      className="size-5 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center shrink-0"
+                    >
+                      {row.owner}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${row.pill}`}
                     >
                       {row.status}
                     </span>
@@ -240,38 +261,37 @@ export default function MiroHeroStage({
             </div>
           </motion.div>
 
-          {/* Bottom-Left Draggable Memo Spec Doc Card */}
+          {/* Bottom-Left Draggable Memo Spec Doc & Sticky Cluster */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -right-12 -top-4 w-[195px] sm:w-[225px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-1 lg:w-[240px] xl:w-[265px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-95 md:opacity-100 select-none"
+            className="absolute -right-12 -top-4 w-[195px] sm:w-[225px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-1 lg:w-[244px] xl:w-[268px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-95 md:opacity-100 select-none"
           >
-            <div className="rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(25,24,18,0.09)] p-3.5 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <span className="size-6 rounded-lg bg-[#eef2ff] text-[#3859ff] flex items-center justify-center">
-                  <FileText className="size-3.5" />
+            <div className="rounded-[18px] bg-[#fffdf7] border border-[#e6e4dc] shadow-[0_12px_32px_rgba(25,24,18,0.09)] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#191812]">
+                  <FileText className="size-3.5 text-[#6c6b65]" />
+                  <span>Release Brief</span>
                 </span>
-                <span className="text-[11.5px] font-bold text-[#191812]">
-                  Q4 Release PRD
-                </span>
+                <span className="text-[10px] text-[#8a8983]">Doc</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-[#555a6a]">
-                Unify realtime canvas collaboration, Mermaid diagrams, and live
-                AI agent tools in Memo.
+              <p className="text-[11.5px] leading-[1.48] text-[#42413a]">
+                Keep shared boards pinned on recipients&apos; dashboards and let
+                teams crop custom covers in 16:9.
               </p>
-              <div className="space-y-1.5 pt-1 border-t border-[#f0f0ec]">
+              <div className="space-y-1.5 pt-2 border-t border-[#efede6]">
                 {[
-                  "One-click SQL ↔ ERD sync",
-                  "Zero-login audience polls",
-                  "Export to .PPTX & TSX",
+                  "Saved viewport bookmarks",
+                  "1:1 profile avatar cropper",
+                  "AI sticky affinity clusters",
                 ].map((item) => (
                   <div
                     key={item}
-                    className="flex items-center gap-1.5 text-[10.5px] text-[#191812]"
+                    className="flex items-center gap-1.5 text-[11px] text-[#191812]"
                   >
-                    <CheckCircle2 className="size-3 text-[#14b8a6] shrink-0" />
+                    <CheckCircle2 className="size-3.5 text-[#0f766e] shrink-0" />
                     <span className="truncate">{item}</span>
                   </div>
                 ))}
@@ -279,56 +299,67 @@ export default function MiroHeroStage({
             </div>
           </motion.div>
 
-          {/* Right Draggable Memo AI Workflow Diagram Card + Live Cursors */}
+          {/* Right Draggable Memo Canvas Flow Card + Live Cursors */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -bottom-6 left-1/2 -translate-x-1/2 w-[340px] sm:w-[410px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-24 xl:-right-8 md:top-6 md:w-[420px] xl:w-[500px] cursor-grab z-10 animate-miro-float-alt select-none"
+            className="absolute -bottom-6 left-1/2 -translate-x-1/2 w-[340px] sm:w-[410px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-24 xl:-right-8 md:top-6 md:w-[420px] xl:w-[496px] cursor-grab z-10 animate-miro-float-alt select-none"
           >
-            <div className="relative rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_14px_36px_rgba(25,24,18,0.09)] p-4 sm:p-5">
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#f0f0ec]">
+            <div
+              className="relative rounded-[20px] bg-[#fbfaf7] border border-[#e6e5e0] shadow-[0_14px_38px_rgba(25,24,18,0.09)] p-4 sm:p-5"
+              style={{
+                backgroundImage:
+                  "radial-gradient(rgba(25,24,18,0.12) 1px, transparent 1px)",
+                backgroundSize: "16px 16px",
+              }}
+            >
+              <div className="flex items-center justify-between pb-3 mb-3.5 border-b border-[#e8e7e2]">
                 <div className="flex items-center gap-2">
-                  <span className="size-6 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center">
-                    <Workflow className="size-3.5" />
-                  </span>
-                  <span className="text-xs font-bold text-[#191812]">
-                    Memo AI Flow · Ideation to Launch
+                  <Workflow className="size-3.5 text-[#42413a]" />
+                  <span className="text-[12px] font-semibold text-[#191812]">
+                    Frame 01 · Architecture Flow
                   </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
-                  Live Sync
+                <span className="text-[10.5px] font-medium text-[#6c6b65]">
+                  3 connected nodes
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 items-center text-center text-[11px]">
-                <div className="p-2.5 rounded-xl bg-[#fff8cc] border border-[#f5e386] text-[#191812] font-semibold shadow-2xs">
-                  User Insights
-                  <span className="block text-[9.5px] font-normal text-[#555a6a] mt-0.5">
-                    12 Sticky Notes
+              <div className="relative grid grid-cols-3 gap-3 items-center text-left text-[11px]">
+                <div className="p-3 rounded-[10px] bg-[#fff5b8] border border-[#ead980] text-[#191812] shadow-2xs">
+                  <span className="block text-[9.5px] uppercase tracking-wide text-[#75641a] mb-0.5">
+                    Sticky
+                  </span>
+                  <span className="font-semibold leading-tight block">
+                    User Insights
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-[#eef2ff] border border-[#c7d2fe] text-[#3859ff] font-semibold shadow-2xs">
-                  AI Flow Node
-                  <span className="block text-[9.5px] font-normal text-[#4f46e5] mt-0.5">
-                    Synthesizing…
+                <div className="p-3 rounded-[10px] bg-white border border-[#d8dae2] text-[#191812] shadow-2xs">
+                  <span className="block text-[9.5px] uppercase tracking-wide text-[#3859ff] mb-0.5">
+                    Cluster
+                  </span>
+                  <span className="font-semibold leading-tight block">
+                    Key Themes
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46] font-semibold shadow-2xs">
-                  Shipped Spec
-                  <span className="block text-[9.5px] font-normal text-[#047857] mt-0.5">
-                    ERD + Kanban
+                <div className="p-3 rounded-[10px] bg-white border border-[#cbe6dc] text-[#191812] shadow-2xs">
+                  <span className="block text-[9.5px] uppercase tracking-wide text-[#0f766e] mb-0.5">
+                    Schema
+                  </span>
+                  <span className="font-semibold leading-tight block">
+                    SQL + Kanban
                   </span>
                 </div>
               </div>
 
-              <div className="mt-3 pt-2.5 border-t border-[#f0f0ec] flex items-center justify-between text-[10.5px] text-[#6c6b65]">
-                <span className="inline-flex items-center gap-1">
-                  <GitBranch className="size-3 text-[#3859ff]" />
-                  <span>Connected to Virgarakha/memo</span>
+              <div className="mt-3.5 pt-2.5 border-t border-[#e8e7e2] flex items-center justify-between text-[11px] text-[#6c6b65]">
+                <span className="inline-flex items-center gap-1.5">
+                  <GitBranch className="size-3 text-[#42413a]" />
+                  <span>Synced with MCP &amp; GitHub</span>
                 </span>
-                <span>3 steps · 0.8s</span>
+                <span>Press F to present</span>
               </div>
 
               {/* Collaborator Rad */}
@@ -345,7 +376,7 @@ export default function MiroHeroStage({
                 <CollaboratorPill
                   name="Brie"
                   initials="B"
-                  color="#14b8a6"
+                  color="#0f766e"
                   cursorSide="top-left"
                 />
               </div>
@@ -612,19 +643,15 @@ export default function MiroHeroStage({
           </div>
         </div>
 
-        {/* Bottom Open Ecosystem & AI Stack Marquee */}
-        <div className="relative z-10 w-full overflow-hidden pt-2">
-          <p className="text-center text-[11.5px] font-medium uppercase tracking-[0.08em] text-[#8e8e88] mb-3">
-            Built for open developer &amp; AI agent ecosystems
-          </p>
-          <div className="flex items-center gap-3 w-max animate-miro-ticker px-4">
-            {[...ECOSYSTEM_INTEGRATIONS, ...ECOSYSTEM_INTEGRATIONS].map(
+        {/* Bottom Quiet Monochrome Ecosystem Wordmark Strip (Miro-style 60% opacity) */}
+        <div className="relative z-10 w-full max-w-[1200px] overflow-hidden pt-2">
+          <div className="flex items-center gap-10 sm:gap-14 w-max animate-miro-ticker px-4 opacity-55">
+            {[...ECOSYSTEM_WORDMARKS, ...ECOSYSTEM_WORDMARKS].map(
               (item, idx) => (
                 <span
                   key={`${item}-${idx}`}
-                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#fafaf8] border border-[#e8e8e4] text-[12.5px] font-medium text-[#42413a] whitespace-nowrap"
+                  className="font-miro-roobert text-[14.5px] sm:text-[15.5px] font-semibold tracking-[-0.02em] text-[#191812] whitespace-nowrap select-none"
                 >
-                  <span className="size-1.5 rounded-full bg-[#14b8a6]" />
                   {item}
                 </span>
               )
