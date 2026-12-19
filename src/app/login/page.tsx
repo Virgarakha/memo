@@ -131,7 +131,7 @@ function LoginForm() {
     initialUrlStatus.otpExpiredNotice ? "signin" : initialMode
   );
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => searchParams.get("email") || "");
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [awaitingOtpType, setAwaitingOtpType] = useState<

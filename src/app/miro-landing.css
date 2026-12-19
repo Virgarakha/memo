@@ -1,0 +1,186 @@
+/* Official Miro Dec 2026 Framer Landing Page Typography & Scoped Tokens */
+
+@font-face {
+  font-family: "Apris Regular";
+  src: url("https://framerusercontent.com/assets/ZIRrvVTVbbK4wwTutIbU2O5U.woff2")
+    format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "Roobert PRO";
+  src: url("https://framerusercontent.com/assets/ydBr7kp9mqNBSElJ9WM908UYMc.woff2")
+    format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "Roobert PRO";
+  src: url("https://framerusercontent.com/assets/IWIJ9TEwVer0sH7Pi9PuwiGLfPI.woff2")
+    format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 500;
+}
+
+@font-face {
+  font-family: "Roobert PRO";
+  src: url("https://framerusercontent.com/assets/Kh5vEdZ0IdNKRnMHtj6khDLxnc.woff2")
+    format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 600;
+}
+
+@font-face {
+  font-family: "Roobert PRO";
+  src: url("https://framerusercontent.com/assets/9B5pB5BareKZizbSKB8jwzUuU4.woff2")
+    format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.miro-landing-root {
+  --miro-lp-surface-base: #fbfaf7;
+  --miro-lp-surface-muted: #f4f4f1;
+  --miro-lp-surface-sunken: #eeeeeb;
+  --miro-lp-surface-raised: #ffffff;
+  --miro-lp-ink: #191812;
+  --miro-lp-ink-secondary: #42413a;
+  --miro-lp-ink-muted: #6c6b65;
+  --miro-lp-stroke: #dededc;
+  --miro-lp-dark-btn: #2a2923;
+  --miro-lp-dark-btn-hover: #191812;
+  --miro-lp-blue: #3859ff;
+  --miro-lp-blue-hover: #314cd9;
+  --miro-lp-yellow: #fde050;
+  background-color: #fbfaf7;
+  color: #191812;
+  font-family:
+    "Roobert PRO",
+    var(--font-noto-sans),
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-miro-apris {
+  font-family: "Apris Regular", Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  font-feature-settings:
+    "blwf" on,
+    "cv03" on,
+    "cv04" on,
+    "cv09" on,
+    "cv11" on;
+  letter-spacing: -0.02em;
+}
+
+.font-miro-roobert {
+  font-family:
+    "Roobert PRO",
+    var(--font-noto-sans),
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+}
+
+/* Warm blurred yellow & magenta ambient aura behind Hero Visual Stage */
+.miro-hero-aura {
+  border-radius: 24px;
+  filter: blur(60px) brightness(1);
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      rgb(255, 220, 74) 0%,
+      rgb(255, 220, 74) 22%,
+      rgba(0, 0, 0, 0) 62%
+    ),
+    radial-gradient(
+      circle at 78% 50%,
+      rgb(241, 125, 229) 0%,
+      rgb(241, 125, 229) 22%,
+      rgba(0, 0, 0, 0) 62%
+    ),
+    radial-gradient(
+      circle at 36% 74%,
+      rgb(255, 220, 74) 0%,
+      rgb(255, 220, 74) 22%,
+      rgba(0, 0, 0, 0) 62%
+    );
+}
+
+/* AI Rainbow gradient border */
+.miro-ai-gradient-ring {
+  background: linear-gradient(
+    135deg,
+    #e87ef1 0%,
+    #ffdd33 25%,
+    #47d1c4 50%,
+    #85e1ff 75%,
+    #867aff 100%
+  );
+}
+
+/* Subtle ambient float animations matching Framer hero stage */
+@keyframes miro-float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes miro-float-alt {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0);
+  }
+}
+
+@keyframes miro-logo-ticker {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-miro-float-slow {
+  animation: miro-float-slow 6.5s ease-in-out infinite;
+}
+
+.animate-miro-float-alt {
+  animation: miro-float-alt 7.2s ease-in-out infinite;
+}
+
+.animate-miro-ticker {
+  animation: miro-logo-ticker 36s linear infinite;
+}
+
+.animate-miro-ticker:hover {
+  animation-play-state: paused;
+}
+
+/* Hide horizontal scrollbar on custom carousels while remaining scrollable */
+.miro-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.miro-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
