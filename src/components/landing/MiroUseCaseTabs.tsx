@@ -282,7 +282,7 @@ function MemoCanvasPreview({ tabId, boardTitle }: { tabId: string; boardTitle: s
               </span>
               <div className="flex flex-wrap items-center justify-center gap-2 font-bold">
                 <span className="text-base text-[#3859ff]">Fast</span>
-                <span className="text-sm text-[#14b8a6]">Open-Source</span>
+                <span className="text-sm text-[#14b8a6]">Collaborative</span>
                 <span className="text-xs text-violet-600">Clean</span>
                 <span className="text-sm text-amber-600">Realtime</span>
               </div>

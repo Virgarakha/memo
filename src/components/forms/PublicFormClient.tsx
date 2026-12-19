@@ -305,7 +305,7 @@ export default function PublicFormClient({
         </motion.div>
 
         <p className="text-center text-[11.5px] text-[#8e8e93]">
-          Powered by <Link href="/" className="font-semibold text-[#1c1c1e] hover:underline">Memo</Link> · Open-Source Visual Workspace
+          Powered by <Link href="/" className="font-semibold text-[#1c1c1e] hover:underline">Memo</Link> · Visual Workspace
         </p>
       </div>
     </div>

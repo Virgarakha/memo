@@ -108,7 +108,7 @@ export function formatCategoryToPlanFeature(
 
 export function getPlanUpgradeReason(feature?: PlanFeatureKey): string {
   void feature;
-  return "Memo adalah proyek Open Source — seluruh fitur terbuka penuh tanpa batasan paket.";
+  return "Seluruh fitur Memo terbuka penuh tanpa batasan paket.";
 }
 
 export const PLAN_CATALOG: PlanDefinition[] = [

@@ -6,7 +6,7 @@ export async function POST() {
       paid: false,
       paymentsEnabled: false,
       error:
-        "Memo adalah proyek Open Source — seluruh fitur dan template terbuka gratis tanpa pembayaran.",
+        "Seluruh fitur dan template Memo tersedia gratis tanpa pembayaran.",
     },
     { status: 403 }
   );

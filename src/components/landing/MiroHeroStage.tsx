@@ -134,8 +134,8 @@ export default function MiroHeroStage({
           </h1>
 
           <p className="mt-3.5 sm:mt-4 text-[15.5px] sm:text-[18.5px] leading-[1.48] text-[#555a6a] max-w-[540px] text-balance">
-            An open-source visual workspace for whiteboards, diagrams, docs,
-            presentations, and live MCP agents.
+            A visual workspace for whiteboards, diagrams, docs, presentations,
+            and live MCP agents.
           </p>
 
           {/* Dynamic Signup Block */}

@@ -114,6 +114,10 @@ import BoardAuditLogDrawer from "@/components/board/BoardAuditLogDrawer";
 import FormBuilderModal from "@/components/board/FormBuilderModal";
 import ProfileSettingsModal from "@/components/dashboard/ProfileSettingsModal";
 import SavedViewsPopover from "@/components/board/SavedViewsPopover";
+import CollaboratorsPopover from "@/components/board/CollaboratorsPopover";
+import KeyboardShortcutsModal from "@/components/board/KeyboardShortcutsModal";
+import { buildSmartPasteWidgets } from "@/lib/smart-paste";
+import { recognizeHandDrawnStroke } from "@/lib/shape-recognizer";
 import {
   loadUserPreferences,
   type MemoUserPreferences,
@@ -232,6 +236,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
+  ArrowDownWideNarrow,
   ArrowRight,
   ArrowRightLeft,
   ArrowUpRight,
@@ -263,6 +268,7 @@ import {
   History,
   Home,
   ImagePlus,
+  Keyboard,
   Layers,
   LayoutGrid,
   LayoutPanelLeft,
@@ -540,6 +546,11 @@ export default function CanvasWorkspace({
   const [showProfileSettings, setShowProfileSettings] = useState(false);
   const [showSavedViews, setShowSavedViews] = useState(false);
   const [clusteringStickies, setClusteringStickies] = useState(false);
+  const [penAutoShape, setPenAutoShape] = useState(false);
+  const [showCollaboratorsPopover, setShowCollaboratorsPopover] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [reactionPickerWidgetId, setReactionPickerWidgetId] = useState<string | null>(null);
 
   // Stable session persona (supports both authenticated users & anonymous Visitors)
   const [basePersona] = useState(() => {
@@ -4052,6 +4063,16 @@ export default function CanvasWorkspace({
       }
 
       // Single-key Miro tool shortcuts
+      if (e.key === "\\") {
+        e.preventDefault();
+        setZenMode((v) => !v);
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+        return;
+      }
       const k = e.key.toLowerCase();
       if (k === "v" && canEdit) setActiveTool("select");
       if (k === "h") setActiveTool("hand");
@@ -4194,7 +4215,47 @@ export default function CanvasWorkspace({
         }
       }
 
-      // 3. Fallback to internal copied board widgets (including copied board images!)
+      // 3. Internal copied board widgets take priority when Memo clipboard marker is present
+      if (pastedPlain === MEMO_CLIPBOARD_MARKER && pasteCopiedBoardWidgets()) {
+        e.preventDefault();
+        return;
+      }
+
+      // 4. Smart Paste Magic: Mermaid diagrams, SQL DDL -> DB Tables, Web URLs, CSV Tables, Markdown Docs, or Sticky Notes
+      if (pastedPlain && pastedPlain !== MEMO_CLIPBOARD_MARKER) {
+        const rect = viewportRectRef.current;
+        const centerWorld = screenToWorld(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+          rect.left,
+          rect.top,
+          cameraRef.current
+        );
+        const before = widgetsRef.current;
+        const maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+        const smart = buildSmartPasteWidgets(pastedPlain, {
+          boardId: board.id,
+          pageId: resolvedActivePageId,
+          originX: Math.round(centerWorld.x),
+          originY: Math.round(centerWorld.y),
+          startZIndex: maxZ + 1,
+          userId: persona.userId,
+          authorName: persona.name,
+        });
+        if (smart && smart.widgets.length > 0) {
+          e.preventDefault();
+          const nextAll = [...before, ...smart.widgets];
+          setWidgets(nextAll);
+          setSelectedIds(smart.widgets.map((w) => w.id));
+          pushHistory(smart.feedbackLabel, before, nextAll);
+          broadcastWidgetsUpsert(smart.widgets, true);
+          void persistWidgetsUpsert(smart.widgets);
+          showClipboardFeedback(smart.feedbackLabel);
+          return;
+        }
+      }
+
+      // 5. Fallback to internal copied board widgets (including copied board images!)
       if (pasteCopiedBoardWidgets()) {
         e.preventDefault();
       }
@@ -6462,6 +6523,62 @@ export default function CanvasWorkspace({
     if (inter.kind === "draw_pen") {
       const stroke = widgetsRef.current.find((w) => w.id === inter.widgetId);
       if (stroke) {
+        if (penAutoShape && stroke.style.points && stroke.style.points.length >= 5) {
+          const absPts: Array<[number, number]> = stroke.style.points.map(
+            ([px, py]) => [stroke.x + px, stroke.y + py]
+          );
+          const recognized = recognizeHandDrawnStroke(absPts);
+          if (recognized) {
+            const converted: CanvasWidget =
+              recognized.kind === "connector"
+                ? {
+                    ...stroke,
+                    type: "connector",
+                    x: recognized.startX,
+                    y: recognized.startY,
+                    width: Math.max(20, Math.abs(recognized.endX - recognized.startX)),
+                    height: Math.max(20, Math.abs(recognized.endY - recognized.startY)),
+                    style: {
+                      stroke: stroke.style.stroke || penColor,
+                      strokeWidth: Math.max(2, Math.min(4, stroke.style.strokeWidth || 2.5)),
+                      endX: recognized.endX,
+                      endY: recognized.endY,
+                      routing: "straight",
+                      endArrow: true,
+                      endArrowStyle: "arrow",
+                    },
+                  }
+                : {
+                    ...stroke,
+                    type: "shape",
+                    x: recognized.x,
+                    y: recognized.y,
+                    width: recognized.width,
+                    height: recognized.height,
+                    style: {
+                      variant: recognized.variant,
+                      fill: "#ffffff",
+                      stroke: stroke.style.stroke || penColor,
+                      strokeWidth: 2,
+                      textColor: "#1c1c1e",
+                    },
+                  };
+            const nextAll = widgetsRef.current.map((w) =>
+              w.id === stroke.id ? converted : w
+            );
+            setWidgets(nextAll);
+            setSelectedIds([converted.id]);
+            pushHistory("Auto-Shape Pen", inter.snapshotBefore, nextAll);
+            broadcastWidgetsUpsert([converted], true);
+            void persistWidgetsUpsert([converted]);
+            showClipboardFeedback(
+              recognized.kind === "connector"
+                ? "Auto-Shape: Snapped stroke to Arrow"
+                : `Auto-Shape: Snapped stroke to ${recognized.variant === "circle" ? "Circle" : recognized.variant === "diamond" ? "Diamond" : "Rectangle"}`
+            );
+            return;
+          }
+        }
         pushHistory("Draw Pen", inter.snapshotBefore, widgetsRef.current);
         broadcastWidgetsUpsert([stroke], true);
         void persistWidgetsUpsert([stroke]);
@@ -8664,6 +8781,132 @@ export default function CanvasWorkspace({
     );
   }
 
+  function handleFlipSelectedConnectors() {
+    mutateSelectedWidgets("Flip Connector Direction", (w) => {
+      if (w.type !== "connector") return w;
+      const nextEndX = w.x;
+      const nextEndY = w.y;
+      const nextStartX = w.style.endX ?? w.x + w.width;
+      const nextStartY = w.style.endY ?? w.y + w.height;
+      return {
+        ...w,
+        x: nextStartX,
+        y: nextStartY,
+        style: {
+          ...w.style,
+          fromId: w.style.toId ?? null,
+          toId: w.style.fromId ?? null,
+          endX: nextEndX,
+          endY: nextEndY,
+        },
+      };
+    });
+    showClipboardFeedback("Flipped connector direction");
+  }
+
+  function handleToggleStickyReaction(
+    widget: CanvasWidget,
+    emoji: string,
+    e: React.MouseEvent
+  ) {
+    e.stopPropagation();
+    if (!canEdit && !canComment) return;
+    const reactorId = persona.userId || persona.clientId;
+    const before = widgetsRef.current;
+    const curReactions = widget.style.reactions ?? {};
+    const existingList = Array.isArray(curReactions[emoji])
+      ? curReactions[emoji]
+      : [];
+    const hasReacted = existingList.includes(reactorId);
+    const nextList = hasReacted
+      ? existingList.filter((id) => id !== reactorId)
+      : [...existingList, reactorId];
+
+    const nextReactions: Record<string, string[]> = { ...curReactions };
+    if (nextList.length === 0) {
+      delete nextReactions[emoji];
+    } else {
+      nextReactions[emoji] = nextList;
+    }
+
+    const updated: CanvasWidget = {
+      ...widget,
+      style: {
+        ...widget.style,
+        reactions: nextReactions,
+      },
+    };
+    const nextAll = before.map((w) => (w.id === widget.id ? updated : w));
+    setWidgets(nextAll);
+    broadcastWidgetsUpsert([updated], true);
+    void persistWidgetsUpsert([updated]);
+    setReactionPickerWidgetId(null);
+  }
+
+  function handleSortSelectedStickiesByVotes() {
+    if (!canEdit) return;
+    const before = widgetsRef.current;
+    const stickies = before.filter(
+      (w) =>
+        selectedIds.includes(w.id) &&
+        w.type === "sticky" &&
+        !w.is_locked &&
+        !w.style.hidden
+    );
+    if (stickies.length < 2) return;
+
+    const getScore = (w: CanvasWidget) => {
+      const reactionTotal = Object.values(w.style.reactions ?? {}).reduce(
+        (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+        0
+      );
+      return (w.style.votes ?? 0) + reactionTotal;
+    };
+
+    const sorted = [...stickies].sort((a, b) => getScore(b) - getScore(a));
+    const originX = Math.min(...stickies.map((s) => s.x));
+    const originY = Math.min(...stickies.map((s) => s.y));
+    const cols = Math.min(4, Math.max(2, Math.ceil(Math.sqrt(sorted.length))));
+    const gap = 20;
+    const cellW = Math.max(200, Math.round(sorted[0].width));
+    const cellH = Math.max(160, Math.round(sorted[0].height));
+
+    const updatedMap = new Map<string, CanvasWidget>();
+    sorted.forEach((st, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      updatedMap.set(st.id, {
+        ...st,
+        x: Math.round(originX + col * (cellW + gap)),
+        y: Math.round(originY + row * (cellH + gap)),
+      });
+    });
+
+    const nextAll = before.map((w) => updatedMap.get(w.id) ?? w);
+    const changed = Array.from(updatedMap.values());
+    setWidgets(nextAll);
+    pushHistory("Sort Sticky Notes by Votes", before, nextAll);
+    broadcastWidgetsUpsert(changed, true);
+    void persistWidgetsUpsert(changed);
+    showClipboardFeedback(`Sorted ${changed.length} sticky notes by top votes & reactions`);
+  }
+
+  function handleJumpToPeer(peer: LivePresenceUser) {
+    const el = viewportRef.current;
+    if (!el) return;
+    if (peer.camera) {
+      setCamera(peer.camera);
+    } else if (peer.cursorX !== null && peer.cursorY !== null) {
+      const z = cameraRef.current.zoom;
+      setCamera({
+        zoom: z,
+        x: el.clientWidth / 2 - peer.cursorX * z,
+        y: el.clientHeight / 2 - peer.cursorY * z,
+      });
+    }
+    showClipboardFeedback(`Jumped to ${peer.name}`);
+  }
+
   function handleApplyFindReplacements(
     updatedBatch: CanvasWidget[],
     summaryLabel: string
@@ -9826,8 +10069,21 @@ export default function CanvasWorkspace({
   return (
     <div
       style={{ backgroundColor: activeBoardTheme.canvasBg }}
-      className={`fixed inset-0 overflow-hidden text-[#1c1c1e] select-none flex flex-col transition-colors duration-200 ${activeBoardTheme.rootClass}`}
+      className={`fixed inset-0 overflow-hidden text-[#1c1c1e] select-none flex flex-col transition-colors duration-200 ${activeBoardTheme.rootClass} ${zenMode ? "memo-zen-mode" : ""}`}
     >
+      {/* Zen Focus Mode Exit Pill */}
+      {zenMode && (
+        <button
+          type="button"
+          onClick={() => setZenMode(false)}
+          className="memo-zen-exit-pill miro-island fixed top-3 right-3 z-50 h-8 px-3 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 shadow-md cursor-pointer opacity-80 hover:opacity-100 transition"
+          title="Exit Zen Focus Mode (\)"
+        >
+          <Eye className="w-3.5 h-3.5 text-[#3859ff]" />
+          <span>Exit Zen</span>
+          <kbd className="px-1 py-0.2 rounded bg-black/8 text-[10px] font-mono">\</kbd>
+        </button>
+      )}
       {/* Miro-Style Seamless Board Loading & Hydration Reveal Transition */}
       <AnimatePresence>
         {boardRevealStage !== "done" && (
@@ -10562,22 +10818,22 @@ export default function CanvasWorkspace({
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
 
-            {/* Zone 2: Live Collaborator Profile Avatars (Visible on BOTH Mobile & Desktop!) */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              {/* Mobile Compact Live Peer Avatars (shown whenever someone else is online on the board) */}
+            {/* Zone 2: Live Collaborator Profile Avatars + Who's Here Popover (Mobile & Desktop) */}
+            <div className="relative flex items-center gap-1.5 shrink-0">
+              {/* Mobile Compact Live Peer Avatars (tap to open Who's Here popover) */}
               {peerList.length > 0 && (
-                <div className="flex sm:hidden items-center -space-x-1.5 mr-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowCollaboratorsPopover((o) => !o)}
+                  title="View online collaborators"
+                  className="flex sm:hidden items-center -space-x-1.5 mr-0.5 cursor-pointer"
+                >
                   {peerList.slice(0, 3).map((peer) => {
                     const isFollowing = followingClientId === peer.clientId;
                     return (
-                      <button
+                      <span
                         key={peer.clientId}
-                        type="button"
-                        onClick={() =>
-                          setFollowingClientId(isFollowing ? null : peer.clientId)
-                        }
-                        title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Online`}
-                        className={`relative w-6.5 h-6.5 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 transition cursor-pointer shrink-0 ${
+                        className={`relative w-6.5 h-6.5 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 shrink-0 ${
                           isFollowing
                             ? "ring-[#4262ff] scale-105"
                             : "ring-white"
@@ -10596,7 +10852,7 @@ export default function CanvasWorkspace({
                           peer.name[0]?.toUpperCase()
                         )}
                         <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                      </button>
+                      </span>
                     );
                   })}
                   {peerList.length > 3 && (
@@ -10604,7 +10860,7 @@ export default function CanvasWorkspace({
                       +{peerList.length - 3}
                     </span>
                   )}
-                </div>
+                </button>
               )}
 
               {/* Desktop Full Online Collaborator Stack (You + up to 5 Online Peers with Profile Photos) */}
@@ -10680,6 +10936,20 @@ export default function CanvasWorkspace({
                 )}
               </div>
 
+              <button
+                type="button"
+                onClick={() => setShowCollaboratorsPopover((o) => !o)}
+                title="Who's here — view all online collaborators"
+                className={`hidden sm:inline-flex h-7 px-2 rounded-[7px] items-center gap-1 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
+                  showCollaboratorsPopover
+                    ? "bg-[#e8ecff] text-[#4262ff]"
+                    : "text-[#555861] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="tabular-nums">{1 + peerList.length}</span>
+              </button>
+
               {canEdit && peerList.length > 0 && (
                 <button
                   type="button"
@@ -10689,6 +10959,28 @@ export default function CanvasWorkspace({
                 >
                   <Navigation className="w-3.5 h-3.5" />
                 </button>
+              )}
+
+              {showCollaboratorsPopover && (
+                <div className="absolute top-[calc(100%+10px)] right-0 z-50">
+                  <CollaboratorsPopover
+                    you={{
+                      name: persona.name,
+                      color: persona.color,
+                      avatarUrl: liveProfile?.avatar_url ?? null,
+                      isVisitor: persona.isVisitor,
+                      canEditProfile: Boolean(liveProfile),
+                    }}
+                    peers={peerList}
+                    followingClientId={followingClientId}
+                    canBringEveryone={canEdit}
+                    onFollowPeer={(cid) => setFollowingClientId(cid)}
+                    onJumpToPeer={handleJumpToPeer}
+                    onBringEveryoneToMe={handleBringEveryoneToMe}
+                    onOpenProfileSettings={() => setShowProfileSettings(true)}
+                    onClose={() => setShowCollaboratorsPopover(false)}
+                  />
+                </div>
               )}
             </div>
 
@@ -11359,6 +11651,33 @@ export default function CanvasWorkspace({
                               className="sr-only"
                             />
                           </label>
+                          <div className="w-6 h-px bg-[#ecece9]" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPenAutoShape((v) => {
+                                const next = !v;
+                                showClipboardFeedback(
+                                  next
+                                    ? "Auto-Shape Pen ON — rough boxes, circles & arrows snap to vectors"
+                                    : "Auto-Shape Pen OFF — freehand ink"
+                                );
+                                return next;
+                              });
+                            }}
+                            title={
+                              penAutoShape
+                                ? "Auto-Shape Recognition: ON (click to disable)"
+                                : "Auto-Shape Recognition: OFF (snap rough sketches to shapes & arrows)"
+                            }
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                              penAutoShape
+                                ? "bg-[#3859ff] text-white shadow-xs"
+                                : "text-[#555861] hover:bg-[#f2f2f3]"
+                            }`}
+                          >
+                            <Shapes className="w-3.5 h-3.5" />
+                          </button>
                         </motion.div>
                       )}
                   </AnimatePresence>
@@ -12316,7 +12635,7 @@ export default function CanvasWorkspace({
             {communityTemplates.length > 0 && (
               <>
                 <p className="px-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4262ff]">
-                  Open Source Community Templates
+                  Community Templates
                 </p>
                 {communityTemplates.map((ct) => (
                   <button
@@ -12710,15 +13029,25 @@ export default function CanvasWorkspace({
                   </select>
 
                   {!primarySelected.is_locked && (
-                    <button
-                      type="button"
-                      onClick={() => startEditingWidget(primarySelected.id)}
-                      title="Edit Connector Edge Label"
-                      className="h-7 px-2 rounded-[6px] hover:bg-[#f2f2f3] text-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <TypeIcon className="w-3 h-3 text-[#555861]" />
-                      <span>Label</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleFlipSelectedConnectors}
+                        title="Flip Connector Direction"
+                        className="w-7 h-7 rounded-[6px] hover:bg-[#f2f2f3] text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-[#555861]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditingWidget(primarySelected.id)}
+                        title="Edit Connector Edge Label (or Double-Click line)"
+                        className="h-7 px-2 rounded-[6px] hover:bg-[#f2f2f3] text-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <TypeIcon className="w-3 h-3 text-[#555861]" />
+                        <span>Label</span>
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -12810,20 +13139,31 @@ export default function CanvasWorkspace({
                   </button>
                   {selectedWidgetsList.filter((w) => w.type === "sticky")
                     .length >= 2 && (
-                    <button
-                      type="button"
-                      disabled={clusteringStickies}
-                      onClick={() => void handleClusterStickies()}
-                      title="AI Affinity Clustering — Group selected sticky notes into theme frames + executive summary"
-                      className="h-7 px-2 rounded-[7px] bg-[#eef2ff] hover:bg-[#e0e7ff] disabled:opacity-60 text-[#3859ff] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {clusteringStickies ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      <span className="hidden sm:inline">Cluster AI</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={clusteringStickies}
+                        onClick={() => void handleClusterStickies()}
+                        title="AI Affinity Clustering — Group selected sticky notes into theme frames + executive summary"
+                        className="h-7 px-2 rounded-[7px] bg-[#eef2ff] hover:bg-[#e0e7ff] disabled:opacity-60 text-[#3859ff] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {clusteringStickies ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline">Cluster AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSortSelectedStickiesByVotes}
+                        title="Sort selected sticky notes by top votes & reactions"
+                        className="h-7 px-2 rounded-[7px] hover:bg-[#f2f2f3] text-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ArrowDownWideNarrow className="w-3.5 h-3.5 text-[#555861]" />
+                        <span className="hidden md:inline">Sort votes</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -14451,12 +14791,83 @@ export default function CanvasWorkspace({
                     </div>
                   )}
 
-                  {/* Sticky Footer: Author + Story Points + GitHub Issue + Voting Reaction */}
-                  <div className="pt-2 flex items-center justify-between gap-1 text-[10px] opacity-85">
-                    <span className="truncate font-semibold max-w-[82px] opacity-80">
-                      {isMaskedByPrivateMode ? "Anonim" : w.author_name}
-                    </span>
+                  {/* Sticky Footer: Author + Emoji Reactions + Story Points + GitHub Issue + Voting */}
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] opacity-90 relative">
+                    <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                      <span className="truncate font-semibold max-w-[70px] opacity-75">
+                        {isMaskedByPrivateMode ? "Anonim" : w.author_name}
+                      </span>
+                      {Object.entries(w.style.reactions ?? {}).map(
+                        ([emoji, reactors]) => {
+                          if (!Array.isArray(reactors) || reactors.length === 0)
+                            return null;
+                          const meId = persona.userId || persona.clientId;
+                          const mine = reactors.includes(meId);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) =>
+                                handleToggleStickyReaction(w, emoji, e)
+                              }
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] leading-none transition cursor-pointer ${
+                                mine
+                                  ? "bg-[#3859ff]/18 text-[#1d4ed8] font-bold ring-1 ring-[#3859ff]/35"
+                                  : "bg-black/8 hover:bg-black/14 text-[#1c1c1e] font-semibold"
+                              }`}
+                            >
+                              <span>{emoji}</span>
+                              <span className="tabular-nums">
+                                {reactors.length}
+                              </span>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {(canEdit || canComment) && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReactionPickerWidgetId((cur) =>
+                                cur === w.id ? null : w.id
+                              );
+                            }}
+                            title="Add emoji reaction"
+                            className={`px-1 py-0.5 rounded-full text-[10px] transition cursor-pointer ${
+                              reactionPickerWidgetId === w.id
+                                ? "bg-black/12 opacity-100"
+                                : "opacity-0 group-hover:opacity-100 hover:bg-black/10"
+                            }`}
+                          >
+                            +😀
+                          </button>
+                          {reactionPickerWidgetId === w.id && (
+                            <div
+                              onPointerDown={(e) => e.stopPropagation()}
+                              className="absolute bottom-full right-0 mb-1 z-30 rounded-full bg-white border border-[#e4e4e0] shadow-lg px-1.5 py-1 flex items-center gap-1"
+                            >
+                              {["🔥", "👍", "❤️", "💡"].map((em) => (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={(e) =>
+                                    handleToggleStickyReaction(w, em, e)
+                                  }
+                                  className="w-6 h-6 rounded-full hover:bg-[#f2f2ef] text-[13px] flex items-center justify-center cursor-pointer transition hover:scale-110"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {w.style.syncedBlockId && (
                         <span
                           title="Bi-Directional Synced Block"
@@ -15391,7 +15802,20 @@ export default function CanvasWorkspace({
                               className="w-28 px-2 py-0.5 text-[11px] text-center bg-white border border-indigo-500 rounded-md shadow-xs focus:outline-none select-text cursor-text"
                             />
                           ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-white border border-slate-300 text-[11px] font-semibold text-slate-700 shadow-2xs">
+                            <span
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                if (canEdit && !w.is_locked) {
+                                  startEditingWidget(w.id);
+                                }
+                              }}
+                              title={
+                                canEdit && !w.is_locked
+                                  ? "Double-click to edit label"
+                                  : undefined
+                              }
+                              className="px-2 py-0.5 rounded-full bg-white border border-slate-300 hover:border-[#4262ff] text-[11px] font-semibold text-slate-700 shadow-2xs pointer-events-auto cursor-text"
+                            >
                               {w.content}
                             </span>
                           )}
@@ -16418,6 +16842,22 @@ export default function CanvasWorkspace({
                 <MessageCircleMore className="w-4 h-4" />
                 <span>{rootComments.length}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setZenMode((v) => !v)}
+                title="Zen Focus Mode (\) — hide toolbars"
+                className="hidden md:flex w-8 h-8 rounded-[7px] items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowShortcutsModal(true)}
+                title="Keyboard Shortcuts (?)"
+                className="hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer"
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+              </button>
               <div className="h-4 w-px bg-[#e6e6e6] mx-0.5 sm:mx-1" />
             </>
           )}
@@ -17091,7 +17531,7 @@ export default function CanvasWorkspace({
         )}
       </AnimatePresence>
 
-      {/* Publish & Export Board as Open-Source Community Template Modal */}
+      {/* Publish & Export Board as Community Template Modal */}
       <AnimatePresence>
         {showPublishTemplateModal && currentProfile && (
           <PublishTemplateModal
@@ -17637,6 +18077,15 @@ export default function CanvasWorkspace({
             boardId={board.id}
             boardTitle={board.title}
             onClose={() => setShowAuditLogDrawer(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Keyboard Shortcuts Cheatsheet (?) */}
+      <AnimatePresence>
+        {showShortcutsModal && (
+          <KeyboardShortcutsModal
+            onClose={() => setShowShortcutsModal(false)}
           />
         )}
       </AnimatePresence>

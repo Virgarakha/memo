@@ -563,6 +563,7 @@ export interface WidgetStyle {
   penVariableWidth?: boolean;
   // Reactions / Votes
   votes?: number;
+  reactions?: Record<string, string[]>;
   // Image widget fields
   imageUrl?: string;
   naturalWidth?: number;

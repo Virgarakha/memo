@@ -9,7 +9,7 @@ import ExploreHubClient, {
 export const metadata: Metadata = {
   title: "Community Explore | Memo",
   description:
-    "Discover open-source visual templates, product blueprints, architecture diagrams, and live public boards shared by the Memo community.",
+    "Discover visual templates, product blueprints, architecture diagrams, and live public boards shared by the Memo community.",
 };
 
 export const dynamic = "force-dynamic";

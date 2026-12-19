@@ -175,7 +175,7 @@ export default function ExploreHubClient({
           <div className="space-y-2 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#fde050]/45 border border-[#e7cc42] text-[11px] font-semibold text-[#191812]">
               <Globe className="w-3 h-3" />
-              Open-Source Visual Knowledge Hub
+              Visual Knowledge Hub
             </span>
             <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#191812]">
               Explore community boards &amp; templates

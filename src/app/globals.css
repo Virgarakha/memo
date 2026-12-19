@@ -183,3 +183,12 @@ body {
   border-color: #ffd02f;
   color: #ffffff;
 }
+
+/* Zen Focus Mode (\) — hides all floating toolbars/chrome for distraction-free canvas work */
+.memo-zen-mode .miro-island:not(.memo-zen-exit-pill),
+.memo-zen-mode .miro-popover:not(.memo-zen-exit-pill) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: scale(0.97);
+  transition: opacity 180ms ease, transform 180ms ease;
+}

@@ -57,7 +57,7 @@ const FOOTER_COLUMNS: FooterColumn[] = [
     ],
   },
   {
-    title: "Open Source",
+    title: "Workspace",
     links: [
       { label: "100% Free Forever", href: "/dashboard" },
       { label: "Self-Host on Vercel + Supabase", href: "https://github.com/Virgarakha/memo" },
@@ -77,8 +77,8 @@ const FOOTER_COLUMNS: FooterColumn[] = [
 ];
 
 const OPEN_SOURCE_BADGES = [
-  "100% OPEN SOURCE",
-  "SELF-HOSTABLE",
+  "FREE FOREVER",
+  "REALTIME COLLAB",
   "MCP NATIVE",
   "OFFLINE-FIRST PWA",
 ];
@@ -181,7 +181,7 @@ export default function MiroLandingFooter() {
             </div>
           </nav>
 
-          {/* Open-Source Trust Badges Row */}
+          {/* Platform Trust Badges Row */}
           <div className="py-8 border-t border-[#2a2923] flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex flex-wrap items-center gap-3">
               {OPEN_SOURCE_BADGES.map((badge) => (
@@ -259,7 +259,7 @@ export default function MiroLandingFooter() {
                 rel="noopener noreferrer"
                 className="hover:text-white transition-opacity no-underline"
               >
-                Open-Source License
+                License
               </a>
               <Link
                 href="/login"

@@ -31,6 +31,7 @@ import type {
 } from "@/types/memo";
 import {
   ArchiveRestore,
+  ArrowUpDown,
   AtSign,
   Building2,
   Check,
@@ -45,7 +46,9 @@ import {
   Home,
   ImagePlus,
   Inbox,
+  LayoutGrid,
   LayoutTemplate,
+  List,
   Loader2,
   LogOut,
   Menu,
@@ -242,6 +245,13 @@ export default function DashboardClient({
   const [showNewTeamModal, setShowNewTeamModal] = useState(false);
   const [showProfileSettingsModal, setShowProfileSettingsModal] = useState(false);
   const [inboxFilter, setInboxFilter] = useState<"all" | "mentions" | "tasks" | "comments">("all");
+  const [sortBy, setSortBy] = useState<"updated" | "opened" | "alpha">("updated");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedBoardIds, setSelectedBoardIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [bulkWorking, setBulkWorking] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [showTeamMembersModal, setShowTeamMembersModal] = useState(false);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -460,8 +470,156 @@ export default function DashboardClient({
           b.description.toLowerCase().includes(q)
       );
     }
-    return list;
-  }, [nav, activeTeamBoards, guestBoards, starredIds, searchQuery]);
+
+    const sorted = [...list];
+    if (sortBy === "alpha") {
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
+    } else if (sortBy === "opened") {
+      sorted.sort(
+        (a, b) =>
+          new Date(b.last_opened_at || b.updated_at).getTime() -
+          new Date(a.last_opened_at || a.updated_at).getTime()
+      );
+    } else {
+      sorted.sort(
+        (a, b) =>
+          new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      );
+    }
+    return sorted;
+  }, [nav, activeTeamBoards, guestBoards, starredIds, searchQuery, sortBy]);
+
+  function toggleBoardSelection(boardId: string) {
+    setSelectedBoardIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(boardId)) next.delete(boardId);
+      else next.add(boardId);
+      return next;
+    });
+  }
+
+  function clearBulkSelection() {
+    setSelectedBoardIds(new Set());
+    setBulkMode(false);
+  }
+
+  async function handleBulkStar() {
+    const ids = Array.from(selectedBoardIds);
+    if (ids.length === 0 || bulkWorking) return;
+    setBulkWorking(true);
+    try {
+      const unstarred = ids.filter((id) => !starredIds.has(id));
+      if (unstarred.length > 0) {
+        await supabase
+          .from("board_stars")
+          .upsert(
+            unstarred.map((board_id) => ({ user_id: profile.id, board_id })),
+            { onConflict: "user_id,board_id" }
+          );
+        setStarredIds((prev) => {
+          const next = new Set(prev);
+          unstarred.forEach((id) => next.add(id));
+          return next;
+        });
+        showToast(`Starred ${unstarred.length} board${unstarred.length === 1 ? "" : "s"}`);
+      } else {
+        await supabase
+          .from("board_stars")
+          .delete()
+          .eq("user_id", profile.id)
+          .in("board_id", ids);
+        setStarredIds((prev) => {
+          const next = new Set(prev);
+          ids.forEach((id) => next.delete(id));
+          return next;
+        });
+        showToast(`Removed star from ${ids.length} board${ids.length === 1 ? "" : "s"}`);
+      }
+      clearBulkSelection();
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  async function handleBulkMoveToSpace(spaceId: string | null) {
+    const ownIds = Array.from(selectedBoardIds).filter((id) =>
+      activeTeamBoards.some((b) => b.id === id)
+    );
+    if (ownIds.length === 0 || bulkWorking) {
+      showToast("Only boards in your workspace can be moved to a Space.");
+      return;
+    }
+    setBulkWorking(true);
+    try {
+      const { error } = await supabase
+        .from("boards")
+        .update({ space_id: spaceId })
+        .in("id", ownIds);
+      if (!error) {
+        setBoards((prev) =>
+          prev.map((b) => (ownIds.includes(b.id) ? { ...b, space_id: spaceId } : b))
+        );
+        showToast(
+          `Moved ${ownIds.length} board${ownIds.length === 1 ? "" : "s"}`
+        );
+        clearBulkSelection();
+      }
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  async function handleBulkArchiveToggle(archive: boolean) {
+    const ownIds = Array.from(selectedBoardIds).filter((id) =>
+      activeTeamBoards.some((b) => b.id === id)
+    );
+    if (ownIds.length === 0 || bulkWorking) {
+      showToast("Only boards in your workspace can be archived or restored.");
+      return;
+    }
+    setBulkWorking(true);
+    try {
+      const { error } = await supabase
+        .from("boards")
+        .update({ is_archived: archive })
+        .in("id", ownIds);
+      if (!error) {
+        setBoards((prev) =>
+          prev.map((b) =>
+            ownIds.includes(b.id) ? { ...b, is_archived: archive } : b
+          )
+        );
+        showToast(
+          archive
+            ? `Moved ${ownIds.length} board${ownIds.length === 1 ? "" : "s"} to Trash`
+            : `Restored ${ownIds.length} board${ownIds.length === 1 ? "" : "s"}`
+        );
+        clearBulkSelection();
+      }
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  async function handleBulkPermanentDelete() {
+    const ownIds = Array.from(selectedBoardIds).filter((id) =>
+      activeTeamBoards.some((b) => b.id === id && b.is_archived)
+    );
+    if (ownIds.length === 0 || bulkWorking) return;
+    setBulkWorking(true);
+    try {
+      const { error } = await supabase.from("boards").delete().in("id", ownIds);
+      if (!error) {
+        setBoards((prev) => prev.filter((b) => !ownIds.includes(b.id)));
+        showToast(
+          `Deleted ${ownIds.length} board${ownIds.length === 1 ? "" : "s"} permanently`
+        );
+        clearBulkSelection();
+      }
+    } finally {
+      setBulkWorking(false);
+    }
+  }
 
   const filteredMarketplaceTemplates = useMemo(() => {
     let list = marketplaceTemplates;
@@ -1855,16 +2013,91 @@ export default function DashboardClient({
                 )
               )}
 
-              {/* Boards Grid */}
+              {/* Boards Grid / List */}
               <section>
-                <div className="flex items-center justify-between mb-3.5">
-                  <h2 className="text-[16px] font-semibold text-[#1c1c1e]">
-                    {nav.type === "home" && "Boards"}
-                    {nav.type === "starred" && "Starred"}
-                    {nav.type === "shared" && "Shared with me"}
-                    {nav.type === "trash" && "Trash"}
-                    {nav.type === "space" && "Boards"}
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[16px] font-semibold text-[#1c1c1e]">
+                      {nav.type === "home" && "Boards"}
+                      {nav.type === "starred" && "Starred"}
+                      {nav.type === "shared" && "Shared with me"}
+                      {nav.type === "trash" && "Trash"}
+                      {nav.type === "space" && "Boards"}
+                    </h2>
+                    <span className="text-[12px] text-[#8e8e93] tabular-nums">
+                      ({filteredBoards.length})
+                    </span>
+                  </div>
+
+                  {filteredBoards.length > 0 && (
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      {/* Sort Selector */}
+                      <div className="relative inline-flex items-center">
+                        <ArrowUpDown className="w-3.5 h-3.5 text-[#6e6e73] absolute left-2.5 pointer-events-none" />
+                        <select
+                          aria-label="Sort boards"
+                          value={sortBy}
+                          onChange={(e) =>
+                            setSortBy(
+                              e.target.value as "updated" | "opened" | "alpha"
+                            )
+                          }
+                          className="h-8 pl-7.5 pr-6 rounded-[7px] border border-[#e4e4e0] bg-white text-[12px] font-medium text-[#1c1c1e] focus:outline-none focus:border-[#4262ff] cursor-pointer appearance-none"
+                        >
+                          <option value="updated">Updated</option>
+                          <option value="opened">Last opened</option>
+                          <option value="alpha">A–Z</option>
+                        </select>
+                      </div>
+
+                      {/* Grid / List View Switcher */}
+                      <div className="inline-flex items-center rounded-[7px] border border-[#e4e4e0] bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewMode("grid")}
+                          title="Grid view"
+                          className={`w-7 h-7 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
+                            viewMode === "grid"
+                              ? "bg-[#f2f2ef] text-[#1c1c1e]"
+                              : "text-[#8e8e93] hover:text-[#1c1c1e]"
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode("list")}
+                          title="Compact list view"
+                          className={`w-7 h-7 rounded-[5px] flex items-center justify-center transition cursor-pointer ${
+                            viewMode === "list"
+                              ? "bg-[#f2f2ef] text-[#1c1c1e]"
+                              : "text-[#8e8e93] hover:text-[#1c1c1e]"
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Bulk Select Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (bulkMode) clearBulkSelection();
+                          else setBulkMode(true);
+                        }}
+                        className={`h-8 px-2.5 rounded-[7px] border text-[12px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
+                          bulkMode
+                            ? "border-[#4262ff] bg-[#eef2ff] text-[#4262ff]"
+                            : "border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e]"
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">
+                          {bulkMode ? "Done" : "Select"}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {filteredBoards.length === 0 ? (
@@ -1903,10 +2136,143 @@ export default function DashboardClient({
                         }
                       }}
                     />
+                    {viewMode === "list" ? (
+                      <div className="rounded-[10px] border border-[#e4e4e0] bg-white divide-y divide-[#ecece9] overflow-hidden">
+                        {filteredBoards.map((board) => {
+                          const isGuestBoard = board.team_id !== activeTeam?.id;
+                          const isStarred = starredIds.has(board.id);
+                          const isSelected = selectedBoardIds.has(board.id);
+                          const boardSpace = spaces.find(
+                            (s) => s.id === board.space_id
+                          );
+                          const liveSvgSrc = `/api/boards/${board.id}/svg?preview=1&v=${previewRevision}-${encodeURIComponent(board.updated_at)}`;
+
+                          return (
+                            <div
+                              key={board.id}
+                              onClick={() => {
+                                if (bulkMode) toggleBoardSelection(board.id);
+                              }}
+                              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition ${
+                                bulkMode ? "cursor-pointer" : ""
+                              } ${
+                                isSelected
+                                  ? "bg-[#eef2ff]/60"
+                                  : "hover:bg-[#fafaf8]"
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                {bulkMode && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleBoardSelection(board.id);
+                                    }}
+                                    className={`w-4.5 h-4.5 rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer ${
+                                      isSelected
+                                        ? "bg-[#4262ff] border-[#4262ff] text-white"
+                                        : "border-[#c7c7c2] bg-white"
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3" />}
+                                  </button>
+                                )}
+
+                                <Link
+                                  href={`/board/${board.id}`}
+                                  onClick={(e) => {
+                                    if (bulkMode) e.preventDefault();
+                                  }}
+                                  className="w-14 h-9 rounded-[6px] border border-[#ecece9] bg-[#fafaf9] overflow-hidden shrink-0 flex items-center justify-center"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={board.thumbnail_url || liveSvgSrc}
+                                    alt={board.title}
+                                    loading="lazy"
+                                    className={`w-full h-full ${
+                                      board.thumbnail_url
+                                        ? "object-cover"
+                                        : "object-contain p-0.5"
+                                    }`}
+                                  />
+                                </Link>
+
+                                <div className="min-w-0 flex-1">
+                                  <Link
+                                    href={`/board/${board.id}`}
+                                    onClick={(e) => {
+                                      if (bulkMode) e.preventDefault();
+                                    }}
+                                    className="text-[13px] font-semibold text-[#1c1c1e] hover:text-[#4262ff] truncate block"
+                                  >
+                                    {board.title}
+                                  </Link>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[#6e6e73]">
+                                    <span>
+                                      {new Date(
+                                        board.updated_at
+                                      ).toLocaleDateString("en-US", {
+                                        month: "short",
+                                        day: "numeric",
+                                      })}
+                                    </span>
+                                    {isGuestBoard && (
+                                      <span className="px-1.5 py-0.2 rounded bg-[#eef2ff] text-[#3859ff] text-[10px] font-medium">
+                                        Shared
+                                      </span>
+                                    )}
+                                    {board.public_access !== "none" && (
+                                      <span className="px-1.5 py-0.2 rounded bg-[#f2f2ef] text-[#555861] text-[10px] font-medium">
+                                        Public
+                                      </span>
+                                    )}
+                                    {boardSpace && (
+                                      <span className="px-1.5 py-0.2 rounded bg-[#f2f2ef] text-[#555861] text-[10px] font-medium">
+                                        {boardSpace.name}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    void handleToggleStar(board.id, e);
+                                  }}
+                                  className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition cursor-pointer ${
+                                    isStarred
+                                      ? "text-amber-500"
+                                      : "text-[#8e8e93] hover:text-[#1c1c1e] hover:bg-[#f2f2ef]"
+                                  }`}
+                                  title={isStarred ? "Unstar" : "Star"}
+                                >
+                                  <Star
+                                    className={`w-3.5 h-3.5 ${isStarred ? "fill-current" : ""}`}
+                                  />
+                                </button>
+                                {!bulkMode && (
+                                  <Link
+                                    href={`/board/${board.id}`}
+                                    className="h-7 px-2.5 rounded-[6px] border border-[#e4e4e0] hover:bg-[#f2f2ef] text-[11.5px] font-medium text-[#1c1c1e] inline-flex items-center"
+                                  >
+                                    Open
+                                  </Link>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                     {filteredBoards.map((board) => {
                       const isGuestBoard = board.team_id !== activeTeam?.id;
                       const isStarred = starredIds.has(board.id);
+                      const isSelected = selectedBoardIds.has(board.id);
                       const isUploadingThumb =
                         uploadingThumbnailBoardId === board.id;
                       const boardSpace = spaces.find(
@@ -1917,10 +2283,39 @@ export default function DashboardClient({
                       return (
                         <div
                           key={board.id}
-                          className="group relative rounded-[10px] bg-white border border-[#e4e4e0] hover:border-[#b8b8b2] transition flex flex-col justify-between"
+                          onClick={() => {
+                            if (bulkMode) toggleBoardSelection(board.id);
+                          }}
+                          className={`group relative rounded-[10px] bg-white border transition flex flex-col justify-between ${
+                            bulkMode ? "cursor-pointer" : ""
+                          } ${
+                            isSelected
+                              ? "border-[#4262ff] ring-2 ring-[#4262ff]/20"
+                              : "border-[#e4e4e0] hover:border-[#b8b8b2]"
+                          }`}
                         >
+                          {bulkMode && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleBoardSelection(board.id);
+                              }}
+                              aria-label={`Select ${board.title}`}
+                              className={`absolute top-4 left-4 z-20 w-5 h-5 rounded-[6px] border shadow-xs flex items-center justify-center transition cursor-pointer ${
+                                isSelected
+                                  ? "bg-[#4262ff] border-[#4262ff] text-white"
+                                  : "bg-white/95 border-[#c7c7c2] text-transparent hover:border-[#4262ff]"
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <Link
                             href={`/board/${board.id}`}
+                            onClick={(e) => {
+                              if (bulkMode) e.preventDefault();
+                            }}
                             className="block p-2.5 pb-0"
                           >
                             <div
@@ -2268,6 +2663,122 @@ export default function DashboardClient({
                       );
                     })}
                     </div>
+                    )}
+
+                    {/* Floating Bulk Action Bar */}
+                    <AnimatePresence>
+                      {bulkMode && selectedBoardIds.size > 0 && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 18 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 14 }}
+                          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] rounded-2xl bg-[#1c1c1e] text-white px-3.5 py-2.5 shadow-2xl border border-white/10 flex flex-wrap items-center gap-2 text-[12px]"
+                        >
+                          <span className="font-semibold px-1.5 tabular-nums">
+                            {selectedBoardIds.size} selected
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedBoardIds(
+                                new Set(filteredBoards.map((b) => b.id))
+                              )
+                            }
+                            className="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/18 text-[11.5px] font-medium cursor-pointer"
+                          >
+                            All ({filteredBoards.length})
+                          </button>
+
+                          <div className="h-4 w-px bg-white/15" />
+
+                          <button
+                            type="button"
+                            disabled={bulkWorking}
+                            onClick={() => void handleBulkStar()}
+                            className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Star className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Star</span>
+                          </button>
+
+                          {teamSpaces.length > 0 && nav.type !== "trash" && (
+                            <select
+                              aria-label="Bulk move to space"
+                              disabled={bulkWorking}
+                              defaultValue=""
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                e.target.value = "";
+                                if (val === "__none__") {
+                                  void handleBulkMoveToSpace(null);
+                                } else if (val) {
+                                  void handleBulkMoveToSpace(val);
+                                }
+                              }}
+                              className="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/18 text-white text-[11.5px] font-medium cursor-pointer focus:outline-none"
+                            >
+                              <option value="" className="text-[#1c1c1e]">
+                                Move to space...
+                              </option>
+                              <option value="__none__" className="text-[#1c1c1e]">
+                                No space
+                              </option>
+                              {teamSpaces.map((sp) => (
+                                <option
+                                  key={sp.id}
+                                  value={sp.id}
+                                  className="text-[#1c1c1e]"
+                                >
+                                  {sp.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {nav.type === "trash" ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={bulkWorking}
+                                onClick={() => void handleBulkArchiveToggle(false)}
+                                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <ArchiveRestore className="w-3.5 h-3.5" />
+                                <span>Restore</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={bulkWorking}
+                                onClick={() => void handleBulkPermanentDelete()}
+                                className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={bulkWorking}
+                              onClick={() => void handleBulkArchiveToggle(true)}
+                              className="h-7 px-2.5 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Archive</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={clearBulkSelection}
+                            className="w-7 h-7 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                            title="Cancel selection"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </>
                 )}
               </section>

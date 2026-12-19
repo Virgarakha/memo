@@ -724,7 +724,7 @@ export async function POST(request: NextRequest) {
       };
       if (providerId === "openrouter") {
         headers["HTTP-Referer"] = "https://github.com/Virgarakha/memo";
-        headers["X-Title"] = "Memo Open-Source Workspace";
+        headers["X-Title"] = "Memo Workspace";
       }
 
       const res = await fetch(endpoint, {

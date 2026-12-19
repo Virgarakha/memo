@@ -16,7 +16,7 @@ import {
 
 const SCALE_FACTS = [
   { value: "25+", label: "native canvas widgets, formats & diagrams" },
-  { value: "$0", label: "per seat — open source with zero paywalls" },
+  { value: "$0", label: "per seat — free forever with zero paywalls" },
   { value: "5", label: "canvas themes, live voice huddle & offline PWA" },
 ];
 
@@ -57,11 +57,11 @@ const CANVAS_CAROUSEL_ITEMS = [
 
 const GETTING_STARTED_CARDS = [
   {
-    id: "open-source",
-    badge: "Open Source",
-    title: "Self-host or use memoco.online",
-    subtitle: "Inspect the source on GitHub or deploy on Vercel + Supabase.",
-    href: "https://github.com/Virgarakha/memo",
+    id: "workspace-free",
+    badge: "Free Forever",
+    title: "Use free on memoco.online",
+    subtitle: "Unlimited boards, live collaboration, and full .memo backups.",
+    href: "/dashboard",
   },
   {
     id: "templates",
@@ -270,18 +270,18 @@ function CanvasFeatureArtwork({ id }: { id: string }) {
 }
 
 function ResourceSchematic({ id }: { id: string }) {
-  if (id === "open-source") {
+  if (id === "workspace-free") {
     return (
       <div className="w-full h-24 rounded-xl bg-[#fbfaf7] border border-[#ecebe6] p-3 flex flex-col justify-between font-mono text-[10px] text-[#555a6a]">
         <div className="flex items-center justify-between">
-          <span className="text-[#191812] font-semibold">MIT License</span>
+          <span className="text-[#191812] font-semibold">Unlimited Boards</span>
           <span className="text-[#0f766e]">$0 / seat</span>
         </div>
         <div className="space-y-1">
           <div className="h-1.5 w-3/4 rounded-full bg-[#dededc]" />
           <div className="h-1.5 w-1/2 rounded-full bg-[#e8e7e2]" />
         </div>
-        <span className="text-[9.5px] text-[#8a8983]">git clone memo.git</span>
+        <span className="text-[9.5px] text-[#8a8983]">memoco.online</span>
       </div>
     );
   }
@@ -483,12 +483,12 @@ export default function MiroImpactAndCanvasSections({
               </div>
             </div>
 
-            {/* Card 3: Soft Eucalyptus Paper — Open Source & Portable */}
+            {/* Card 3: Soft Eucalyptus Paper — Free Forever & Portable */}
             <div className="snap-center shrink-0 w-[82vw] max-w-[320px] md:w-auto md:max-w-none rounded-[24px] bg-[#eaf6f2] border border-[#cce7dd] p-6 flex flex-col justify-between min-h-[340px] sm:min-h-[372px]">
               <div className="rounded-2xl bg-white/95 border border-[#d6ebe3] p-3.5 shadow-[0_4px_14px_rgba(25,24,18,0.04)] space-y-2">
                 <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#555a6a]">
-                  <span>Workspace Ownership</span>
-                  <span className="text-[#0f766e]">MIT</span>
+                  <span>Workspace Freedom</span>
+                  <span className="text-[#0f766e]">Free</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
                   <div className="px-2.5 py-2 rounded-lg bg-[#f4fbf8] border border-[#d8eee6]">
@@ -512,14 +512,14 @@ export default function MiroImpactAndCanvasSections({
 
               <div className="mt-6 space-y-1.5">
                 <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#0f766e]">
-                  100% Open Source
+                  Free Forever
                 </p>
                 <h3 className="font-miro-apris text-[25px] leading-[1.15] text-[#191812]">
-                  Zero seat tax, yours to self-host anytime
+                  Zero seat tax, portable backups anytime
                 </h3>
                 <p className="text-[13.5px] leading-[1.5] text-[#3f524c]">
-                  Use Memo free on memoco.online or deploy your own instance on
-                  Vercel and Supabase in minutes.
+                  Create unlimited boards on memoco.online with offline PWA sync
+                  and full .memo workspace exports.
                 </p>
               </div>
             </div>

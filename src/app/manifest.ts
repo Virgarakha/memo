@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Memo — AI Innovation Workspace",
     short_name: "Memo",
     description:
-      "Open-source collaborative AI canvas with real-time diagrams, Flows, MCP server, and multiplayer presentation.",
+      "Collaborative AI canvas with real-time diagrams, Flows, MCP server, and multiplayer presentation.",
     start_url: "/dashboard",
     scope: "/",
     display: "standalone",

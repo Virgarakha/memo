@@ -83,7 +83,7 @@ export async function POST(req: Request) {
           Authorization: `Bearer ${token}`,
           "X-GitHub-Api-Version": "2022-11-28",
           "Content-Type": "application/json",
-          "User-Agent": "Memo-OpenSource-Workspace",
+          "User-Agent": "Memo-Workspace",
         },
         body: JSON.stringify({
           title: cleanTitle || "Task from Memo",

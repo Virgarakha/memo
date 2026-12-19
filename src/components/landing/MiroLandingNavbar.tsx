@@ -53,7 +53,7 @@ const MEGA_MENUS: Record<string, NavColumn[]> = {
       heading: "Start Fast",
       items: [
         { label: "Community Explore Hub", href: "/explore" },
-        { label: "Open-Source Templates", href: "#get-started" },
+        { label: "Starter Templates", href: "#get-started" },
       ],
     },
     {
@@ -103,14 +103,14 @@ const MEGA_MENUS: Record<string, NavColumn[]> = {
       heading: "Deployment",
       items: [
         { label: "Memo Cloud (memoco.online)", href: "/dashboard" },
-        { label: "Self-Hosted Open Source", href: "https://github.com/Virgarakha/memo" },
+        { label: "Self-Hosted Deployment", href: "https://github.com/Virgarakha/memo" },
         { label: "Offline-First PWA", href: "#get-started" },
       ],
     },
   ],
   Resources: [
     {
-      heading: "Open Source",
+      heading: "Developers",
       items: [
         { label: "GitHub Repository", href: "https://github.com/Virgarakha/memo" },
         { label: "Report an Issue", href: "https://github.com/Virgarakha/memo/issues" },
@@ -238,7 +238,7 @@ export default function MiroLandingNavbar({
                 href="#get-started"
                 className="inline-flex items-center rounded-md px-3 py-2 text-[14px] font-medium text-[#191812] hover:bg-[#f4f4f1] transition-colors"
               >
-                Open Source
+                Templates
               </a>
             </li>
           </ul>
@@ -415,7 +415,7 @@ export default function MiroLandingNavbar({
                     onClick={() => setMobileOpen(false)}
                     className="flex-1 py-2 px-2 text-[15px] font-semibold text-[#191812]"
                   >
-                    Open Source
+                    Templates
                   </a>
                   <a
                     href="https://github.com/Virgarakha/memo"

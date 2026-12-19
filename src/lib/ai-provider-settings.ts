@@ -195,7 +195,7 @@ export async function invokeOllamaBrowserSidekick<TDrop>(params: {
     ? cleanBase
     : `${cleanBase}/chat/completions`;
 
-  const sys = `Kamu adalah 'Memo AI Sidekick' (Open-Source Visual Workspace).
+  const sys = `Kamu adalah 'Memo AI Sidekick' (AI Visual Workspace).
 Kembalikan HANYA 1 objek JSON valid tanpa markdown code fence:
 {
   "reply": "Jawaban Bahasa Indonesia yang rapi dan ringkas",

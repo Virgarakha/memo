@@ -53,7 +53,7 @@ export async function GET(
 
     if (!board) {
       const privateSvg = buildNoticeSvg(
-        "Memo Open-Source Board Preview",
+        "Memo Board Preview",
         "Board not found or still private. Set Visitors to 'Can view' in Share settings to render SVG in GitHub README.",
         isDark
       );

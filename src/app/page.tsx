@@ -9,7 +9,7 @@ import MiroLandingFooter from "@/components/landing/MiroLandingFooter";
 import "./miro-landing.css";
 
 export const metadata: Metadata = {
-  title: "Memo — Open-Source AI Visual Workspace",
+  title: "Memo — AI Visual Workspace",
   description:
     "Think together on one canvas, with your team and AI. Infinite multiplayer whiteboard, diagrams, tables, presentations, and native MCP server.",
 };
