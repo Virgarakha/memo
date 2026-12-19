@@ -44,7 +44,7 @@ export async function GET(
     if (!board) {
       const privateSvg = buildNoticeSvg(
         "Memo Open-Source Board Preview",
-        "Board tidak ditemukan atau masih Private. Ubah Visitors ke 'Can view' di menu Share untuk menampilkan SVG di GitHub README.",
+        "Board not found or still private. Set Visitors to 'Can view' in Share settings to render SVG in GitHub README.",
         isDark
       );
       return new Response(privateSvg, {
@@ -98,7 +98,7 @@ export async function GET(
   } catch {
     const errSvg = buildNoticeSvg(
       "Memo Live SVG Preview",
-      "Gagal memuat pratinjau SVG board saat ini.",
+      "Failed to render SVG preview for this board.",
       isDark
     );
     return new Response(errSvg, {

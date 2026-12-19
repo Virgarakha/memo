@@ -958,7 +958,7 @@ export default function MiroDiagramFocusOverlay({
                               setLeftPanel(null);
                             }
                           }}
-                          title={`${item.label} (Klik atau tarik ke kanvas)`}
+                          title={`${item.label} (Click or drag onto canvas)`}
                           className="h-9 rounded-lg hover:bg-[#f2f2f5] text-[#1c1c1e] flex items-center justify-center transition cursor-pointer"
                         >
                           <ShapeThumbSvg
@@ -1048,7 +1048,7 @@ export default function MiroDiagramFocusOverlay({
                               setLeftPanel(null);
                             }
                           }}
-                          title={`${item.label} (Klik atau tarik ke kanvas)`}
+                          title={`${item.label} (Click or drag onto canvas)`}
                           className="h-9 rounded-lg hover:bg-[#eff1fe] text-[#1e295b] flex items-center justify-center transition cursor-pointer"
                         >
                           <ShapeThumbSvg
@@ -1101,7 +1101,7 @@ export default function MiroDiagramFocusOverlay({
                     setCodeCopied(true);
                     window.setTimeout(() => setCodeCopied(false), 1800);
                   }}
-                  title="Salin kode Mermaid"
+                  title="Copy Mermaid code"
                   className="w-7 h-7 rounded-md hover:bg-[#f2f2f4] text-[#4a4d57] flex items-center justify-center cursor-pointer"
                 >
                   {codeCopied ? (
@@ -1513,7 +1513,7 @@ export default function MiroDiagramFocusOverlay({
 
                   {/* Fill Color Picker */}
                   <label
-                    title="Warna Isi Shape (Fill)"
+                    title="Shape Fill Color"
                     className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f4] flex items-center justify-center cursor-pointer"
                   >
                     <span
@@ -1547,7 +1547,7 @@ export default function MiroDiagramFocusOverlay({
 
                   {/* Stroke Color Picker */}
                   <label
-                    title="Warna Garis Tepi (Stroke)"
+                    title="Shape Border Color (Stroke)"
                     className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f4] flex items-center justify-center cursor-pointer"
                   >
                     <span
@@ -1614,7 +1614,7 @@ export default function MiroDiagramFocusOverlay({
                         commitDiagramPatch(nextNodes, nextEdges);
                         setSelectedNodeId(null);
                       }}
-                      title="Hapus Shape"
+                      title="Delete Shape"
                       className="w-7 h-7 rounded-[7px] hover:bg-rose-50 text-rose-600 flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1709,7 +1709,7 @@ export default function MiroDiagramFocusOverlay({
                       );
                       setSelectedEdgeId(null);
                     }}
-                    title="Hapus Panah"
+                    title="Delete Connector"
                     className="w-7 h-7 rounded-[7px] hover:bg-rose-50 text-rose-600 flex items-center justify-center cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -2176,7 +2176,7 @@ export default function MiroDiagramFocusOverlay({
                                     moved: false,
                                   });
                                 }}
-                                title="Klik untuk tambah shape terhubung, atau tarik ke shape lain (Alt + Panah)"
+                                title="Click to add a connected shape, or drag to another shape (Alt + Arrow)"
                                 className={`absolute rounded-full flex items-center justify-center transition-all cursor-pointer z-30 ${
                                   isHovered
                                     ? "w-6 h-6 bg-[#3859ff] text-white shadow-md"

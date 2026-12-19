@@ -487,7 +487,7 @@ export default function VoiceHuddleBar({
       } catch {
         fallbackListenOnly = true;
         setStatusNotice(
-          "Mikrofon tidak diizinkan / tidak ditemukan — bergabung dalam Mode Dengar (Listen-Only)."
+          "Microphone unavailable or denied — joined in Listen-Only mode."
         );
       }
     } else {
@@ -726,7 +726,7 @@ export default function VoiceHuddleBar({
                       </div>
                       <div className="min-w-0">
                         <p className="font-bold text-[#050038] truncate">
-                          {p.name} {isMe ? "(Anda)" : ""}
+                          {p.name} {isMe ? "(You)" : ""}
                         </p>
                         <p className="text-[10.5px] text-[#656b81]">
                           {p.listenOnly
@@ -793,7 +793,7 @@ export default function VoiceHuddleBar({
                   onClick={() => setIsDeafened((d) => !d)}
                   title={
                     isDeafened
-                      ? "Aktifkan kembali suara teman"
+                      ? "Unmute teammate audio"
                       : "Bisukan speaker Huddle"
                   }
                   className={`p-1.5 rounded-xl transition cursor-pointer ${

@@ -431,11 +431,23 @@ export default function MiroTableViewWidget({
   const rowHeightClass = compactRows ? "h-[46px]" : "h-[58px]";
 
   function renderTableBodyContent(inModal = false) {
+    const dragEntireCard = !inModal && !isSelected;
     return (
       <div
-        onPointerDown={stopCanvas}
+        onPointerDown={(e) => {
+          if (dragEntireCard) {
+            e.preventDefault();
+            onPointerDownHeader(e, widget);
+            return;
+          }
+          stopCanvas(e);
+        }}
         className={`flex flex-col flex-1 bg-white ${
           inModal ? "overflow-auto" : "overflow-visible"
+        } ${
+          dragEntireCard
+            ? "cursor-grab active:cursor-grabbing select-none [&_*]:pointer-events-none"
+            : ""
         }`}
       >
         {/* 1. MIRO 9-ICON MINIMALIST TOP ACTION BAR */}
@@ -466,7 +478,7 @@ export default function MiroTableViewWidget({
               type="button"
               disabled={!editable}
               onClick={() => addColumn("text")}
-              title="Tambah Kolom Baru"
+              title="Add New Column"
               className="w-8 h-8 rounded-[7px] hover:bg-[#f2f2f4] disabled:opacity-40 text-[#1c1c1e] flex items-center justify-center transition cursor-pointer"
             >
               <Table2 className="w-[16px] h-[16px]" strokeWidth={1.85} />
@@ -645,7 +657,7 @@ export default function MiroTableViewWidget({
             <button
               type="button"
               onClick={() => setShowRowNumbers((v) => !v)}
-              title="Tampilkan / Sembunyikan Nomor Baris"
+              title="Show / Hide Row Numbers"
               className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
                 !showRowNumbers
                   ? "bg-[#eef2ff] text-[#4262ff]"
@@ -662,7 +674,7 @@ export default function MiroTableViewWidget({
                 onClick={() =>
                   setActivePopover((p) => (p === "fields" ? null : "fields"))
                 }
-                title="Pengaturan Kolom & Tipe Data"
+                title="Column & Field Type Settings"
                 className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
                   activePopover === "fields"
                     ? "bg-[#eef2ff] text-[#4262ff]"
@@ -679,7 +691,7 @@ export default function MiroTableViewWidget({
                 <div className="absolute left-0 top-10 z-50 w-72 rounded-xl bg-white border border-[#e5e5e8] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-3 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-[#1c1c1e]">
-                      Kolom &amp; Tipe Field
+                      Columns &amp; Field Types
                     </span>
                     {editable && (
                       <button
@@ -687,7 +699,7 @@ export default function MiroTableViewWidget({
                         onClick={() => addColumn("text")}
                         className="text-[11px] font-semibold text-[#4262ff] hover:underline cursor-pointer"
                       >
-                        + Tambah Kolom
+                        + Add Column
                       </button>
                     )}
                   </div>
@@ -745,7 +757,7 @@ export default function MiroTableViewWidget({
                             <button
                               type="button"
                               onClick={() => deleteColumn(c.id)}
-                              title="Hapus kolom"
+                              title="Delete column"
                               className="p-1 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -877,7 +889,7 @@ export default function MiroTableViewWidget({
                       }}
                       title={
                         editable
-                          ? "Klik untuk mengganti nama kolom"
+                          ? "Click to rename column"
                           : col.name
                       }
                       className="text-left text-[13.5px] font-medium text-[#555a6a] hover:text-[#1c1c1e] truncate flex-1 cursor-pointer"
@@ -964,7 +976,7 @@ export default function MiroTableViewWidget({
                             <button
                               type="button"
                               onClick={() => deleteRowAt(originalIndex)}
-                              title="Hapus baris ini"
+                              title="Delete this row"
                               className="p-1 rounded hover:bg-rose-50 text-[#8c909e] hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1258,7 +1270,7 @@ export default function MiroTableViewWidget({
                       }}
                       className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#f3f3f5] font-medium text-[#1c1c1e] cursor-pointer"
                     >
-                      + Tambah Kolom
+                      + Add Column
                     </button>
                   </>
                 )}

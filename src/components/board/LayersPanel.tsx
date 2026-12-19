@@ -416,7 +416,7 @@ export default function LayersPanel({
             <button
               type="button"
               onClick={() => onReorderLayerStep(w.id, "down")}
-              title="Turunkan urutan layer"
+              title="Move layer down"
               className="p-0.5 rounded hover:bg-black/8 text-slate-500 cursor-pointer"
             >
               <ArrowDown className="w-3 h-3" />
@@ -424,7 +424,7 @@ export default function LayersPanel({
             <button
               type="button"
               onClick={() => onToggleHidden([w.id], !isHidden)}
-              title={isHidden ? "Tampilkan Layer" : "Sembunyikan Layer"}
+              title={isHidden ? "Show Layer" : "Hide Layer"}
               className="p-0.5 rounded hover:bg-black/8 text-slate-500 cursor-pointer"
             >
               {isHidden ? (
@@ -554,7 +554,7 @@ export default function LayersPanel({
               <button
                 type="button"
                 onClick={() => onToggleHidden(memberIds, !allHidden)}
-                title={allHidden ? "Tampilkan Group" : "Sembunyikan Group"}
+                title={allHidden ? "Show Group" : "Hide Group"}
                 className="p-0.5 rounded hover:bg-black/8 text-slate-500 cursor-pointer"
               >
                 {allHidden ? (
@@ -811,7 +811,7 @@ export default function LayersPanel({
                           type="button"
                           onClick={() => onToggleHidden([frame.id], !isHidden)}
                           title={
-                            isHidden ? "Tampilkan Frame" : "Sembunyikan Frame"
+                            isHidden ? "Show Frame" : "Hide Frame"
                           }
                           className={`p-0.5 rounded cursor-pointer ${
                             isSelected

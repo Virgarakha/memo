@@ -127,6 +127,7 @@ function tokenizeCodeLine(line: string): TokenSpan[] {
 interface CodeBlockWidgetProps {
   widget: CanvasWidget;
   editable: boolean;
+  isSelected: boolean;
   outlineStyle: string;
   onPointerDownHeader: (e: React.PointerEvent, widget: CanvasWidget) => void;
   onUpdateWidget: (
@@ -146,6 +147,7 @@ interface CodeBlockWidgetProps {
 export default function CodeBlockWidget({
   widget,
   editable,
+  isSelected,
   outlineStyle,
   onPointerDownHeader,
   onUpdateWidget,
@@ -339,14 +341,27 @@ export default function CodeBlockWidget({
 
       {/* Body: Interactive Code Editor or Syntax-Highlighted Viewer */}
       <div
-        onPointerDown={(e) => e.stopPropagation()}
-        onWheel={(e) => e.stopPropagation()}
+        onPointerDown={(e) => {
+          if (!isSelected) {
+            e.preventDefault();
+            onPointerDownHeader(e, widget);
+            return;
+          }
+          e.stopPropagation();
+        }}
+        onWheel={(e) => {
+          if (isSelected) e.stopPropagation();
+        }}
         onClick={() => {
-          if (editable && !isEditingCode) {
+          if (editable && isSelected && !isEditingCode) {
             setIsEditingCode(true);
           }
         }}
-        className="flex-1 min-h-0 overflow-auto font-mono text-[12.5px] leading-[1.6] relative select-text"
+        className={`flex-1 min-h-0 overflow-auto font-mono text-[12.5px] leading-[1.6] relative ${
+          isSelected
+            ? "select-text"
+            : "select-none cursor-grab active:cursor-grabbing [&_*]:pointer-events-none"
+        }`}
       >
         {editable && isEditingCode ? (
           <textarea
@@ -378,8 +393,8 @@ export default function CodeBlockWidget({
           />
         ) : (
           <div
-            className={`p-3.5 min-h-full ${editable ? "cursor-text" : ""}`}
-            title={editable ? "Klik untuk mengedit kode" : undefined}
+            className={`p-3.5 min-h-full ${editable && isSelected ? "cursor-text" : ""}`}
+            title={editable ? (isSelected ? "Click to edit code" : "Click to select or drag card") : undefined}
           >
             {lines.map((ln, idx) => {
               const tokens = tokenizeCodeLine(ln);

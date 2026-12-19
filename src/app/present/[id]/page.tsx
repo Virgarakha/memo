@@ -128,22 +128,22 @@ function PresentationNotFoundView() {
         <div className="w-11 h-11 rounded-2xl bg-white/10 text-neutral-300 font-black flex items-center justify-center mx-auto mb-3 text-lg">
           ?
         </div>
-        <h1 className="text-xl font-bold">Presentasi tidak ditemukan</h1>
+        <h1 className="text-xl font-bold">Presentation not found</h1>
         <p className="text-xs text-neutral-400 mt-1.5">
-          Tautan presentasi mungkin salah, telah dihapus, atau tidak tersedia.
+          This presentation link may be invalid, deleted, or unavailable.
         </p>
         <div className="mt-6 flex items-center justify-center gap-3">
           <Link
             href="/dashboard"
             className="px-4 py-2 rounded-xl bg-[#4262ff] hover:bg-[#3353ef] text-white text-xs font-semibold"
           >
-            Ke Dashboard
+            Go to Dashboard
           </Link>
           <Link
             href="/"
             className="px-4 py-2 rounded-xl border border-white/15 hover:bg-white/10 text-neutral-200 text-xs font-semibold"
           >
-            Beranda
+            Home
           </Link>
         </div>
       </div>

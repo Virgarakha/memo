@@ -13,6 +13,7 @@ import type {
 } from "@/types/memo";
 import { generateUuid } from "@/lib/id";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   CheckSquare,
@@ -26,6 +27,7 @@ import {
   Loader2,
   Lock,
   Map as MapIcon,
+  Maximize2,
   MousePointerClick,
   Pause,
   Play,
@@ -52,6 +54,7 @@ interface FormatWidgetRendererProps {
   onRunFlowNode: (flowWidget: CanvasWidget, runPipeline?: boolean) => void;
   onTogglePlayTalktrack: (talktrackWidget: CanvasWidget) => void;
   onOpenPrototypePlayer?: (prototypeWidget: CanvasWidget) => void;
+  onOpenDocFocus?: (docWidget: CanvasWidget) => void;
   onOpenDiagramFocus?: (
     widgetId: string,
     launchMode: DiagramFocusLaunchMode
@@ -76,6 +79,7 @@ export default function FormatWidgetRenderer({
   onRunFlowNode,
   onTogglePlayTalktrack,
   onOpenPrototypePlayer,
+  onOpenDocFocus,
   onOpenDiagramFocus,
   onGenerateErdFromCode,
   renderResizeHandle,
@@ -83,6 +87,21 @@ export default function FormatWidgetRenderer({
 }: FormatWidgetRendererProps) {
   const editable = canEdit && !widget.is_locked;
   const [embedInteractive, setEmbedInteractive] = useState(false);
+
+  // Miro/Figma 2-step interaction: unselected format cards select & drag from anywhere;
+  // once selected, inner inputs/buttons receive normal pointer events.
+  function handleBodyPointerDown(e: React.PointerEvent) {
+    if (!isSelected) {
+      e.preventDefault();
+      onPointerDownHeader(e, widget);
+      return;
+    }
+    e.stopPropagation();
+  }
+
+  const unselectedDragClass = !isSelected
+    ? "cursor-grab active:cursor-grabbing select-none [&_*]:pointer-events-none"
+    : "";
   const outlineStyle = isSelected
     ? "2.5px solid #4f46e5"
     : peerSelectionColor
@@ -247,8 +266,8 @@ export default function FormatWidgetRenderer({
         )}
 
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-3 grid gap-3 flex-1"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-3 grid gap-3 flex-1 ${unselectedDragClass}`}
           style={{
             gridTemplateColumns: `repeat(${Math.max(1, data.columns.length)}, minmax(0, 1fr))`,
           }}
@@ -319,7 +338,7 @@ export default function FormatWidgetRenderer({
                             <button
                               type="button"
                               onClick={() => moveCard(colIdx, card.id, -1)}
-                              title="Pindah ke kiri"
+                              title="Move left"
                               className="p-0.5 rounded hover:bg-slate-100 text-slate-500 cursor-pointer"
                             >
                               <ArrowLeft className="w-3 h-3" />
@@ -329,7 +348,7 @@ export default function FormatWidgetRenderer({
                             <button
                               type="button"
                               onClick={() => moveCard(colIdx, card.id, 1)}
-                              title="Pindah ke kanan"
+                              title="Move right"
                               className="p-0.5 rounded hover:bg-slate-100 text-slate-500 cursor-pointer"
                             >
                               <ArrowRight className="w-3 h-3" />
@@ -378,7 +397,7 @@ export default function FormatWidgetRenderer({
                               ...c.cards,
                               {
                                 id: generateUuid(),
-                                text: "Tugas baru...",
+                                text: "New task...",
                                 tag: "Task",
                               },
                             ],
@@ -414,7 +433,9 @@ export default function FormatWidgetRenderer({
   if (widget.type === "doc") {
     const data = widget.style.docData ?? { subtitle: "", blocks: [] };
 
-    const addBlock = (kind: "heading" | "paragraph" | "todo") => {
+    const addBlock = (
+      kind: "heading" | "paragraph" | "todo" | "callout" | "code"
+    ) => {
       const nextBlocks = [
         ...data.blocks,
         {
@@ -422,11 +443,17 @@ export default function FormatWidgetRenderer({
           kind,
           text:
             kind === "heading"
-              ? "Subjudul Baru"
+              ? "New Section"
               : kind === "todo"
-                ? "Item checklist baru"
-                : "Tulis paragraf dokumen...",
+                ? "New action item"
+                : kind === "callout"
+                  ? "Key note or decision..."
+                  : kind === "code"
+                    ? "// code snippet"
+                    : "Write paragraph...",
           checked: false,
+          ...(kind === "callout" ? { calloutTone: "info" as const } : {}),
+          ...(kind === "code" ? { codeLanguage: "typescript" } : {}),
         },
       ];
       onUpdateWidget(widget.id, {
@@ -447,11 +474,27 @@ export default function FormatWidgetRenderer({
         }}
         className="absolute rounded-2xl bg-white shadow-lg flex flex-col"
       >
-        {renderCardHeader(FileText, "bg-sky-100", "text-sky-700", "Doc")}
+        {renderCardHeader(
+          FileText,
+          "bg-sky-100",
+          "text-sky-700",
+          "Doc",
+          onOpenDocFocus ? (
+            <button
+              type="button"
+              onClick={() => onOpenDocFocus(widget)}
+              title="Open Focus Doc Editor (Slash commands & Markdown)"
+              className="px-2 py-0.5 rounded-md bg-[#1c1c1e] hover:bg-black text-white text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
+              <span>Focus</span>
+            </button>
+          ) : undefined
+        )}
 
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-5 space-y-3 flex-1 text-left"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-5 space-y-3 flex-1 text-left ${unselectedDragClass}`}
         >
           {data.subtitle && (
             <p className="text-[11px] text-slate-400 font-medium border-b border-slate-100 pb-2">
@@ -552,6 +595,52 @@ export default function FormatWidgetRenderer({
               );
             }
 
+            if (blk.kind === "divider") {
+              return <hr key={blk.id} className="border-t border-slate-200 my-1" />;
+            }
+
+            if (blk.kind === "callout") {
+              return (
+                <div
+                  key={blk.id}
+                  className={`rounded-xl border p-2.5 text-xs flex items-start gap-2 ${
+                    blk.calloutTone === "warn"
+                      ? "bg-amber-50 border-amber-200 text-amber-950"
+                      : blk.calloutTone === "success"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                        : "bg-[#f3f6ff] border-[#d6e0ff] text-[#1c2a5e]"
+                  }`}
+                >
+                  <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <p className="leading-relaxed whitespace-pre-wrap flex-1">
+                    {blk.text || "Callout note"}
+                  </p>
+                </div>
+              );
+            }
+
+            if (blk.kind === "code") {
+              return (
+                <pre
+                  key={blk.id}
+                  className="rounded-lg bg-[#16171a] text-slate-100 px-3 py-2 text-[11px] font-mono overflow-x-auto leading-relaxed"
+                >
+                  <code>{blk.text}</code>
+                </pre>
+              );
+            }
+
+            if (blk.kind === "quote") {
+              return (
+                <blockquote
+                  key={blk.id}
+                  className="border-l-2 border-[#3859ff] pl-2.5 py-0.5 text-xs italic text-slate-600 whitespace-pre-wrap"
+                >
+                  {blk.text}
+                </blockquote>
+              );
+            }
+
             return (
               <div key={blk.id}>
                 {editable ? (
@@ -582,7 +671,7 @@ export default function FormatWidgetRenderer({
           })}
 
           {editable && (
-            <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5">
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => addBlock("heading")}
@@ -603,6 +692,20 @@ export default function FormatWidgetRenderer({
                 className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[11px] font-semibold text-sky-700 cursor-pointer"
               >
                 + Checklist
+              </button>
+              <button
+                type="button"
+                onClick={() => addBlock("callout")}
+                className="px-2 py-1 rounded-lg bg-[#eef2ff] hover:bg-[#e0e7ff] text-[11px] font-semibold text-[#3859ff] cursor-pointer"
+              >
+                + Callout
+              </button>
+              <button
+                type="button"
+                onClick={() => addBlock("code")}
+                className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-black text-[11px] font-semibold text-white cursor-pointer"
+              >
+                + Code
               </button>
             </div>
           )}
@@ -667,8 +770,8 @@ export default function FormatWidgetRenderer({
 
         {/* Screen Tabs */}
         <div
-          onPointerDown={stopCanvasEvents}
-          className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 flex items-center gap-1 overflow-x-auto"
+          onPointerDown={handleBodyPointerDown}
+          className={`px-3 py-1.5 bg-slate-100 border-b border-slate-200 flex items-center gap-1 overflow-x-auto ${unselectedDragClass}`}
         >
           {data.screens.map((sc, idx) => (
             <button
@@ -699,9 +802,9 @@ export default function FormatWidgetRenderer({
                   ...data.screens,
                   {
                     title: `Screen ${data.screens.length + 1}`,
-                    hero: "Layar Interaktif Baru",
-                    items: ["Komponen 1", "Komponen 2"],
-                    cta: "Simpan",
+                    hero: "New Interactive Screen",
+                    items: ["Component 1", "Component 2"],
+                    cta: "Continue",
                   },
                 ];
                 onUpdateWidget(widget.id, {
@@ -724,8 +827,8 @@ export default function FormatWidgetRenderer({
 
         {/* Interactive Mock Screen Body */}
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-4 flex-1 flex flex-col justify-between gap-4 bg-gradient-to-b from-violet-50/50 to-white"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-4 flex-1 flex flex-col justify-between gap-4 bg-gradient-to-b from-violet-50/50 to-white ${unselectedDragClass}`}
         >
           <div className="space-y-3">
             <div className="p-3.5 rounded-2xl bg-violet-600 text-white shadow-sm">
@@ -854,7 +957,7 @@ export default function FormatWidgetRenderer({
                   {
                     id: generateUuid(),
                     lane: `Track ${data.bars.length + 1}`,
-                    label: "Milestone baru",
+                    label: "New milestone",
                     startCol: 0,
                     span: 2,
                     color: "#38bdf8",
@@ -875,7 +978,10 @@ export default function FormatWidgetRenderer({
           )
         )}
 
-        <div onPointerDown={stopCanvasEvents} className="p-3.5 space-y-2.5 flex-1">
+        <div
+          onPointerDown={handleBodyPointerDown}
+          className={`p-3.5 space-y-2.5 flex-1 ${unselectedDragClass}`}
+        >
           <div
             className="grid gap-1.5 text-[11px] font-bold text-slate-500 border-b border-slate-100 pb-1.5"
             style={{
@@ -1021,8 +1127,8 @@ export default function FormatWidgetRenderer({
         )}
 
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-3.5 grid grid-cols-2 gap-3 flex-1"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-3.5 grid grid-cols-2 gap-3 flex-1 ${unselectedDragClass}`}
         >
           {data.quadrants.map((q, qIdx) => (
             <div
@@ -1074,7 +1180,7 @@ export default function FormatWidgetRenderer({
                   onClick={() => {
                     const nextQ = data.quadrants.map((quad, idx) =>
                       idx === qIdx
-                        ? { ...quad, items: [...quad.items, "Poin baru..."] }
+                        ? { ...quad, items: [...quad.items, "New item..."] }
                         : quad
                     );
                     onUpdateWidget(widget.id, {
@@ -1086,7 +1192,7 @@ export default function FormatWidgetRenderer({
                   }}
                   className="text-[11px] font-semibold text-slate-700 hover:text-slate-950 text-left cursor-pointer"
                 >
-                  + Tambah item
+                  + Add item
                 </button>
               )}
             </div>
@@ -1124,7 +1230,10 @@ export default function FormatWidgetRenderer({
           "Journey Map"
         )}
 
-        <div onPointerDown={stopCanvasEvents} className="p-3 overflow-x-auto flex-1">
+        <div
+          onPointerDown={handleBodyPointerDown}
+          className={`p-3 overflow-x-auto flex-1 ${unselectedDragClass}`}
+        >
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr>
@@ -1196,7 +1305,7 @@ export default function FormatWidgetRenderer({
   // ==========================================================================
   if (widget.type === "engage") {
     const data = widget.style.engageData ?? {
-      question: "Pilih opsi:",
+      question: "Choose an option:",
       options: [],
     };
     const totalVotes = data.options.reduce((acc, o) => acc + o.votes, 0);
@@ -1220,7 +1329,10 @@ export default function FormatWidgetRenderer({
           "Engage Activity"
         )}
 
-        <div onPointerDown={stopCanvasEvents} className="p-4 space-y-3 flex-1">
+        <div
+          onPointerDown={handleBodyPointerDown}
+          className={`p-4 space-y-3 flex-1 ${unselectedDragClass}`}
+        >
           {editable ? (
             <input
               type="text"
@@ -1278,7 +1390,7 @@ export default function FormatWidgetRenderer({
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-            <span>Total {totalVotes} suara • Klik opsi untuk vote</span>
+            <span>{totalVotes} total votes · Click an option to vote</span>
             {editable && (
               <button
                 type="button"
@@ -1287,7 +1399,7 @@ export default function FormatWidgetRenderer({
                     ...data.options,
                     {
                       id: generateUuid(),
-                      label: `Opsi ${data.options.length + 1}`,
+                      label: `Option ${data.options.length + 1}`,
                       votes: 0,
                     },
                   ];
@@ -1301,7 +1413,7 @@ export default function FormatWidgetRenderer({
                 }}
                 className="font-bold text-rose-600 hover:underline cursor-pointer"
               >
-                + Opsi
+                + Option
               </button>
             )}
           </div>
@@ -1340,12 +1452,12 @@ export default function FormatWidgetRenderer({
         {renderCardHeader(Video, "bg-teal-100", "text-teal-700", "Talktrack")}
 
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-4 flex flex-col justify-between gap-3 flex-1 bg-gradient-to-br from-teal-50/70 to-white rounded-b-2xl"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-4 flex flex-col justify-between gap-3 flex-1 bg-gradient-to-br from-teal-50/70 to-white rounded-b-2xl ${unselectedDragClass}`}
         >
           <div className="flex items-center justify-between text-xs text-slate-600">
             <span>
-              Direkam oleh <strong>{data.recordedBy}</strong>
+              Recorded by <strong>{data.recordedBy}</strong>
             </span>
             <span className="font-mono font-bold text-teal-800 bg-teal-100 px-2 py-0.5 rounded-full text-[11px]">
               0:{String(sec).padStart(2, "0")}
@@ -1353,8 +1465,8 @@ export default function FormatWidgetRenderer({
           </div>
 
           <p className="text-[11px] text-slate-500">
-            {data.keyframes.length} titik navigasi kamera tersimpan
-            {data.audioDataUrl ? " + Suara Narasi" : " (Visual Camera Tour)"}.
+            {data.keyframes.length} saved camera keyframes
+            {data.audioDataUrl ? " + Voice Narration" : " (Visual Camera Tour)"}.
           </p>
 
           <button
@@ -1441,8 +1553,8 @@ export default function FormatWidgetRenderer({
         )}
 
         <div
-          onPointerDown={stopCanvasEvents}
-          className="p-3.5 flex flex-col justify-between gap-2.5 flex-1 bg-[#fcfcfd] rounded-b-2xl"
+          onPointerDown={handleBodyPointerDown}
+          className={`p-3.5 flex flex-col justify-between gap-2.5 flex-1 bg-[#fcfcfd] rounded-b-2xl ${unselectedDragClass}`}
         >
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-[11px] font-medium text-[#656871]">
@@ -1562,8 +1674,14 @@ export default function FormatWidgetRenderer({
           height: widget.height,
           outline: outlineStyle,
         }}
-        onPointerDown={stopCanvasEvents}
-        className="absolute rounded-2xl bg-white shadow-lg flex flex-col overflow-visible"
+        onPointerDown={(e) => {
+          if (!embedInteractive && !isSelected) {
+            onPointerDownHeader(e, widget);
+            return;
+          }
+          e.stopPropagation();
+        }}
+        className={`absolute rounded-2xl bg-white shadow-lg flex flex-col overflow-visible ${!embedInteractive && !isSelected ? "cursor-grab active:cursor-grabbing" : ""}`}
       >
         {renderCardHeader(
           embed.provider === "pdf"
@@ -1580,8 +1698,8 @@ export default function FormatWidgetRenderer({
               onClick={() => setEmbedInteractive((v) => !v)}
               title={
                 embedInteractive
-                  ? "Kembali ke mode geser kanvas"
-                  : "Aktifkan interaksi klik/scroll di dalam embed"
+                  ? "Return to canvas pan mode"
+                  : "Enable interactive clicking/scrolling inside embed"
               }
               className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
                 embedInteractive
@@ -1589,14 +1707,14 @@ export default function FormatWidgetRenderer({
                   : "bg-slate-200/80 hover:bg-slate-300 text-slate-700"
               }`}
             >
-              {embedInteractive ? "Interaktif ✓" : "Interaksi"}
+              {embedInteractive ? "Interactive ✓" : "Interact"}
             </button>
             <a
               href={embed.rawUrl}
               target="_blank"
               rel="noreferrer"
               onPointerDown={stopCanvasEvents}
-              title="Buka sumber asli di tab baru"
+              title="Open original source in a new tab"
               className="p-1 rounded-md hover:bg-slate-200/80 text-slate-600"
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -1643,7 +1761,7 @@ export default function FormatWidgetRenderer({
                 className="px-3 py-1.5 rounded-full bg-[#050038]/85 text-white text-[11px] font-semibold opacity-0 group-hover:opacity-100 transition inline-flex items-center gap-1.5 shadow-md cursor-pointer"
               >
                 <MousePointerClick className="w-3.5 h-3.5 text-[#ffd02f]" />
-                <span>Klik untuk putar / scroll konten</span>
+                <span>Click to play / scroll content</span>
               </button>
             </div>
           )}
@@ -1661,6 +1779,7 @@ export default function FormatWidgetRenderer({
       <CodeBlockWidget
         widget={widget}
         editable={editable}
+        isSelected={isSelected}
         outlineStyle={outlineStyle}
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}

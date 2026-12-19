@@ -769,7 +769,7 @@ export default function SlidePresentationOverlay({
               <button
                 type="button"
                 onClick={() => void handleCopyPresentationLink()}
-                title="Salin link khusus Mode Presentasi / Prototype Player (/present/...)"
+                title="Copy Presentation / Prototype Player link (/present/...)"
                 className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
                   linkCopied
                     ? "bg-emerald-600 text-white"
@@ -812,7 +812,7 @@ export default function SlidePresentationOverlay({
               <button
                 type="button"
                 onClick={onStopFollowingPresenter}
-                title="Klik untuk keluar dari sinkronisasi presenter dan navigasi sendiri"
+                title="Click to leave presenter sync and navigate freely"
                 className="px-2.5 py-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
@@ -1329,7 +1329,7 @@ export default function SlidePresentationOverlay({
                           hw.style.prototypeTransition ?? "dissolve"
                         );
                       }}
-                      title={`Hotspot Interaktif → ${targetTitle}`}
+                      title={`Interactive Hotspot → ${targetTitle}`}
                       style={{
                         left: hw.x,
                         top: hw.y,
@@ -1476,7 +1476,7 @@ export default function SlidePresentationOverlay({
                         },
                       })
                     }
-                    placeholder="Tulis poin bicara, pengingat angka, atau narasi untuk slide ini..."
+                    placeholder="Write talking points, key metrics, or speaker notes for this slide..."
                     className="w-full flex-1 resize-none bg-white/[0.04] border border-white/10 rounded-xl p-3 text-[13px] leading-relaxed text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-[#ffd02f]/70 select-text"
                   />
                 ) : (
@@ -1605,7 +1605,7 @@ export default function SlidePresentationOverlay({
               type="button"
               disabled={!canInteract || Boolean(activeFrame.is_locked)}
               onClick={handleCycleSlideTransition}
-              title="Klik untuk mengganti animasi transisi keluar dari slide ini (Slide / Fade / Zoom / Instant)"
+              title="Click to cycle slide exit transition (Slide / Fade / Zoom / Instant)"
               className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 disabled:opacity-60 border border-white/10 text-[11px] font-semibold text-neutral-200 cursor-pointer"
             >
               <span className="text-neutral-400">Transisi:</span>

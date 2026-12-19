@@ -256,7 +256,7 @@ export default function AppConnectorsModal({
       };
       if (!res.ok || !data.file) {
         throw new Error(
-          data.error || "Gagal mengambil dokumen dari link Google Drive."
+          data.error || "Failed to fetch document from Google Drive link."
         );
       }
 
@@ -277,7 +277,7 @@ export default function AppConnectorsModal({
       setSharedUrlInput("");
       setSyncMessage({
         kind: "ok",
-        text: `Berhasil menghubungkan "${imported.name}" ke /drive!`,
+        text: `Connected "${imported.name}" to /drive!`,
       });
     } catch (err) {
       setSyncMessage({
@@ -285,7 +285,7 @@ export default function AppConnectorsModal({
         text:
           err instanceof Error
             ? err.message
-            : "Terjadi kesalahan saat mengimpor link Google Drive.",
+            : "Error importing Google Drive link.",
       });
     } finally {
       setSyncBusy(false);
@@ -315,7 +315,7 @@ export default function AppConnectorsModal({
       };
       if (!res.ok || !data.files) {
         throw new Error(
-          data.error || "Gagal menyinkronkan akun Google Drive via OAuth."
+          data.error || "Failed to sync Google Drive account via OAuth."
         );
       }
 
@@ -337,7 +337,7 @@ export default function AppConnectorsModal({
       });
       setSyncMessage({
         kind: "ok",
-        text: `Tersinkronisasi dengan Google Drive${data.accountEmail ? ` (${data.accountEmail})` : ""}: ${apiFiles.length} file terbaru siap diakses lewat /drive.`,
+        text: `Synced with Google Drive${data.accountEmail ? ` (${data.accountEmail})` : ""}: ${apiFiles.length} recent files ready via /drive.`,
       });
     } catch (err) {
       setSyncMessage({
@@ -345,7 +345,7 @@ export default function AppConnectorsModal({
         text:
           err instanceof Error
             ? err.message
-            : "Gagal menyinkronkan OAuth Google Drive.",
+            : "Failed to sync Google Drive OAuth.",
       });
     } finally {
       setSyncBusy(false);
@@ -728,7 +728,7 @@ export default function AppConnectorsModal({
                 setCopiedCmd(true);
                 setTimeout(() => setCopiedCmd(false), 1800);
               }}
-              title="Salin contoh perintah slash"
+              title="Copy slash command example"
               className="w-10 h-10 rounded-full border border-[#d8dadf] hover:bg-[#f5f5f3] flex items-center justify-center text-[#3859ff] transition cursor-pointer"
             >
               {copiedCmd ? (
@@ -754,7 +754,7 @@ export default function AppConnectorsModal({
                   onClick={() => onUseInChat(selectedId, null)}
                   className="h-10 px-5 rounded-full bg-[#3859ff] hover:bg-[#2948eb] text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                 >
-                  <span>Pakai {catalogItem.slashCommand} di Chat</span>
+                  <span>Use {catalogItem.slashCommand} in Chat</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
@@ -810,16 +810,16 @@ export default function AppConnectorsModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-[13.5px] font-semibold text-[#1c1c1e]">
-                  Dokumen Tersambung ke{" "}
+                  Connected Documents in{" "}
                   <code className="text-[#3859ff]">
                     {catalogItem.slashCommand}
                   </code>{" "}
-                  ({currentState.files.length} file)
+                  ({currentState.files.length} {currentState.files.length === 1 ? "file" : "files"})
                 </h3>
                 <p className="text-xs text-[#656b81]">
                   {currentState.accountEmail
-                    ? `Akun Google Drive terhubung: ${currentState.accountEmail}`
-                    : "AI Sidekick akan membaca isi file di bawah ini saat Anda memakai perintah slash di chat."}
+                    ? `Connected Google Drive account: ${currentState.accountEmail}`
+                    : "AI Sidekick reads these connected files when you use this slash command in chat."}
                 </p>
               </div>
 
@@ -859,7 +859,7 @@ export default function AppConnectorsModal({
                     }`}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Tambah Dokumen
+                    Add Document
                   </button>
                 </div>
               )}
@@ -875,7 +875,7 @@ export default function AppConnectorsModal({
                   type="url"
                   value={sharedUrlInput}
                   onChange={(e) => setSharedUrlInput(e.target.value)}
-                  placeholder="Tempel link Google Docs / Sheets / Slides (akses: Siapa saja yang memiliki link)..."
+                  placeholder="Paste Google Docs / Sheets / Slides link (access: Anyone with the link)..."
                   className="flex-1 bg-white rounded-[10px] border border-[#dce0ea] px-3 py-2 text-xs text-[#1c1c1e] placeholder:text-[#8b909e] focus:outline-none focus:border-[#3859ff]"
                 />
                 <button
@@ -888,7 +888,7 @@ export default function AppConnectorsModal({
                   ) : (
                     <Link2 className="w-3.5 h-3.5" />
                   )}
-                  <span>Impor Link Live</span>
+                  <span>Import Live Link</span>
                 </button>
               </form>
             )}
@@ -904,7 +904,7 @@ export default function AppConnectorsModal({
                     type="password"
                     value={oauthTokenInput}
                     onChange={(e) => setOauthTokenInput(e.target.value)}
-                    placeholder="Masukkan Google OAuth2 Access Token (ya29.... scope drive.readonly)"
+                    placeholder="Enter Google OAuth2 Access Token (ya29.... scope drive.readonly)"
                     className="flex-1 bg-white rounded-[10px] border border-[#dce0ea] px-3 py-2 text-xs text-[#1c1c1e] placeholder:text-[#8b909e] focus:outline-none focus:border-[#3859ff]"
                   />
                   <button
@@ -917,11 +917,11 @@ export default function AppConnectorsModal({
                     ) : (
                       <KeyRound className="w-3.5 h-3.5" />
                     )}
-                    <span>Sync Akun Drive</span>
+                    <span>Sync Drive Account</span>
                   </button>
                 </div>
                 <p className="text-[11px] text-[#656b81]">
-                  Mendukung token dari Google OAuth Playground / Google Cloud OAuth dengan scope{" "}
+                  Supports tokens from Google OAuth Playground / Google Cloud OAuth with scope{" "}
                   <code>https://www.googleapis.com/auth/drive.readonly</code>.
                 </p>
               </form>
@@ -975,14 +975,14 @@ export default function AppConnectorsModal({
                   type="text"
                   value={manualTitle}
                   onChange={(e) => setManualTitle(e.target.value)}
-                  placeholder={`Judul dokumen ${catalogItem.shortLabel} (contoh: PRD Aplikasi E-Commerce.gdoc)`}
+                  placeholder={`${catalogItem.shortLabel} document title (e.g. Product PRD.gdoc)`}
                   className="w-full bg-white rounded-[10px] border border-[#dce0ea] px-3 py-1.5 text-xs text-[#1c1c1e] focus:outline-none focus:border-[#3859ff]"
                 />
                 <textarea
                   rows={3}
                   value={manualContent}
                   onChange={(e) => setManualContent(e.target.value)}
-                  placeholder="Tempel isi dokumen, catatan rapat, atau data tabel yang ingin diakses AI..."
+                  placeholder="Paste document content, meeting notes, or table data for AI context..."
                   className="w-full bg-white rounded-[10px] border border-[#dce0ea] px-3 py-2 text-xs text-[#1c1c1e] focus:outline-none focus:border-[#3859ff]"
                 />
                 <div className="flex justify-end">
@@ -991,7 +991,7 @@ export default function AppConnectorsModal({
                     disabled={!manualTitle.trim() || !manualContent.trim()}
                     className="px-3.5 py-1.5 rounded-[9px] bg-[#1c1c1e] hover:bg-[#32343a] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                   >
-                    Simpan ke {catalogItem.slashCommand}
+                    Save to {catalogItem.slashCommand}
                   </button>
                 </div>
               </form>
@@ -1007,7 +1007,7 @@ export default function AppConnectorsModal({
                   <button
                     type="button"
                     onClick={() => onUseInChat(selectedId, file.id)}
-                    title={`Klik untuk lampirkan "${file.name}" di chat AI`}
+                    title={`Click to attach "${file.name}" in AI chat`}
                     className="flex items-start gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
                   >
                     <div className="mt-0.5">
@@ -1034,7 +1034,7 @@ export default function AppConnectorsModal({
                         href={file.url}
                         target="_blank"
                         rel="noreferrer"
-                        title="Buka di Google Drive"
+                        title="Open in Google Drive"
                         className="w-6 h-6 rounded-md hover:bg-[#f3f3f0] flex items-center justify-center text-[#656b81]"
                       >
                         <ExternalLink className="w-3 h-3" />
@@ -1043,7 +1043,7 @@ export default function AppConnectorsModal({
                     <button
                       type="button"
                       onClick={() => handleRemoveFile(file.id)}
-                      title="Hapus file dari daftar"
+                      title="Remove file from list"
                       className="w-6 h-6 rounded-md hover:bg-rose-50 hover:text-rose-600 flex items-center justify-center text-[#9ca3af] cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" />

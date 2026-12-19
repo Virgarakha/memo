@@ -116,7 +116,7 @@ async function handleFetchSharedUrl(rawUrl: string): Promise<Response> {
     if (!res.ok) {
       return Response.json(
         {
-          error: `Gagal mengunduh isi file dari Google Drive (HTTP ${res.status}). Pastikan link benar dan dapat diakses.`,
+          error: `Failed to download file from Google Drive (HTTP ${res.status}). Make sure the link is valid and publicly accessible.`,
         },
         { status: res.status }
       );
@@ -197,8 +197,8 @@ async function handleFetchSharedUrl(rawUrl: string): Promise<Response> {
       {
         error:
           err instanceof Error
-            ? `Gagal menghubungi Google Drive: ${err.message}`
-            : "Gagal menghubungi Google Drive.",
+            ? `Failed to reach Google Drive: ${err.message}`
+            : "Failed to reach Google Drive.",
       },
       { status: 502 }
     );

@@ -318,7 +318,7 @@ export default function MiroDiagramCardWidget({
                 onClick={() => launchMode("ai")}
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#fff7ed] font-semibold text-[#c2410c] cursor-pointer"
               >
-                ✨ Generate dengan AI
+                ✨ Generate with AI
               </button>
               {data.mermaidCode.trim() && (
                 <button
@@ -329,7 +329,7 @@ export default function MiroDiagramCardWidget({
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#f3f3f5] font-medium text-[#1c1c1e] cursor-pointer"
                 >
-                  Salin Kode Mermaid
+                  Copy Mermaid Code
                 </button>
               )}
               {editable && hasNodes && (
@@ -347,7 +347,7 @@ export default function MiroDiagramCardWidget({
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 font-medium text-rose-600 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
-                  <span>Kosongkan Diagram</span>
+                  <span>Clear Diagram</span>
                 </button>
               )}
             </div>
@@ -473,7 +473,7 @@ export default function MiroDiagramCardWidget({
         </div>
       ) : (
         <div
-          title="Klik 2x kartu Diagram atau klik ikon ⤢ di kiri atas untuk mengedit"
+          title="Double-click diagram card or click ⤢ at top-left to edit"
           className="relative flex-1 w-full h-full overflow-hidden p-4 flex items-center justify-center"
         >
           <svg

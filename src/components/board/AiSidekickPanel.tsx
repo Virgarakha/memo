@@ -145,7 +145,7 @@ async function compressImageForAiVision(
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("Gagal membaca file gambar."));
+      reject(new Error("Failed to read image file."));
     };
     img.src = url;
   });
@@ -742,7 +742,7 @@ export default function AiSidekickPanel({
       setErrorText(
         err instanceof Error
           ? err.message
-          : "Gagal memproses gambar untuk AI Vision."
+          : "Failed to process image for AI Vision."
       );
     }
   }
@@ -793,7 +793,7 @@ export default function AiSidekickPanel({
       if (!connState?.installed) {
         setIsPinnedOpen(true);
         setErrorText(
-          `Plugin ${cat.name} belum terpasang. Klik "Install & Connect" pada jendela plugin untuk mengaktifkan perintah ${cat.slashCommand}.`
+          `${cat.name} plugin is not installed yet. Click "Install & Connect" in the plugin modal to enable ${cat.slashCommand}.`
         );
         openConnectorsModal(effectiveSelection.connectorId);
         return;
@@ -1035,7 +1035,7 @@ export default function AiSidekickPanel({
 
         if (!res.ok || data.error) {
           throw new Error(
-            data.error || `Gagal memproses permintaan (${res.status})`
+            data.error || `Failed to process request (${res.status})`
           );
         }
       }
@@ -1111,7 +1111,7 @@ export default function AiSidekickPanel({
     if (!SpeechRec) {
       setIsPinnedOpen(true);
       setErrorText(
-        "Voice input tidak didukung di browser ini. Silakan ketik perintah langsung."
+        "Voice input is not supported in this browser. Please type your prompt instead."
       );
       return;
     }
@@ -1251,8 +1251,8 @@ export default function AiSidekickPanel({
               }}
               title={
                 isExpanded
-                  ? "Klik untuk menutup kartu chat"
-                  : "Klik untuk membuka Sidekick AI"
+                  ? "Click to close chat card"
+                  : "Click to open AI Sidekick"
               }
               className={`block w-11 h-1.5 rounded-full bg-[#e8e8e4] hover:bg-[#cfcfc9] mx-auto transition cursor-pointer shrink-0 ${
                 isExpanded ? "mt-2.5" : "mb-1"
@@ -1635,7 +1635,7 @@ export default function AiSidekickPanel({
                               handleManualDrop(msg.id, msg.canvasDrop);
                             }
                           }}
-                          title="Klik untuk melihat objek ini di kanvas"
+                          title="Click to focus this object on canvas"
                           className="w-full rounded-full border border-[#e5e5e1] bg-white hover:bg-[#f7f7f5] px-3 py-2 flex items-center gap-2.5 text-left transition cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
                         >
                           <span className="w-6 h-6 rounded-full bg-[#f3f3f1] flex items-center justify-center shrink-0">
@@ -2089,7 +2089,7 @@ export default function AiSidekickPanel({
             <button
               type="button"
               onClick={() => visionFileInputRef.current?.click()}
-              title="Upload Foto Papan Tulis / Screenshot → Objek Editable (AI Vision)"
+              title="Upload Whiteboard Photo / Screenshot → Editable Objects (AI Vision)"
               className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
                 attachedVisionImage
                   ? "bg-violet-100 text-violet-700"
@@ -2104,7 +2104,7 @@ export default function AiSidekickPanel({
               onClick={handleToggleVoiceInput}
               title={
                 isListening
-                  ? "Mendengarkan... (Klik untuk berhenti)"
+                  ? "Listening... (Click to stop)"
                   : "Voice input"
               }
               className={`relative w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${

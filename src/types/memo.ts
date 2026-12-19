@@ -85,11 +85,22 @@ export interface KanbanWidgetData {
   columns: KanbanColumnDef[];
 }
 
+export type DocBlockKind =
+  | "heading"
+  | "paragraph"
+  | "todo"
+  | "callout"
+  | "code"
+  | "quote"
+  | "divider";
+
 export interface DocBlockItem {
   id: string;
-  kind: "heading" | "paragraph" | "todo";
+  kind: DocBlockKind;
   text: string;
   checked?: boolean;
+  calloutTone?: "info" | "warn" | "success";
+  codeLanguage?: string;
 }
 
 export interface DocWidgetData {
@@ -352,6 +363,8 @@ export interface WidgetStyle {
   naturalWidth?: number;
   naturalHeight?: number;
   uploading?: boolean;
+  imageBorderRadius?: number;
+  imageShadow?: boolean;
   // Miro Structured Formats Data
   tableData?: TableWidgetData;
   kanbanData?: KanbanWidgetData;

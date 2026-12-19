@@ -465,7 +465,7 @@ export default function BoardContextMenu({
                     onClick={() =>
                       runAndClose(() => onQuickColorChange(color))
                     }
-                    title={`Warna ${color}`}
+                    title={`Color ${color}`}
                     className={`w-5 h-5 rounded-full border transition hover:scale-115 cursor-pointer ${
                       targetWidget.style.fill === color
                         ? "ring-2 ring-indigo-600 border-white"
@@ -476,7 +476,7 @@ export default function BoardContextMenu({
                 ))}
                 {/* Custom Color Wheel Picker */}
                 <label
-                  title="Pilih warna custom bebas"
+                  title="Pick a custom color"
                   style={{
                     background:
                       "conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)",

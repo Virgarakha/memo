@@ -784,14 +784,14 @@ export async function POST(request: NextRequest) {
           error:
             err instanceof Error
               ? err.message
-              : "Gagal menghubungi provider AI BYOK.",
+              : "Failed to reach BYOK AI provider.",
         },
         { status: 502 }
       );
     }
   }
 
-  let lastErrorMsg = "Gagal menghubungi Google AI Studio Gemini API.";
+  let lastErrorMsg = "Failed to reach Google AI Studio Gemini API.";
   const candidateModels = customModel
     ? [customModel, ...MODEL_CANDIDATES.filter((m) => m !== customModel)]
     : MODEL_CANDIDATES;

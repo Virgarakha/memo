@@ -297,7 +297,7 @@ export default function TeamScreenShare({
       // User cancelled native screen picker dialog -> silent cancel
       const msg = err instanceof Error ? err.message : "";
       if (msg && !/permission denied|notallowederror|abort/i.test(msg)) {
-        onNotify?.("Gagal memulai Share Screen.");
+        onNotify?.("Failed to start Screen Share.");
       }
     } finally {
       setStartingShare(false);
@@ -863,8 +863,8 @@ export default function TeamScreenShare({
                             onClick={() => setViewerMuted((m) => !m)}
                             title={
                               viewerMuted
-                                ? "Aktifkan suara layar"
-                                : "Bisukan suara layar"
+                                ? "Unmute screen audio"
+                                : "Mute screen audio"
                             }
                             className="p-1.5 rounded-lg hover:bg-white/12 text-neutral-300 hover:text-white transition cursor-pointer"
                           >
@@ -885,7 +885,7 @@ export default function TeamScreenShare({
                             }
                             title={
                               viewMode === "theater"
-                                ? "Kecilkan ke sudut kanan bawah agar tetap bisa edit board"
+                                ? "Minimize to bottom-right corner to keep editing board"
                                 : "Perbesar ke tampilan panggung utama"
                             }
                             className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition cursor-pointer"
@@ -915,7 +915,7 @@ export default function TeamScreenShare({
                                 activeRemoteSharer.shareSessionId
                               );
                             }}
-                            title="Sembunyikan sementara"
+                            title="Hide temporarily"
                             className="p-1.5 rounded-lg hover:bg-white/12 text-neutral-300 hover:text-white transition cursor-pointer"
                           >
                             <X className="w-4 h-4" />
@@ -982,7 +982,7 @@ export default function TeamScreenShare({
             setDismissedSessionId(null);
             setViewMode("theater");
           }}
-          title={`${activeRemoteSharer.name} sedang Share Screen — Klik untuk menonton`}
+          title={`${activeRemoteSharer.name} is sharing their screen — Click to watch`}
           className="h-8 px-2.5 rounded-[7px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
         >
           <span className="relative flex h-2 w-2 shrink-0">

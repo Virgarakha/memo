@@ -26,6 +26,7 @@ export default async function BoardPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{
     moveToWidget?: string;
+    comment?: string;
     embedMode?: string;
     mode?: string;
     proto?: string;
@@ -188,6 +189,7 @@ export default async function BoardPage({
         (p) => p.template_id
       )}
       focusWidgetId={query.moveToWidget ?? null}
+      focusCommentId={query.comment ?? null}
       embedViewOnly={query.embedMode === "view_only_without_ui"}
       initialPrototypeMode={query.mode === "prototype"}
       initialPrototypeTargetId={query.proto ?? null}
@@ -203,23 +205,23 @@ function BoardNotFoundView() {
           ?
         </div>
         <h1 className="text-xl font-bold text-slate-900">
-          Board tidak ditemukan
+          Board not found
         </h1>
         <p className="text-xs text-slate-500 mt-1.5">
-          Link board mungkin salah, telah dihapus ke Trash, atau tidak tersedia.
+          This board link may be invalid, moved to Trash, or you may not have access.
         </p>
         <div className="mt-6 flex items-center justify-center gap-3">
           <Link
             href="/dashboard"
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
           >
-            Ke Dashboard
+            Go to Dashboard
           </Link>
           <Link
             href="/"
             className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
           >
-            Beranda
+            Home
           </Link>
         </div>
       </div>

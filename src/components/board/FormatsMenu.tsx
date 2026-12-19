@@ -4,9 +4,11 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
 import {
+  BarChart3,
   ChevronRight,
   Code2,
   Columns3,
+  Cpu,
   FileText,
   GitCompareArrows,
   GitFork,
@@ -19,6 +21,7 @@ import {
   Table2,
   Video,
   Vote,
+  Wand2,
   Workflow,
   X,
 } from "lucide-react";
@@ -150,6 +153,11 @@ interface FormatsMenuProps {
   onStartTalktrack: () => void;
   onCreateMindMap?: () => void;
   onOpenEmbedModal?: () => void;
+  onOpenAiIllustration?: () => void;
+  onOpenGitHubSync?: () => void;
+  onOpenPrototypePlayer?: () => void;
+  onOpenMcpModal?: () => void;
+  onOpenInsightsDrawer?: () => void;
   onClose: () => void;
 }
 
@@ -160,6 +168,11 @@ export default function FormatsMenu({
   onStartTalktrack,
   onCreateMindMap,
   onOpenEmbedModal,
+  onOpenAiIllustration,
+  onOpenGitHubSync,
+  onOpenPrototypePlayer,
+  onOpenMcpModal,
+  onOpenInsightsDrawer,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -250,7 +263,7 @@ export default function FormatsMenu({
             );
           })}
 
-          {(onCreateMindMap || onOpenEmbedModal) && (
+          {(onCreateMindMap || onOpenEmbedModal || onOpenAiIllustration) && (
             <>
               <div className="my-1 border-t border-[#ecece9] mx-1.5" />
               {onCreateMindMap && (
@@ -268,6 +281,21 @@ export default function FormatsMenu({
                   </span>
                 </button>
               )}
+              {onOpenAiIllustration && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAiIllustration();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Wand2 className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span>AI illustration &amp; sticker</span>
+                  </span>
+                </button>
+              )}
               {onOpenEmbedModal && (
                 <button
                   type="button"
@@ -280,6 +308,78 @@ export default function FormatsMenu({
                   <span className="flex items-center gap-2.5">
                     <Code2 className="w-4 h-4 shrink-0 text-[#555861]" />
                     <span>Embed URL or PDF</span>
+                  </span>
+                </button>
+              )}
+            </>
+          )}
+
+          {(onOpenGitHubSync ||
+            onOpenPrototypePlayer ||
+            onOpenMcpModal ||
+            onOpenInsightsDrawer) && (
+            <>
+              <div className="my-1 border-t border-[#ecece9] mx-1.5" />
+              <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#8e8e93]">
+                Apps &amp; Integrations
+              </p>
+              {onOpenGitHubSync && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenGitHubSync();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <GitFork className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Sync GitHub Issues &amp; PRs</span>
+                  </span>
+                </button>
+              )}
+              {onOpenPrototypePlayer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPrototypePlayer();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Smartphone className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Prototype device player</span>
+                  </span>
+                </button>
+              )}
+              {onOpenMcpModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenMcpModal();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Cpu className="w-4 h-4 shrink-0 text-[#3859ff]" />
+                    <span className="truncate">Connect MCP agents</span>
+                  </span>
+                </button>
+              )}
+              {onOpenInsightsDrawer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenInsightsDrawer();
+                    onClose();
+                  }}
+                  className="sm:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <BarChart3 className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Board insights &amp; embed</span>
                   </span>
                 </button>
               )}
