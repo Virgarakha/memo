@@ -159,6 +159,8 @@ interface AiSidekickPanelProps {
   selectedIds: string[];
   canEdit: boolean;
   inDiagramFocusMode?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onExpandedChange?: (expanded: boolean) => void;
   forceExpandTick?: number;
   forceCollapseTick?: number;
@@ -365,6 +367,8 @@ export default function AiSidekickPanel({
   selectedIds,
   canEdit,
   inDiagramFocusMode = false,
+  mobileOpen = false,
+  onCloseMobile,
   onExpandedChange,
   forceExpandTick = 0,
   forceCollapseTick = 0,
@@ -1195,6 +1199,21 @@ export default function AiSidekickPanel({
 
   return (
     <>
+      {/* Mobile tap-outside backdrop when AI chat sheet is open on narrow screens */}
+      {!inDiagramFocusMode && mobileOpen && (
+        <div
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setShowThreadMenu(false);
+            setShowMoreMenu(false);
+            setShowPlusMenu(false);
+            setIsPinnedOpen(false);
+            onCloseMobile?.();
+          }}
+          className="sm:hidden fixed inset-0 z-40 bg-black/15"
+        />
+      )}
+
       <motion.div
         ref={dockRef}
         initial={{ opacity: 0, y: inDiagramFocusMode ? 0 : 18 }}
@@ -1208,7 +1227,11 @@ export default function AiSidekickPanel({
             ? isExpanded
               ? "fixed top-12 right-0 bottom-0 z-40 w-[min(384px,100vw)] bg-white border-l border-[#ececef] shadow-[-10px_0_30px_rgba(15,23,42,0.08)] flex flex-col select-text"
               : "hidden"
-            : "absolute bottom-15 lg:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(536px,calc(100vw-24px))] flex flex-col select-text"
+            : `${
+                mobileOpen
+                  ? "flex fixed sm:absolute bottom-2 sm:bottom-4 z-50 sm:z-30"
+                  : "hidden sm:flex absolute bottom-4 z-30"
+              } left-1/2 -translate-x-1/2 w-[min(536px,calc(100vw-16px))] flex-col select-text`
         }
       >
         {/* =====================================================================
@@ -1247,6 +1270,7 @@ export default function AiSidekickPanel({
                   setShowMoreMenu(false);
                   setShowPlusMenu(false);
                   setIsPinnedOpen(false);
+                  onCloseMobile?.();
                 }
               }}
               title={
@@ -1512,6 +1536,7 @@ export default function AiSidekickPanel({
                       setShowMoreMenu(false);
                       setShowPlusMenu(false);
                       setIsPinnedOpen(false);
+                      onCloseMobile?.();
                     }}
                     title="Close"
                     className="w-8 h-8 rounded-[10px] border border-[#e5e5e1] bg-white hover:bg-[#f7f7f5] shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex items-center justify-center text-[#222428] transition cursor-pointer"
@@ -1519,10 +1544,16 @@ export default function AiSidekickPanel({
                     {inDiagramFocusMode ? (
                       <X className="w-[15px] h-[15px]" strokeWidth={1.9} />
                     ) : (
-                      <PanelRight
-                        className="w-[15px] h-[15px]"
-                        strokeWidth={1.8}
-                      />
+                      <>
+                        <X
+                          className="w-[15px] h-[15px] sm:hidden"
+                          strokeWidth={1.9}
+                        />
+                        <PanelRight
+                          className="w-[15px] h-[15px] hidden sm:block"
+                          strokeWidth={1.8}
+                        />
+                      </>
                     )}
                   </button>
                 </div>
@@ -2069,6 +2100,7 @@ export default function AiSidekickPanel({
                   setShowThreadMenu(false);
                   setShowMoreMenu(false);
                   setIsPinnedOpen(false);
+                  onCloseMobile?.();
                   (e.currentTarget as HTMLInputElement).blur();
                 }
               }}
@@ -2142,7 +2174,7 @@ export default function AiSidekickPanel({
           </form>
 
           {showAppsBanner && (
-            <div className="px-4 py-2 flex items-center justify-between gap-2">
+            <div className="hidden sm:flex px-4 py-2 items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => openConnectorsModal("gdrive")}
@@ -2168,7 +2200,7 @@ export default function AiSidekickPanel({
                 <button
                   type="button"
                   onClick={() => openConnectorsModal("gdrive")}
-                  title="Install & kelola plugin konektor aplikasi (Google Drive /drive)"
+                  title="Install & manage connected apps (Google Drive /drive)"
                   className="cursor-pointer"
                 >
                   <ConnectedAppsMiniIcons />
@@ -2176,7 +2208,7 @@ export default function AiSidekickPanel({
                 <button
                   type="button"
                   onClick={() => setShowAppsBanner(false)}
-                  title="Tutup banner"
+                  title="Dismiss banner"
                   className="w-5 h-5 rounded-full flex items-center justify-center text-[#222428] hover:bg-black/5 transition cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.8} />

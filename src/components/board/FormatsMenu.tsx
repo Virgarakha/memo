@@ -13,11 +13,13 @@ import {
   GitCompareArrows,
   GitFork,
   Grid2x2,
+  LayoutTemplate,
   Map as MapIcon,
   Network,
   Presentation,
   Smartphone,
   Sparkles,
+  Stamp,
   Table2,
   Video,
   Vote,
@@ -158,11 +160,13 @@ interface FormatsMenuProps {
   onOpenPrototypePlayer?: () => void;
   onOpenMcpModal?: () => void;
   onOpenInsightsDrawer?: () => void;
+  onOpenTemplates?: () => void;
+  onOpenStamps?: () => void;
   onClose: () => void;
 }
 
 export default function FormatsMenu({
-  leftOffsetClass = "left-17",
+  leftOffsetClass = "sm:left-17",
   onSelectPreset,
   onGenerateWithSidekicks,
   onStartTalktrack,
@@ -173,6 +177,8 @@ export default function FormatsMenu({
   onOpenPrototypePlayer,
   onOpenMcpModal,
   onOpenInsightsDrawer,
+  onOpenTemplates,
+  onOpenStamps,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -221,7 +227,7 @@ export default function FormatsMenu({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className={`absolute left-14 right-2 sm:right-auto top-15 sm:top-1/2 sm:-translate-y-1/2 ${leftOffsetClass} z-40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-h-[calc(100dvh-124px)] pointer-events-none`}
+        className={`absolute left-12 right-2 sm:right-auto top-[54px] sm:top-1/2 sm:-translate-y-1/2 ${leftOffsetClass} z-40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-h-[calc(100dvh-112px)] pointer-events-none`}
       >
         <motion.div
           initial={{ opacity: 0, x: -8 }}
@@ -365,6 +371,36 @@ export default function FormatsMenu({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Cpu className="w-4 h-4 shrink-0 text-[#3859ff]" />
                     <span className="truncate">Connect MCP agents</span>
+                  </span>
+                </button>
+              )}
+              {onOpenTemplates && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenTemplates();
+                    onClose();
+                  }}
+                  className="sm:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <LayoutTemplate className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Templates</span>
+                  </span>
+                </button>
+              )}
+              {onOpenStamps && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenStamps();
+                    onClose();
+                  }}
+                  className="sm:hidden w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#f3f3f1] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Stamp className="w-4 h-4 shrink-0 text-[#555861]" />
+                    <span className="truncate">Stamp stickers</span>
                   </span>
                 </button>
               )}

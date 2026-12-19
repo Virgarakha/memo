@@ -569,10 +569,10 @@ export default function VoiceHuddleBar({
           disabled={joining}
           onClick={() => void handleJoinHuddle()}
           title="Live Voice Huddle (WebRTC Audio)"
-          className={`h-8 rounded-[7px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${
+          className={`h-8 rounded-[7px] text-xs font-semibold items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${
             activeCount > 0
-              ? "px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
-              : "w-8 text-[#1c1c1e] hover:bg-[#f2f2f3]"
+              ? "inline-flex px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
+              : "hidden sm:inline-flex w-8 text-[#1c1c1e] hover:bg-[#f2f2f3]"
           }`}
         >
           {joining ? (
@@ -610,10 +610,10 @@ export default function VoiceHuddleBar({
             onClick={() => void handleToggleMute()}
             title={
               listenOnly
-                ? "Mode Dengar (Tanpa Mikrofon)"
+                ? "Listen-Only Mode (No Microphone)"
                 : isMuted
-                  ? "Unmute Mikrofon"
-                  : "Mute Mikrofon"
+                  ? "Unmute Microphone"
+                  : "Mute Microphone"
             }
             className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition cursor-pointer ${
               isMuted || listenOnly
@@ -631,7 +631,7 @@ export default function VoiceHuddleBar({
           <button
             type="button"
             onClick={() => void handleLeaveHuddle()}
-            title="Keluar dari Voice Huddle"
+            title="Leave Voice Huddle"
             className="w-6 h-6 rounded-[6px] bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center cursor-pointer"
           >
             <PhoneOff className="w-3.5 h-3.5" />
@@ -657,7 +657,7 @@ export default function VoiceHuddleBar({
                     Live Voice Huddle (WebRTC)
                   </p>
                   <p className="text-[10.5px] text-[#656b81]">
-                    Audio P2P terenkripsi antar-kolaborator board
+                    Encrypted P2P audio with board collaborators
                   </p>
                 </div>
               </div>
@@ -666,7 +666,7 @@ export default function VoiceHuddleBar({
                 onClick={() => setPopoverOpen(false)}
                 className="text-[11px] font-semibold text-[#4262ff] hover:underline cursor-pointer"
               >
-                Tutup
+                Close
               </button>
             </div>
 

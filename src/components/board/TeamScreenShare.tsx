@@ -969,7 +969,7 @@ export default function TeamScreenShare({
         <button
           type="button"
           onClick={() => void handleStopSharing()}
-          title="Hentikan Share Screen ke Tim"
+          title="Stop Screen Share"
           className="h-8 px-2.5 rounded-[7px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
         >
           <MonitorOff className="w-3.5 h-3.5 shrink-0" />
@@ -996,8 +996,8 @@ export default function TeamScreenShare({
           type="button"
           disabled={startingShare}
           onClick={() => void handleStartSharing()}
-          title="Share Screen ke seluruh tim di board (Layar, Aplikasi, atau Tab)"
-          className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
+          title="Share Screen with board collaborators (Screen, Window, or Tab)"
+          className="hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] transition cursor-pointer shrink-0"
         >
           {startingShare ? (
             <Loader2 className="w-4 h-4 animate-spin text-[#4262ff]" />

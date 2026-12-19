@@ -537,7 +537,14 @@ export default function CanvasWorkspace({
   const [showFramesPanel, setShowFramesPanel] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [showSidekickPanel, setShowSidekickPanel] = useState(!embedViewOnly);
+  const [mobileAiOpen, setMobileAiOpen] = useState(false);
   const [sidekickExpandTick, setSidekickExpandTick] = useState(0);
+
+  function openAiSidekickExpanded() {
+    setShowSidekickPanel(true);
+    setMobileAiOpen(true);
+    setSidekickExpandTick((t) => t + 1);
+  }
   const [aiCursor, setAiCursor] = useState<{
     x: number;
     y: number;
@@ -8061,7 +8068,7 @@ export default function CanvasWorkspace({
                   setShowSpaceSidebar((o) => !o);
                 }}
                 title="Open Space & Board Switcher"
-                className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition cursor-pointer ${
+                className={`hidden sm:flex w-8 h-8 rounded-[7px] items-center justify-center transition cursor-pointer ${
                   showSpaceSidebar
                     ? "bg-[#e8ecff] text-[#4262ff]"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -8078,7 +8085,7 @@ export default function CanvasWorkspace({
                 setShowLayersPanel((o) => !o);
               }}
               title="Figma Layers Panel (Alt+1)"
-              className={`h-8 px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-semibold transition cursor-pointer ${
+              className={`h-8 px-1.5 sm:px-2 rounded-[7px] inline-flex items-center gap-1.5 text-[12px] font-semibold transition cursor-pointer shrink-0 ${
                 showLayersPanel
                   ? "bg-[#e8ecff] text-[#4262ff]"
                   : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -8088,7 +8095,7 @@ export default function CanvasWorkspace({
               <span className="hidden sm:inline">Layers</span>
             </button>
 
-            <div className="h-5 w-px bg-[#e6e6e6] mx-0.5" />
+            <div className="h-5 w-px bg-[#e6e6e6] mx-0.5 shrink-0" />
 
             {editingTitle && (canEdit || isOwnerOrAdmin) ? (
               <input
@@ -8660,11 +8667,32 @@ export default function CanvasWorkspace({
                 </button>
               )}
 
+              {/* Mobile AI Sheet Toggle (starts closed on mobile so canvas & left dock stay unobstructed) */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (mobileAiOpen) {
+                    setMobileAiOpen(false);
+                  } else {
+                    openAiSidekickExpanded();
+                  }
+                }}
+                title="AI Sidekick (Ctrl+J)"
+                className={`sm:hidden h-8 w-8 rounded-[7px] text-[12.5px] font-medium inline-flex items-center justify-center transition cursor-pointer ${
+                  mobileAiOpen
+                    ? "bg-[#eef2ff] text-[#4262ff]"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+              </button>
+
+              {/* Desktop AI Dock Toggle */}
               <button
                 type="button"
                 onClick={() => setShowSidekickPanel((o) => !o)}
                 title="AI Sidekick (Ctrl+J)"
-                className={`h-8 px-2.5 rounded-[7px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`hidden sm:inline-flex h-8 px-2.5 rounded-[7px] text-[12.5px] font-medium items-center gap-1.5 transition cursor-pointer ${
                   showSidekickPanel
                     ? "bg-[#eef2ff] text-[#4262ff]"
                     : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
@@ -8876,7 +8904,7 @@ export default function CanvasWorkspace({
          ======================================================================== */}
       {!embedViewOnly && presentingIndex === null && (
         <div
-          className={`absolute top-1/2 -translate-y-1/2 z-30 flex flex-col items-start gap-1.5 sm:gap-2 transition-all ${
+          className={`absolute top-[54px] sm:top-1/2 sm:-translate-y-1/2 z-30 flex flex-col items-start gap-1.5 sm:gap-2 transition-all ${
             showLayersPanel
               ? "left-2 md:left-74"
               : showSpaceSidebar
@@ -8884,7 +8912,7 @@ export default function CanvasWorkspace({
                 : "left-2 sm:left-3"
           }`}
         >
-          <div className="w-[42px] sm:w-[46px] miro-island rounded-[12px] p-[3px] sm:p-[4px] flex flex-col items-center gap-[2px]">
+          <div className="w-[38px] sm:w-[46px] miro-island rounded-[11px] sm:rounded-[12px] p-[3px] sm:p-[4px] flex flex-col items-center gap-[2px]">
             {canEdit ? (
               <>
                 <ToolButton
@@ -9168,17 +9196,19 @@ export default function CanvasWorkspace({
                   </AnimatePresence>
                 </div>
 
-                <ToolButton
-                  active={activeTool === "laser"}
-                  onClick={() => {
-                    setShowFormatsMenu(false);
-                    setShowTemplatesDrawer(false);
-                    setActiveTool("laser");
-                  }}
-                  label="Laser Pointer (L)"
-                >
-                  <LaserPointerIcon className="w-[18px] h-[18px]" />
-                </ToolButton>
+                <div className="hidden sm:flex">
+                  <ToolButton
+                    active={activeTool === "laser"}
+                    onClick={() => {
+                      setShowFormatsMenu(false);
+                      setShowTemplatesDrawer(false);
+                      setActiveTool("laser");
+                    }}
+                    label="Laser Pointer (L)"
+                  >
+                    <LaserPointerIcon className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                </div>
 
                 <ToolButton
                   active={activeTool === "frame"}
@@ -9192,22 +9222,24 @@ export default function CanvasWorkspace({
                   <FrameIcon className="w-[18px] h-[18px]" />
                 </ToolButton>
 
-                <ToolButton
-                  active={activeTool === "stamp" || showStampWheel}
-                  onClick={() => {
-                    setShowFormatsMenu(false);
-                    setShowTemplatesDrawer(false);
-                    setShowStampWheel((o) => {
-                      const next = !o;
-                      if (next) setActiveTool("stamp");
-                      else if (activeTool === "stamp") setActiveTool("select");
-                      return next;
-                    });
-                  }}
-                  label="Stamp Stickers & Live Cursor Chat (/)"
-                >
-                  <Stamp className="w-[18px] h-[18px]" />
-                </ToolButton>
+                <div className="hidden sm:flex">
+                  <ToolButton
+                    active={activeTool === "stamp" || showStampWheel}
+                    onClick={() => {
+                      setShowFormatsMenu(false);
+                      setShowTemplatesDrawer(false);
+                      setShowStampWheel((o) => {
+                        const next = !o;
+                        if (next) setActiveTool("stamp");
+                        else if (activeTool === "stamp") setActiveTool("select");
+                        return next;
+                      });
+                    }}
+                    label="Stamp Stickers & Live Cursor Chat (/)"
+                  >
+                    <Stamp className="w-[18px] h-[18px]" />
+                  </ToolButton>
+                </div>
               </>
             )}
 
@@ -9250,9 +9282,9 @@ export default function CanvasWorkspace({
             )}
           </div>
 
-          {/* Separate Vertical Undo / Redo Pill (Exact Miro Bottom-Left Dock) */}
+          {/* Separate Vertical Undo / Redo Pill (Desktop Left Dock — mobile uses Bottom-Left horizontal bar) */}
           {canEdit && (
-            <div className="w-[42px] sm:w-[46px] miro-island rounded-[12px] p-[3px] sm:p-[4px] flex flex-col items-center gap-[2px]">
+            <div className="hidden sm:flex w-[46px] miro-island rounded-[12px] p-[4px] flex-col items-center gap-[2px]">
               <button
                 type="button"
                 disabled={undoStack.length === 0}
@@ -9273,6 +9305,30 @@ export default function CanvasWorkspace({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Mobile Bottom-Left Horizontal Undo / Redo Island (Never collides with Left Rail or Bottom-Right Zoom Bar) */}
+      {!embedViewOnly && presentingIndex === null && canEdit && (
+        <div className="sm:hidden absolute left-2 bottom-2 z-30 miro-island rounded-[10px] h-9 px-1 flex items-center gap-0.5">
+          <button
+            type="button"
+            disabled={undoStack.length === 0}
+            onClick={handleUndo}
+            title="Undo"
+            className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] disabled:opacity-30 cursor-pointer"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={redoStack.length === 0}
+            onClick={handleRedo}
+            title="Redo"
+            className="w-8 h-8 rounded-[7px] flex items-center justify-center text-[#1c1c1e] hover:bg-[#f2f2f3] disabled:opacity-30 cursor-pointer"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -9322,10 +9378,10 @@ export default function CanvasWorkspace({
           <FormatsMenu
             leftOffsetClass={
               showLayersPanel
-                ? "left-88"
+                ? "sm:left-88"
                 : showSpaceSidebar
-                  ? "left-80"
-                  : "left-17"
+                  ? "sm:left-80"
+                  : "sm:left-17"
             }
             onSelectPreset={(cat, preset) =>
               void handleInsertFormatPreset(cat, preset)
@@ -9354,6 +9410,11 @@ export default function CanvasWorkspace({
               setShowMinimap(false);
               setShowInsightsDrawer(true);
             }}
+            onOpenTemplates={() => setShowTemplatesDrawer(true)}
+            onOpenStamps={() => {
+              setShowStampWheel(true);
+              setActiveTool("stamp");
+            }}
             onClose={() => setShowFormatsMenu(false)}
           />
         )}
@@ -9367,13 +9428,13 @@ export default function CanvasWorkspace({
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: -8, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 480, damping: 32 }}
-            className={`absolute ${
+            className={`absolute left-12 right-2 sm:right-auto ${
               showLayersPanel
-                ? "left-88"
+                ? "sm:left-88"
                 : showSpaceSidebar
-                  ? "left-80"
-                  : "left-18"
-            } top-1/2 -translate-y-1/2 z-40 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 space-y-2`}
+                  ? "sm:left-80"
+                  : "sm:left-18"
+            } top-[54px] sm:top-1/2 sm:-translate-y-1/2 z-40 sm:w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3 space-y-2`}
           >
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-slate-800">
@@ -10082,8 +10143,7 @@ export default function CanvasWorkspace({
                 data-sidekick-trigger="true"
                 onClick={() => {
                   setFloatingPopover(null);
-                  setShowSidekickPanel(true);
-                  setSidekickExpandTick((t) => t + 1);
+                  openAiSidekickExpanded();
                 }}
                 title="Sidekick AI (Ctrl+J)"
                 className="w-7 h-7 rounded-[7px] bg-[#f4f2ff] hover:bg-[#e9e4ff] text-[#5b3ff8] flex items-center justify-center cursor-pointer"
@@ -10637,8 +10697,7 @@ export default function CanvasWorkspace({
                     <button
                       type="button"
                       onClick={() => {
-                        setShowSidekickPanel(true);
-                        setSidekickExpandTick((t) => t + 1);
+                        openAiSidekickExpanded();
                       }}
                       className="h-8 px-3 rounded-lg bg-[#eef2ff] hover:bg-[#e0e7ff] border border-[#c7d4ff] text-[#3859ff] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
                     >
@@ -11547,8 +11606,7 @@ export default function CanvasWorkspace({
                       setShowMcpModal(true);
                     } else if (launchMode === "ai") {
                       setFocusedDiagram({ widgetId: dId, mode: launchMode });
-                      setShowSidekickPanel(true);
-                      setSidekickExpandTick((t) => t + 1);
+                      openAiSidekickExpanded();
                     } else {
                       setFocusedDiagram({ widgetId: dId, mode: launchMode });
                     }
@@ -12451,7 +12509,7 @@ export default function CanvasWorkspace({
                 <span>Frames ({frames.length})</span>
                 {frameFlowGraph.hasFlowArrows && (
                   <span className="px-1.5 py-0.5 rounded-full bg-[#e0f2fe] text-[#0284c7] text-[9.5px] font-bold">
-                    Flow Aktif
+                    Flow Active
                   </span>
                 )}
               </span>
@@ -12717,8 +12775,7 @@ export default function CanvasWorkspace({
               onOpenAiSidekickForDiagram={() => {
                 setSelectedIds([diagWidget.id]);
                 if (!showSidekickPanel || !diagramAiDrawerOpen) {
-                  setShowSidekickPanel(true);
-                  setSidekickExpandTick((t) => t + 1);
+                  openAiSidekickExpanded();
                 } else {
                   setSidekickCollapseTick((t) => t + 1);
                 }
@@ -12743,6 +12800,8 @@ export default function CanvasWorkspace({
           inDiagramFocusMode={Boolean(
             focusedDiagram && presentingIndex === null
           )}
+          mobileOpen={mobileAiOpen}
+          onCloseMobile={() => setMobileAiOpen(false)}
           onExpandedChange={setDiagramAiDrawerOpen}
           forceExpandTick={sidekickExpandTick}
           forceCollapseTick={sidekickCollapseTick}
@@ -12826,8 +12885,7 @@ export default function CanvasWorkspace({
             }
             onDelete={handleDeleteSelected}
             onOpenAiSidekick={() => {
-              setShowSidekickPanel(true);
-              setSidekickExpandTick((t) => t + 1);
+              openAiSidekickExpanded();
             }}
             onSelectAll={() =>
               setSelectedIds(
@@ -13043,8 +13101,7 @@ export default function CanvasWorkspace({
                   shortcut: "Ctrl+J",
                   icon: "ai" as const,
                   onRun: () => {
-                    setShowSidekickPanel(true);
-                    setSidekickExpandTick((t) => t + 1);
+                    openAiSidekickExpanded();
                   },
                 },
                 {
@@ -13565,7 +13622,7 @@ function ToolButton({
       type="button"
       onClick={onClick}
       title={label}
-      className={`relative w-9 h-9 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+      className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-[7px] sm:rounded-[8px] flex items-center justify-center transition cursor-pointer ${
         active
           ? "bg-[#e8ecff] text-[#4262ff]"
           : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
