@@ -106,6 +106,7 @@ import GlobalSearchAndBacklinksModal from "@/components/board/GlobalSearchAndBac
 import TalktrackCameraOverlay from "@/components/board/TalktrackCameraOverlay";
 import BoardTimelapseModal from "@/components/board/BoardTimelapseModal";
 import PluginSdkDrawer from "@/components/board/PluginSdkDrawer";
+import BoardLoadingScreen from "@/components/board/BoardLoadingScreen";
 import { captureWidgetsSketchSnapshot } from "@/lib/sketch-snapshot";
 import {
   applyFrameAutoLayout,
@@ -702,6 +703,37 @@ export default function CanvasWorkspace({
   const [makingReal, setMakingReal] = useState(false);
   const [talktrackCameraStream, setTalktrackCameraStream] =
     useState<MediaStream | null>(null);
+  const [boardRevealStage, setBoardRevealStage] = useState<
+    "hydrating" | "finishing" | "done"
+  >("hydrating");
+
+  useEffect(() => {
+    let raf2 = 0;
+    let tFinish = 0;
+    let tDone = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        tFinish = window.setTimeout(
+          () => {
+            setBoardRevealStage("finishing");
+            tDone = window.setTimeout(
+              () => {
+                setBoardRevealStage("done");
+              },
+              embedViewOnly ? 140 : 240
+            );
+          },
+          embedViewOnly ? 80 : 180
+        );
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (tFinish) window.clearTimeout(tFinish);
+      if (tDone) window.clearTimeout(tDone);
+    };
+  }, [embedViewOnly]);
   const [showPrototypePlayer, setShowPrototypePlayer] =
     useState(initialPrototypeMode);
   const [prototypeTargetId, setPrototypeTargetId] = useState<string | null>(
@@ -8741,6 +8773,18 @@ export default function CanvasWorkspace({
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#f2f2f2] text-[#1c1c1e] select-none flex flex-col">
+      {/* Miro-Style Seamless Board Loading & Hydration Reveal Transition */}
+      <AnimatePresence>
+        {boardRevealStage !== "done" && (
+          <BoardLoadingScreen
+            boardTitle={board.title}
+            subtitle="Preparing canvas..."
+            phase={boardRevealStage === "finishing" ? "finishing" : "fetching"}
+            compact={embedViewOnly}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Hidden File Input for JSON Import & Image Upload */}
       <input
         ref={importInputRef}
