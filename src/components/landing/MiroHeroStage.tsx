@@ -1,43 +1,67 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
-import { ArrowRight, ArrowUp, Mic, Plus } from "lucide-react";
-import MiroCustomerLogos from "./MiroCustomerLogos";
+import {
+  ArrowRight,
+  ArrowUp,
+  CheckCircle2,
+  FileText,
+  GitBranch,
+  Mic,
+  Plus,
+  Table2,
+  Workflow,
+} from "lucide-react";
 
 const AGENT_PROMPTS: Record<string, string> = {
   antigravity:
-    "Connect Antigravity via MCP to turn our codebase and SQL schema into live architecture diagrams",
+    "Connect Antigravity via Memo MCP to turn our codebase and SQL schema into live architecture diagrams",
   claude:
-    "Map this process as a workflow diagram so the whole team can follow it",
+    "Map our product onboarding flow as a Mermaid diagram so the whole Memo workspace can review it",
   cursor:
-    "Turn our architecture notes and SQL schema into a system diagram on the canvas",
+    "Sync our PostgreSQL schema into Memo Visual DB Designer tables with 1:N relations",
   codex:
-    "Break this product spec into engineering milestones and dependencies",
-  kiro: "Synthesize customer interview stickies into Q3 roadmap priorities",
+    "Break this Memo PRD doc into sprint Kanban cards, Gantt milestones, and KPI cards",
+  kiro: "Synthesize customer sticky notes into a prioritized Memo backlog table and AI flow",
 };
+
+const ECOSYSTEM_INTEGRATIONS = [
+  "Google Antigravity",
+  "Claude MCP",
+  "Cursor",
+  "OpenAI Codex",
+  "Kiro",
+  "GitHub Issues & PRs",
+  "Supabase Realtime",
+  "Mermaid.js",
+  "PostgreSQL & Prisma",
+  "Drizzle ORM",
+  "WebRTC Voice Huddle",
+  "Offline-First PWA",
+];
 
 function CollaboratorPill({
   name,
-  avatarUrl,
+  initials,
   color,
   cursorSide = "bottom-right",
 }: {
   name: string;
-  avatarUrl: string;
+  initials: string;
   color: string;
   cursorSide?: "bottom-right" | "top-left";
 }) {
   return (
     <div className="inline-flex items-center gap-1.5 rounded-full bg-white/95 pl-1 pr-2.5 py-0.5 sm:py-1 shadow-[0_4px_12px_rgba(0,0,0,0.10)] border border-[#191812]/10 select-none pointer-events-none relative">
-      <img
-        src={avatarUrl}
-        alt={name}
-        className="size-5 sm:size-6 rounded-full object-cover"
-      />
+      <span
+        style={{ backgroundColor: color }}
+        className="size-5 sm:size-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center"
+      >
+        {initials}
+      </span>
       <span className="text-[11.5px] sm:text-[12.5px] font-medium text-[#191812] leading-none">
         {name}
       </span>
@@ -71,8 +95,10 @@ export default function MiroHeroStage({
 }) {
   const router = useRouter();
   const [workEmail, setWorkEmail] = useState("");
-  const [activeAgent, setActiveAgent] = useState<string>("claude");
-  const [promptText, setPromptText] = useState<string>(AGENT_PROMPTS.claude);
+  const [activeAgent, setActiveAgent] = useState<string>("antigravity");
+  const [promptText, setPromptText] = useState<string>(
+    AGENT_PROMPTS.antigravity
+  );
 
   function handleSignupSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -102,14 +128,19 @@ export default function MiroHeroStage({
     <section id="hero" className="w-full px-2.5 sm:px-4 py-1.5 sm:py-2">
       <div className="relative w-full bg-white rounded-[24px] sm:rounded-[32px] min-h-0 sm:min-h-[750px] pt-8 sm:pt-[58px] pb-6 sm:pb-9 shadow-[0_1px_24px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col items-center justify-between gap-6 sm:gap-10">
         {/* Top Centered Heading + Signup Block */}
-        <div className="relative z-20 w-full max-w-[760px] px-4 sm:px-6 flex flex-col items-center text-center">
+        <div className="relative z-20 w-full max-w-[780px] px-4 sm:px-6 flex flex-col items-center text-center">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#dededc] bg-[#fafaf8] px-3 py-1 text-[12px] font-medium text-[#42413a]">
+            <span className="size-2 rounded-full bg-[#14b8a6]" />
+            <span>Memo · 100% Open-Source AI Visual Workspace</span>
+          </div>
+
           <h1 className="font-miro-apris text-[34px] min-[390px]:text-[38px] sm:text-[56px] leading-[1.06] tracking-[-0.02em] text-[#191812] text-balance">
             Human collaboration at the speed of AI
           </h1>
 
-          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#555a6a] max-w-[540px] text-balance">
-            The Intelligent Canvas where your team and agents think, plan, and
-            build together
+          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#555a6a] max-w-[560px] text-balance">
+            The open-source Memo Canvas where your team and AI agents brainstorm,
+            diagram, design schemas, and ship together.
           </p>
 
           {/* Dynamic Signup Block */}
@@ -147,83 +178,174 @@ export default function MiroHeroStage({
                   type="submit"
                   className="h-12 px-5 rounded-xl bg-[#2a2923] hover:bg-[#191812] active:bg-[#0d0c07] text-white text-[15px] sm:text-[14.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
                 >
-                  Sign up free
+                  Start free
                 </button>
               </form>
             )}
           </div>
         </div>
 
-        {/* Interactive Visual Stage (Mobile & Desktop Layered Composition matching Miro Framer breakpoints) */}
+        {/* Interactive Native Memo Visual Stage */}
         <div className="relative z-10 w-full max-w-[1380px] h-[390px] sm:h-[430px] lg:h-[450px]">
-          {/* Blurred Warm Yellow & Magenta Ambient Glow */}
+          {/* Ambient Glow */}
           <div
             aria-hidden="true"
-            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[290px] sm:w-[540px] h-[230px] sm:h-[300px] opacity-80"
+            className="miro-hero-aura pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[290px] sm:w-[540px] h-[230px] sm:h-[300px] opacity-75"
           />
 
-          {/* Left-Top Draggable Table Card (Peeks top-left on mobile, full card on desktop) */}
+          {/* Left-Top Draggable Memo Sprint Table Card */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -left-20 sm:-left-16 xl:left-6 -top-6 sm:-top-4 w-[240px] sm:w-[320px] xl:w-[388px] cursor-grab z-10 animate-miro-float-slow opacity-90 md:opacity-100"
+            className="absolute -left-20 sm:-left-16 xl:left-6 -top-4 sm:-top-2 w-[260px] sm:w-[330px] xl:w-[390px] cursor-grab z-10 animate-miro-float-slow opacity-95 md:opacity-100 select-none"
           >
-            <img
-              src="https://framerusercontent.com/images/X9P9B9t1LdPrXWW794yPzZbWK58.svg?width=520&height=370"
-              alt="Interactive sprint planning table"
-              draggable={false}
-              className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_10px_30px_rgba(25,24,18,0.08)] select-none pointer-events-none"
-            />
+            <div className="rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(25,24,18,0.08)] overflow-hidden">
+              <div className="px-3.5 py-2.5 bg-[#fafaf8] border-b border-[#ecece9] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="size-5 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                    <Table2 className="size-3" />
+                  </span>
+                  <span className="text-[11.5px] font-semibold text-[#191812]">
+                    Memo Sprint Backlog
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono text-[#6c6b65]">
+                  =SUM(B1:B4)
+                </span>
+              </div>
+              <div className="p-3 space-y-2 text-[11px]">
+                {[
+                  { task: "MCP Agent Bridge", status: "Shipped", tone: "bg-emerald-50 text-emerald-700" },
+                  { task: "AI Visual Flows DAG", status: "Live", tone: "bg-indigo-50 text-indigo-700" },
+                  { task: "Public Intake Forms", status: "Active", tone: "bg-amber-50 text-amber-800" },
+                  { task: "Visual DB Designer", status: "Synced", tone: "bg-teal-50 text-teal-700" },
+                ].map((row) => (
+                  <div
+                    key={row.task}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#fafaf9] border border-[#f0f0ec]"
+                  >
+                    <span className="font-medium text-[#191812] truncate">
+                      {row.task}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${row.tone}`}
+                    >
+                      {row.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </motion.div>
 
-          {/* Draggable Doc Card (Peeks top-right on mobile/tablet, bottom-left on desktop — exact Miro mobile rule!) */}
+          {/* Bottom-Left Draggable Memo Spec Doc Card */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -right-12 -top-5 w-[178px] sm:w-[210px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-3 lg:w-[225px] xl:w-[255px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-90 md:opacity-100"
+            className="absolute -right-12 -top-4 w-[195px] sm:w-[225px] lg:right-auto lg:top-auto lg:left-14 xl:left-32 lg:-bottom-1 lg:w-[240px] xl:w-[265px] cursor-grab z-10 lg:z-20 animate-miro-float-alt opacity-95 md:opacity-100 select-none"
           >
-            <img
-              src="https://framerusercontent.com/images/QeyLBoPrWkgQgRWBRSNHgjvygE.svg?width=347&height=292"
-              alt="Product specification doc card"
-              draggable={false}
-              className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_12px_32px_rgba(25,24,18,0.09)] select-none pointer-events-none"
-            />
+            <div className="rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_12px_32px_rgba(25,24,18,0.09)] p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <span className="size-6 rounded-lg bg-[#eef2ff] text-[#3859ff] flex items-center justify-center">
+                  <FileText className="size-3.5" />
+                </span>
+                <span className="text-[11.5px] font-bold text-[#191812]">
+                  Q4 Release PRD
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#555a6a]">
+                Unify realtime canvas collaboration, Mermaid diagrams, and live
+                AI agent tools in Memo.
+              </p>
+              <div className="space-y-1.5 pt-1 border-t border-[#f0f0ec]">
+                {[
+                  "One-click SQL ↔ ERD sync",
+                  "Zero-login audience polls",
+                  "Export to .PPTX & TSX",
+                ].map((item) => (
+                  <div
+                    key={item}
+                    className="flex items-center gap-1.5 text-[10.5px] text-[#191812]"
+                  >
+                    <CheckCircle2 className="size-3 text-[#14b8a6] shrink-0" />
+                    <span className="truncate">{item}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </motion.div>
 
-          {/* Draggable Workflow Diagram Card + Live Collaborator Cursors (Peeks bottom-center on mobile, right on desktop) */}
+          {/* Right Draggable Memo AI Workflow Diagram Card + Live Cursors */}
           <motion.div
             drag
             dragMomentum={false}
             dragSnapToOrigin
             whileTap={{ scale: 0.985, cursor: "grabbing" }}
-            className="absolute -bottom-8 left-1/2 -translate-x-1/2 w-[350px] sm:w-[420px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-32 xl:-right-16 md:top-6 md:w-[430px] xl:w-[560px] cursor-grab z-10 animate-miro-float-alt"
+            className="absolute -bottom-6 left-1/2 -translate-x-1/2 w-[340px] sm:w-[410px] md:translate-x-0 md:left-auto md:bottom-auto md:-right-24 xl:-right-8 md:top-6 md:w-[420px] xl:w-[500px] cursor-grab z-10 animate-miro-float-alt select-none"
           >
-            <div className="relative">
-              <img
-                src="https://framerusercontent.com/images/0vI8qnLAcRrcJnR1mD6Zvz1Juqo.svg?width=784&height=418"
-                alt="Collaborative workflow diagram"
-                draggable={false}
-                className="w-full h-auto rounded-xl sm:rounded-2xl shadow-[0_12px_34px_rgba(25,24,18,0.08)] select-none pointer-events-none"
-              />
+            <div className="relative rounded-2xl bg-white border border-[#e4e4e0] shadow-[0_14px_36px_rgba(25,24,18,0.09)] p-4 sm:p-5">
+              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#f0f0ec]">
+                <div className="flex items-center gap-2">
+                  <span className="size-6 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center">
+                    <Workflow className="size-3.5" />
+                  </span>
+                  <span className="text-xs font-bold text-[#191812]">
+                    Memo AI Flow · Ideation to Launch
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                  Live Sync
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 items-center text-center text-[11px]">
+                <div className="p-2.5 rounded-xl bg-[#fff8cc] border border-[#f5e386] text-[#191812] font-semibold shadow-2xs">
+                  User Insights
+                  <span className="block text-[9.5px] font-normal text-[#555a6a] mt-0.5">
+                    12 Sticky Notes
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[#eef2ff] border border-[#c7d2fe] text-[#3859ff] font-semibold shadow-2xs">
+                  AI Flow Node
+                  <span className="block text-[9.5px] font-normal text-[#4f46e5] mt-0.5">
+                    Synthesizing…
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46] font-semibold shadow-2xs">
+                  Shipped Spec
+                  <span className="block text-[9.5px] font-normal text-[#047857] mt-0.5">
+                    ERD + Kanban
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-3 pt-2.5 border-t border-[#f0f0ec] flex items-center justify-between text-[10.5px] text-[#6c6b65]">
+                <span className="inline-flex items-center gap-1">
+                  <GitBranch className="size-3 text-[#3859ff]" />
+                  <span>Connected to Virgarakha/memo</span>
+                </span>
+                <span>3 steps · 0.8s</span>
+              </div>
+
               {/* Collaborator Rad */}
               <div className="absolute -top-3.5 left-8 sm:left-12">
                 <CollaboratorPill
                   name="Rad"
-                  avatarUrl="https://framerusercontent.com/images/hxmGIee0j4wLp4wcDyiGOm9PY.png?width=543&height=543"
+                  initials="R"
                   color="#3859ff"
                   cursorSide="bottom-right"
                 />
               </div>
               {/* Collaborator Brie */}
-              <div className="hidden sm:block absolute bottom-6 left-28">
+              <div className="hidden sm:block absolute -bottom-3 left-28">
                 <CollaboratorPill
                   name="Brie"
-                  avatarUrl="https://framerusercontent.com/images/N9yF3kgyckNB0yHBBJHC73oYtg4.png?width=543&height=543"
-                  color="#e87ef1"
+                  initials="B"
+                  color="#14b8a6"
                   cursorSide="top-left"
                 />
               </div>
@@ -262,7 +384,7 @@ export default function MiroHeroStage({
                 >
                   <defs>
                     <linearGradient
-                      id="miro-hero-agy-grad"
+                      id="memo-hero-agy-grad"
                       x1="3"
                       y1="3"
                       x2="25"
@@ -276,7 +398,7 @@ export default function MiroHeroStage({
                   </defs>
                   <path
                     d="M14 2.5C14.7 8.4 19.6 13.3 25.5 14C19.6 14.7 14.7 19.6 14 25.5C13.3 19.6 8.4 14.7 2.5 14C8.4 13.3 13.3 8.4 14 2.5Z"
-                    fill="url(#miro-hero-agy-grad)"
+                    fill="url(#memo-hero-agy-grad)"
                   />
                   <ellipse
                     cx="14"
@@ -284,7 +406,7 @@ export default function MiroHeroStage({
                     rx="11.5"
                     ry="4.6"
                     transform="rotate(-28 14 14)"
-                    stroke="url(#miro-hero-agy-grad)"
+                    stroke="url(#memo-hero-agy-grad)"
                     strokeWidth="1.6"
                     strokeOpacity="0.72"
                   />
@@ -383,7 +505,7 @@ export default function MiroHeroStage({
                 >
                   <defs>
                     <linearGradient
-                      id="miro-hero-codex-grad"
+                      id="memo-hero-codex-grad"
                       x1="0.44"
                       x2="0.56"
                       y1="0"
@@ -395,7 +517,7 @@ export default function MiroHeroStage({
                   </defs>
                   <path
                     d="M 9.091 2.619 C 10.083 2.085 11.197 1.812 12.325 1.828 C 13.778 1.843 15.121 2.318 16.356 3.252 C 17.894 2.742 19.454 2.719 20.889 3.206 L 21.136 3.293 C 22.645 3.868 23.891 4.973 24.64 6.4 C 25.016 7.099 25.246 7.842 25.333 8.636 C 25.416 9.224 25.414 9.82 25.325 10.407 C 26.322 11.335 27.024 12.35 27.411 13.496 C 28.041 15.492 27.81 17.377 26.72 19.147 L 26.549 19.406 C 25.813 20.449 24.787 21.254 23.598 21.724 C 23.302 22.663 23.097 23.367 22.656 24.096 C 21.543 25.931 19.744 27.073 17.604 27.286 C 15.898 27.456 14.323 26.992 12.874 25.896 C 12.181 26.115 11.622 26.2 11.012 26.257 C 10.041 26.351 9.062 26.222 8.148 25.882 C 7.191 25.528 6.331 24.957 5.635 24.213 C 4.683 22.973 3.744 20.893 3.904 18.784 C 3.124 18.038 2.532 17.284 2.124 16.43 C 1.45 14.997 1.437 13.217 1.545 12.449 C 1.86 10.806 2.655 9.459 3.925 8.41 C 4.45 8.008 5.033 7.687 5.675 7.405 C 5.862 6.452 6.184 5.623 6.662 4.883 C 7.263 3.933 8.099 3.153 9.091 2.619 Z M 15.685 17.221 C 15.203 17.3 14.867 17.739 14.918 18.223 C 14.968 18.707 15.389 19.068 15.877 19.043 L 21.099 18.496 C 21.816 18.476 22.027 17.549 21.749 16.979 C 21.54 16.739 21.221 16.624 20.907 16.674 L 15.685 17.222 Z M 9.114 11.137 C 8.818 10.726 8.244 10.632 7.831 10.928 C 7.419 11.223 7.325 11.796 7.621 12.207 L 9.784 15.2 L 8.288 18.449 C 8.177 18.922 8.613 19.65 8.911 19.721 C 9.523 19.792 9.836 19.421 9.959 19.213 L 11.676 15.48 C 11.815 15.181 11.78 14.83 11.586 14.563 Z"
-                    fill="url(#miro-hero-codex-grad)"
+                    fill="url(#memo-hero-codex-grad)"
                   />
                 </svg>
               </motion.button>
@@ -439,8 +561,8 @@ export default function MiroHeroStage({
               </motion.button>
             </div>
 
-            {/* Glassmorphic AI Prompt Border + Prompt Box */}
-            <div className="w-full rounded-[16px] p-2.5 sm:p-3 bg-white/45 backdrop-blur-md border border-white/85 shadow-[0_14px_40px_rgba(25,24,18,0.13)]">
+            {/* Glassmorphic AI Prompt Box */}
+            <div className="w-full rounded-[16px] p-2.5 sm:p-3 bg-white/55 backdrop-blur-md border border-white/85 shadow-[0_14px_40px_rgba(25,24,18,0.13)]">
               <div className="w-full rounded-[12px] bg-white/95 px-3.5 py-3 sm:py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.05)] flex flex-col gap-2">
                 <textarea
                   rows={2}
@@ -452,7 +574,7 @@ export default function MiroHeroStage({
                       handlePromptRun();
                     }
                   }}
-                  aria-label="Canvas AI prompt"
+                  aria-label="Memo Canvas AI prompt"
                   className="w-full resize-none border-0 bg-transparent p-0 text-[16px] sm:text-[14.5px] leading-[1.4] text-[#191812] focus:outline-none"
                 />
 
@@ -478,7 +600,7 @@ export default function MiroHeroStage({
                     <button
                       type="button"
                       onClick={handlePromptRun}
-                      aria-label="Generate on canvas"
+                      aria-label="Generate on Memo canvas"
                       className="size-8 sm:size-7 rounded-[10px] bg-[#1c1c1c] hover:bg-black text-white flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <ArrowUp className="size-4" strokeWidth={2.1} />
@@ -490,8 +612,25 @@ export default function MiroHeroStage({
           </div>
         </div>
 
-        {/* Bottom Enterprise Logo Strip */}
-        <MiroCustomerLogos />
+        {/* Bottom Open Ecosystem & AI Stack Marquee */}
+        <div className="relative z-10 w-full overflow-hidden pt-2">
+          <p className="text-center text-[11.5px] font-medium uppercase tracking-[0.08em] text-[#8e8e88] mb-3">
+            Built for open developer &amp; AI agent ecosystems
+          </p>
+          <div className="flex items-center gap-3 w-max animate-miro-ticker px-4">
+            {[...ECOSYSTEM_INTEGRATIONS, ...ECOSYSTEM_INTEGRATIONS].map(
+              (item, idx) => (
+                <span
+                  key={`${item}-${idx}`}
+                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#fafaf8] border border-[#e8e8e4] text-[12.5px] font-medium text-[#42413a] whitespace-nowrap"
+                >
+                  <span className="size-1.5 rounded-full bg-[#14b8a6]" />
+                  {item}
+                </span>
+              )
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );

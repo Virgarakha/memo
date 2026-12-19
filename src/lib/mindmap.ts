@@ -33,8 +33,81 @@ function lightenHexBg(hex: string): string {
 }
 
 /**
+ * Computes collapsed Mind Map visibility:
+ * - `hiddenWidgetIds`: descendant nodes + connectors hidden by any ancestor with `collapsed: true`
+ * - `descendantCountByNodeId`: total descendant node count for every Mind Map node (for +/- pill badges)
+ */
+export function getCollapsedMindMapInfo(allWidgets: CanvasWidget[]): {
+  hiddenWidgetIds: Set<string>;
+  descendantCountByNodeId: Map<string, number>;
+} {
+  const hiddenWidgetIds = new Set<string>();
+  const descendantCountByNodeId = new Map<string, number>();
+
+  const childrenByParent = new Map<string, CanvasWidget[]>();
+  const nodeById = new Map<string, CanvasWidget>();
+
+  for (const w of allWidgets) {
+    if (!w.style.mindMapNode) continue;
+    nodeById.set(w.id, w);
+    const pid = w.style.mindMapNode.parentId;
+    if (pid) {
+      const list = childrenByParent.get(pid) ?? [];
+      list.push(w);
+      childrenByParent.set(pid, list);
+    }
+  }
+
+  function countDescendants(nodeId: string): number {
+    if (descendantCountByNodeId.has(nodeId)) {
+      return descendantCountByNodeId.get(nodeId)!;
+    }
+    const kids = childrenByParent.get(nodeId) ?? [];
+    let total = kids.length;
+    for (const k of kids) {
+      total += countDescendants(k.id);
+    }
+    descendantCountByNodeId.set(nodeId, total);
+    return total;
+  }
+
+  for (const id of nodeById.keys()) {
+    countDescendants(id);
+  }
+
+  function hideSubtree(parentId: string) {
+    const kids = childrenByParent.get(parentId) ?? [];
+    for (const k of kids) {
+      hiddenWidgetIds.add(k.id);
+      hideSubtree(k.id);
+    }
+  }
+
+  for (const node of nodeById.values()) {
+    if (node.style.mindMapNode?.collapsed) {
+      hideSubtree(node.id);
+    }
+  }
+
+  // Also hide connectors pointing to or from hidden mind-map nodes
+  if (hiddenWidgetIds.size > 0) {
+    for (const w of allWidgets) {
+      if (w.type !== "connector") continue;
+      if (
+        (w.style.fromId && hiddenWidgetIds.has(w.style.fromId)) ||
+        (w.style.toId && hiddenWidgetIds.has(w.style.toId))
+      ) {
+        hiddenWidgetIds.add(w.id);
+      }
+    }
+  }
+
+  return { hiddenWidgetIds, descendantCountByNodeId };
+}
+
+/**
  * Recursively computes balanced non-overlapping positions for all nodes in a Mind Map tree
- * anchored around the root node's current (x, y).
+ * anchored around the root node's current (x, y). Respects collapsed branches.
  */
 export function relayoutMindMapTree(
   allWidgets: CanvasWidget[],
@@ -43,8 +116,13 @@ export function relayoutMindMapTree(
   const root = allWidgets.find((w) => w.id === rootId);
   if (!root) return allWidgets;
 
+  const { hiddenWidgetIds } = getCollapsedMindMapInfo(allWidgets);
+
   const treeNodes = allWidgets.filter(
-    (w) => w.style.mindMapNode?.rootId === rootId && w.id !== rootId
+    (w) =>
+      w.style.mindMapNode?.rootId === rootId &&
+      w.id !== rootId &&
+      !hiddenWidgetIds.has(w.id)
   );
   if (treeNodes.length === 0) return allWidgets;
 
@@ -158,7 +236,7 @@ export function buildInitialMindMapWidgets(
     height: 68,
     rotation: 0,
     z_index: z++,
-    content: "Topik Utama",
+    content: "Central Topic",
     style: {
       variant: "pill",
       fill: "#050038",
@@ -180,9 +258,9 @@ export function buildInitialMindMapWidgets(
   };
 
   const starterLabels = [
-    { text: "Ide Utama 1", dir: "right" as const, color: MINDMAP_BRANCH_COLORS[0] },
-    { text: "Ide Utama 2", dir: "right" as const, color: MINDMAP_BRANCH_COLORS[1] },
-    { text: "Ide Utama 3", dir: "left" as const, color: MINDMAP_BRANCH_COLORS[2] },
+    { text: "Key Idea 1", dir: "right" as const, color: MINDMAP_BRANCH_COLORS[0] },
+    { text: "Key Idea 2", dir: "right" as const, color: MINDMAP_BRANCH_COLORS[1] },
+    { text: "Key Idea 3", dir: "left" as const, color: MINDMAP_BRANCH_COLORS[2] },
   ];
 
   const nodes: CanvasWidget[] = [rootNode];
@@ -308,7 +386,7 @@ export function appendMindMapBranch(
     height: 54,
     rotation: 0,
     z_index: maxZ + 1,
-    content: "Sub-topik baru",
+    content: "New sub-topic",
     style: {
       variant: "pill",
       fill: lightenHexBg(branchColor),
@@ -369,4 +447,177 @@ export function appendMindMapBranch(
     addedWidgets: changedOrNew,
     createdNodeId: newNodeId,
   };
+}
+
+/**
+ * Toggles collapsed/expanded state of a Mind Map node and re-balances the tree.
+ */
+export function toggleMindMapNodeCollapse(
+  allWidgets: CanvasWidget[],
+  nodeId: string
+): {
+  nextWidgets: CanvasWidget[];
+  changedWidgets: CanvasWidget[];
+  isCollapsed: boolean;
+} | null {
+  const target = allWidgets.find((w) => w.id === nodeId);
+  const meta = target?.style.mindMapNode;
+  if (!target || !meta) return null;
+
+  const nextCollapsed = !Boolean(meta.collapsed);
+  const toggled = allWidgets.map((w) =>
+    w.id === nodeId
+      ? {
+          ...w,
+          style: {
+            ...w.style,
+            mindMapNode: { ...meta, collapsed: nextCollapsed },
+          },
+        }
+      : w
+  );
+
+  const relaidOut = relayoutMindMapTree(toggled, meta.rootId);
+  const beforeMap = new Map(allWidgets.map((w) => [w.id, w]));
+  const changedWidgets = relaidOut.filter((w) => {
+    const prev = beforeMap.get(w.id);
+    if (!prev) return true;
+    return (
+      prev.x !== w.x ||
+      prev.y !== w.y ||
+      prev.style.mindMapNode?.collapsed !== w.style.mindMapNode?.collapsed
+    );
+  });
+
+  return { nextWidgets: relaidOut, changedWidgets, isCollapsed: nextCollapsed };
+}
+
+/**
+ * Expands a Mind Map node with multiple child ideas (e.g. from AI Expand Branch)
+ * and automatically re-balances the entire tree.
+ */
+export function expandMindMapNodeWithIdeas(
+  allWidgets: CanvasWidget[],
+  sourceNode: CanvasWidget,
+  ideas: string[],
+  boardId: string,
+  userId: string | null,
+  authorName: string
+): {
+  nextWidgets: CanvasWidget[];
+  changedWidgets: CanvasWidget[];
+  createdIds: string[];
+} | null {
+  const meta = sourceNode.style.mindMapNode;
+  if (!meta || ideas.length === 0) return null;
+
+  const rootId = meta.rootId;
+  const parentId = sourceNode.id;
+
+  // Ensure source node is expanded first
+  let working = allWidgets.map((w) =>
+    w.id === sourceNode.id && w.style.mindMapNode?.collapsed
+      ? {
+          ...w,
+          style: {
+            ...w.style,
+            mindMapNode: { ...w.style.mindMapNode, collapsed: false },
+          },
+        }
+      : w
+  );
+
+  const existingRootKids = working.filter(
+    (w) => w.style.mindMapNode?.parentId === rootId
+  );
+  let maxZ = working.reduce((m, w) => Math.max(m, w.z_index), 0);
+  const createdIds: string[] = [];
+
+  ideas.slice(0, 6).forEach((rawIdea, idx) => {
+    const label = rawIdea.trim();
+    if (!label) return;
+    let branchColor = meta.branchColor || MINDMAP_BRANCH_COLORS[0];
+    let direction: "right" | "left" = meta.direction || "right";
+
+    if (parentId === rootId) {
+      const totalIdx = existingRootKids.length + idx;
+      branchColor = MINDMAP_BRANCH_COLORS[totalIdx % MINDMAP_BRANCH_COLORS.length];
+      direction = totalIdx % 2 === 0 ? "right" : "left";
+    }
+
+    const newNodeId = generateUuid();
+    createdIds.push(newNodeId);
+
+    const newNode: CanvasWidget = {
+      id: newNodeId,
+      board_id: boardId,
+      parent_frame_id: sourceNode.parent_frame_id,
+      type: "shape",
+      x: sourceNode.x + (direction === "right" ? 240 : -240),
+      y: sourceNode.y + idx * 64,
+      width: 196,
+      height: 54,
+      rotation: 0,
+      z_index: ++maxZ,
+      content: label,
+      style: {
+        variant: "pill",
+        fill: lightenHexBg(branchColor),
+        stroke: branchColor,
+        strokeWidth: 2,
+        textColor: "#050038",
+        fontSize: 13.5,
+        mindMapNode: {
+          rootId,
+          parentId,
+          branchColor,
+          direction,
+        },
+      },
+      is_locked: false,
+      created_by: userId,
+      author_name: authorName,
+    };
+
+    const newConnector: CanvasWidget = {
+      id: generateUuid(),
+      board_id: boardId,
+      parent_frame_id: sourceNode.parent_frame_id,
+      type: "connector",
+      x: sourceNode.x,
+      y: sourceNode.y,
+      width: 80,
+      height: 10,
+      rotation: 0,
+      z_index: ++maxZ,
+      content: "",
+      style: {
+        fromId: parentId,
+        toId: newNodeId,
+        stroke: branchColor,
+        strokeWidth: 2.5,
+        routing: "curved",
+        endArrow: false,
+      },
+      is_locked: false,
+      created_by: userId,
+      author_name: authorName,
+    };
+
+    working = [...working, newNode, newConnector];
+  });
+
+  const relaidOut = relayoutMindMapTree(working, rootId);
+  const beforeMap = new Map(allWidgets.map((w) => [w.id, w]));
+  const changedWidgets = relaidOut.filter((w) => {
+    const prev = beforeMap.get(w.id);
+    if (!prev) return true;
+    return (
+      prev.x !== w.x ||
+      prev.y !== w.y ||
+      prev.style.mindMapNode?.collapsed !== w.style.mindMapNode?.collapsed
+    );
+  });
+
+  return { nextWidgets: relaidOut, changedWidgets, createdIds };
 }

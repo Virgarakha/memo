@@ -10,6 +10,9 @@ import ArtifactSandboxWidget from "@/components/board/ArtifactSandboxWidget";
 import LiveChartWidget from "@/components/board/LiveChartWidget";
 import GanttTimelineWidget from "@/components/board/GanttTimelineWidget";
 import DbTableWidget from "@/components/board/DbTableWidget";
+import EngageActivityWidget from "@/components/board/EngageActivityWidget";
+import KpiDataCardWidget from "@/components/board/KpiDataCardWidget";
+import { getFlowConnectionStats } from "@/lib/flow-dag-runner";
 import type {
   CanvasWidget,
   FlowTargetFormat,
@@ -40,7 +43,6 @@ import {
   Square,
   Trash2,
   Video,
-  Vote,
   Workflow,
 } from "lucide-react";
 
@@ -57,6 +59,8 @@ interface FormatWidgetRendererProps {
     patch: { content?: string; style?: WidgetStyle; width?: number; height?: number }
   ) => void;
   onRunFlowNode: (flowWidget: CanvasWidget, runPipeline?: boolean) => void;
+  onChainFlowStep?: (flowWidget: CanvasWidget) => void;
+  onJumpToWidget?: (widgetId: string) => void;
   onTogglePlayTalktrack: (talktrackWidget: CanvasWidget) => void;
   onOpenPrototypePlayer?: (prototypeWidget: CanvasWidget) => void;
   onOpenDocFocus?: (docWidget: CanvasWidget) => void;
@@ -87,6 +91,8 @@ export default function FormatWidgetRenderer({
   onPointerDownHeader,
   onUpdateWidget,
   onRunFlowNode,
+  onChainFlowStep,
+  onJumpToWidget,
   onTogglePlayTalktrack,
   onOpenPrototypePlayer,
   onOpenDocFocus,
@@ -1316,127 +1322,23 @@ export default function FormatWidgetRenderer({
   }
 
   // ==========================================================================
-  // 8. ENGAGE ACTIVITIES (Live Poll Card)
+  // 8. ENGAGE ACTIVITIES (Live Poll, 1–5 Sentiment Pulse & Interactive Word Cloud)
   // ==========================================================================
   if (widget.type === "engage") {
-    const data = widget.style.engageData ?? {
-      question: "Choose an option:",
-      options: [],
-    };
-    const totalVotes = data.options.reduce((acc, o) => acc + o.votes, 0);
-
     return (
-      <div
-        onPointerDown={(e) => onPointerDownHeader(e, widget)}
-        style={{
-          left: widget.x,
-          top: widget.y,
-          width: widget.width,
-          minHeight: widget.height,
-          outline: outlineStyle,
-        }}
-        className="absolute rounded-2xl bg-white shadow-lg flex flex-col"
-      >
-        {renderCardHeader(
-          Vote,
-          "bg-rose-100",
-          "text-rose-600",
-          "Engage Activity"
-        )}
-
-        <div
-          onPointerDown={handleBodyPointerDown}
-          className={`p-4 space-y-3 flex-1 ${unselectedDragClass}`}
-        >
-          {editable ? (
-            <input
-              type="text"
-              value={data.question}
-              onKeyDown={stopCanvasEvents}
-              onChange={(e) =>
-                onUpdateWidget(widget.id, {
-                  style: {
-                    ...widget.style,
-                    engageData: { ...data, question: e.target.value },
-                  },
-                })
-              }
-              className="w-full font-bold text-sm text-slate-900 bg-transparent focus:outline-none select-text"
-            />
-          ) : (
-            <p className="font-bold text-sm text-slate-900">{data.question}</p>
-          )}
-
-          <div className="space-y-2">
-            {data.options.map((opt) => {
-              const pct =
-                totalVotes > 0 ? Math.round((opt.votes / totalVotes) * 100) : 0;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    if (!canEdit) return;
-                    const nextOpts = data.options.map((o) =>
-                      o.id === opt.id ? { ...o, votes: o.votes + 1 } : o
-                    );
-                    onUpdateWidget(widget.id, {
-                      style: {
-                        ...widget.style,
-                        engageData: { ...data, options: nextOpts },
-                      },
-                    });
-                  }}
-                  className="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:border-rose-400 relative overflow-hidden transition cursor-pointer"
-                >
-                  <div
-                    style={{ width: `${pct}%` }}
-                    className="absolute inset-y-0 left-0 bg-rose-100/80 transition-all"
-                  />
-                  <div className="relative z-10 flex items-center justify-between text-xs font-semibold text-slate-800">
-                    <span>{opt.label}</span>
-                    <span className="text-[11px] font-bold text-rose-700">
-                      {opt.votes} ({pct}%)
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-            <span>{totalVotes} total votes · Click an option to vote</span>
-            {editable && (
-              <button
-                type="button"
-                onClick={() => {
-                  const nextOpts = [
-                    ...data.options,
-                    {
-                      id: generateUuid(),
-                      label: `Option ${data.options.length + 1}`,
-                      votes: 0,
-                    },
-                  ];
-                  onUpdateWidget(widget.id, {
-                    height: widget.height + 46,
-                    style: {
-                      ...widget.style,
-                      engageData: { ...data, options: nextOpts },
-                    },
-                  });
-                }}
-                className="font-bold text-rose-600 hover:underline cursor-pointer"
-              >
-                + Option
-              </button>
-            )}
-          </div>
-        </div>
-
-        {renderAnchors()}
-        {renderResizeHandle()}
-      </div>
+      <EngageActivityWidget
+        widget={widget}
+        canEdit={canEdit}
+        editable={editable}
+        isSelected={isSelected}
+        outlineStyle={outlineStyle}
+        unselectedDragClass={unselectedDragClass}
+        onPointerDownHeader={onPointerDownHeader}
+        onBodyPointerDown={handleBodyPointerDown}
+        onUpdateWidget={onUpdateWidget}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
     );
   }
 
@@ -1523,6 +1425,7 @@ export default function FormatWidgetRenderer({
       status: "idle",
     };
     const isRunning = data.status === "running";
+    const flowStats = getFlowConnectionStats(widget, allWidgets);
 
     return (
       <div
@@ -1571,6 +1474,30 @@ export default function FormatWidgetRenderer({
           onPointerDown={handleBodyPointerDown}
           className={`p-3.5 flex flex-col justify-between gap-2.5 flex-1 bg-[#fcfcfd] rounded-b-2xl ${unselectedDragClass}`}
         >
+          {/* Pipeline Connection Status Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 font-semibold border border-violet-200/70">
+              {flowStats.upstreamCount > 0
+                ? `${flowStats.upstreamCount} connected input${flowStats.upstreamCount > 1 ? "s" : ""}`
+                : "Auto-reads nearby items"}
+            </span>
+            {flowStats.downstreamFlowCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200/70">
+                +{flowStats.downstreamFlowCount} chained step
+                {flowStats.downstreamFlowCount > 1 ? "s" : ""}
+              </span>
+            )}
+            {flowStats.outputWidgetId && onJumpToWidget && (
+              <button
+                type="button"
+                onClick={() => onJumpToWidget(flowStats.outputWidgetId!)}
+                className="ml-auto text-[10.5px] font-semibold text-[#4262ff] hover:underline cursor-pointer"
+              >
+                Jump to output →
+              </button>
+            )}
+          </div>
+
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-[11px] font-medium text-[#656871]">
               Output artifact
@@ -1597,6 +1524,8 @@ export default function FormatWidgetRenderer({
               <option value="kanban">Kanban Board</option>
               <option value="diagram">Mermaid Diagram</option>
               <option value="prototype">UI Prototype</option>
+              <option value="sticky">Executive Sticky</option>
+              <option value="kpi_card">KPI Metric Card</option>
             </select>
           </div>
 
@@ -1640,7 +1569,13 @@ export default function FormatWidgetRenderer({
                 ) : (
                   <Play className="w-3 h-3 fill-current" />
                 )}
-                <span>{isRunning ? "Running Flow…" : "Run Flow"}</span>
+                <span>
+                  {isRunning
+                    ? "Running Flow…"
+                    : flowStats.downstreamFlowCount > 0
+                      ? `Run ${flowStats.downstreamFlowCount + 1}-Step Flow`
+                      : "Run Flow"}
+                </span>
               </button>
               <button
                 type="button"
@@ -1651,6 +1586,18 @@ export default function FormatWidgetRenderer({
               >
                 Step
               </button>
+              {onChainFlowStep && (
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => onChainFlowStep(widget)}
+                  title="Chain a downstream AI Flow step"
+                  className="h-8 px-2 rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-700 text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Chain</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1867,6 +1814,22 @@ export default function FormatWidgetRenderer({
         onPointerDownHeader={onPointerDownHeader}
         onUpdateWidget={onUpdateWidget}
         onOpenSchemaExport={onOpenSchemaExport}
+        renderAnchors={renderAnchors}
+        renderResizeHandle={renderResizeHandle}
+      />
+    );
+  }
+
+  // 16. LIVE KPI & EXTERNAL DATA CARD (JSON API / GitHub Live / CSV)
+  if (widget.type === "kpi_card") {
+    return (
+      <KpiDataCardWidget
+        widget={widget}
+        editable={editable}
+        isSelected={isSelected}
+        peerSelectionColor={peerSelectionColor}
+        onPointerDownHeader={onPointerDownHeader}
+        onUpdateWidget={onUpdateWidget}
         renderAnchors={renderAnchors}
         renderResizeHandle={renderResizeHandle}
       />

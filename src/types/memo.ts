@@ -36,6 +36,18 @@ export type WorkspacePlugin =
   Database["public"]["Tables"]["workspace_plugins"]["Row"];
 export type BoardAuditLog =
   Database["public"]["Tables"]["board_audit_logs"]["Row"];
+export type BoardForm = Database["public"]["Tables"]["board_forms"]["Row"];
+
+export type FormFieldType = "short_text" | "long_text" | "select" | "rating" | "email";
+
+export interface FormFieldDef {
+  id: string;
+  label: string;
+  type: FormFieldType;
+  required?: boolean;
+  placeholder?: string;
+  options?: string[];
+}
 
 export type BoardThemeKey = "light" | "dark" | "blueprint" | "sepia" | "contrast";
 
@@ -71,7 +83,8 @@ export type WidgetType =
   | "artifact"
   | "chart"
   | "gantt"
-  | "db_table";
+  | "db_table"
+  | "kpi_card";
 
 export type ShapeVariant = "rect" | "rounded" | "circle" | "diamond" | "pill";
 export type ConnectorRouting = "straight" | "curved" | "elbow";
@@ -182,15 +195,29 @@ export interface JourneyWidgetData {
   rows: Array<{ label: string; cells: string[] }>;
 }
 
+export type EngageMode = "poll" | "scale" | "wordcloud";
+
 export interface EngageOptionItem {
   id: string;
   label: string;
   votes: number;
 }
 
+export interface EngageWordItem {
+  text: string;
+  count: number;
+}
+
 export interface EngageWidgetData {
+  mode?: EngageMode;
   question: string;
   options: EngageOptionItem[];
+  scaleCounts?: Record<string, number>;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
+  words?: EngageWordItem[];
+  allowPublicVote?: boolean;
+  hideResults?: boolean;
 }
 
 export interface TalktrackKeyframe {
@@ -214,7 +241,9 @@ export type FlowTargetFormat =
   | "doc"
   | "kanban"
   | "diagram"
-  | "prototype";
+  | "prototype"
+  | "sticky"
+  | "kpi_card";
 
 export interface FlowWidgetData {
   targetFormat: FlowTargetFormat;
@@ -418,6 +447,35 @@ export interface MindMapNodeMeta {
   parentId: string | null;
   branchColor: string;
   direction?: "right" | "left";
+  collapsed?: boolean;
+}
+
+export type KpiDataSource = "manual" | "json_api" | "csv" | "github_repo";
+export type KpiCsvAggregation = "sum" | "avg" | "count" | "max" | "min";
+
+export interface KpiCardWidgetData {
+  source: KpiDataSource;
+  metricLabel: string;
+  value: string;
+  prefix?: string;
+  suffix?: string;
+  delta?: string;
+  deltaPositive?: boolean;
+  accentColor?: string;
+  sparkline?: number[];
+  // JSON API or GitHub Repo live source
+  apiUrl?: string;
+  jsonPath?: string;
+  githubRepo?: string;
+  githubMetric?: "stargazers_count" | "open_issues_count" | "forks_count" | "subscribers_count";
+  // CSV source
+  csvText?: string;
+  csvColumn?: string;
+  csvAgg?: KpiCsvAggregation;
+  // Auto-refresh interval in seconds (0 = manual)
+  refreshIntervalSec?: number;
+  lastSyncedAt?: string;
+  lastError?: string | null;
 }
 
 export type FlowTransitionType = "slide" | "dissolve" | "zoom" | "instant";
@@ -476,6 +534,8 @@ export interface WidgetStyle {
   label?: string;
   // Freehand pen points relative to (x, y)
   points?: Array<[number, number]>;
+  penPressures?: number[];
+  penVariableWidth?: boolean;
   // Reactions / Votes
   votes?: number;
   // Image widget fields
@@ -503,6 +563,7 @@ export interface WidgetStyle {
   chartData?: ChartWidgetData;
   ganttData?: GanttWidgetData;
   dbTableData?: DbTableWidgetData;
+  kpiData?: KpiCardWidgetData;
   githubRepo?: string;
   githubIssueNumber?: number;
   githubIssueUrl?: string;

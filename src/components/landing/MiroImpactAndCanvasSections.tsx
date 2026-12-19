@@ -1,149 +1,170 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useRef } from "react";
 import Link from "next/link";
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ClipboardList,
+  Cpu,
+  Database,
+  Download,
+  GitCompareArrows,
+  GitFork,
+  Layers,
+  LayoutTemplate,
   Maximize2,
+  Mic,
   MoreVertical,
   Play,
   Sparkles,
+  Users,
+  Vote,
+  Workflow,
 } from "lucide-react";
 
-const TESTIMONIAL_CARDS = [
+const IMPACT_HIGHLIGHT_CARDS = [
   {
-    id: "pepsico",
+    id: "ai-flows",
+    tag: "AI Visual Flows",
     stat: "3.6x",
-    label: "faster time to market",
-    videoSrc:
-      "https://framerusercontent.com/assets/HiaEWLgcnRSn2zuZ6KpM8fLquhU.mp4",
-    posterSrc:
-      "https://framerusercontent.com/images/uIRqtTqzgtqaVuWSUgkiU6DGgI.jpeg?scale-down-to=512&width=1265&height=746",
-    logoSrc:
-      "https://framerusercontent.com/images/qnmInj9GvDd6WOfIZhusYN3Zc.svg?width=170&height=72",
-    company: "PepsiCo",
+    label: "faster from messy stickies to structured specs & schemas",
+    detail: "Chain upstream boards straight into Docs, Kanban, Mermaid diagrams, and KPIs.",
+    gradient: "from-[#111827] via-[#1e293b] to-[#134e4a]",
+    accent: "#2dd4bf",
+    Icon: Workflow,
   },
   {
-    id: "atkins",
-    stat: "50%",
-    label: "shorter planning process",
-    videoSrc:
-      "https://framerusercontent.com/assets/RFRFxk34lyIrm8YL9jefiBoUk8I.mp4",
-    posterSrc:
-      "https://framerusercontent.com/images/GHMgTmbz8qR7eeU8e7Oo86AVxIQ.jpeg?scale-down-to=512&width=720&height=1280",
-    logoSrc:
-      "https://framerusercontent.com/images/F9Usn38nwt2sWaJoruk1clYzR0g.svg?width=104&height=30",
-    company: "AtkinsRéalis",
+    id: "mcp-agents",
+    tag: "Native MCP Server",
+    stat: "5+",
+    label: "AI coding agents connected directly to your Memo canvas",
+    detail: "Antigravity, Claude, Cursor, Codex, and Kiro read and draw live via MCP.",
+    gradient: "from-[#171725] via-[#1e1b4b] to-[#312e81]",
+    accent: "#818cf8",
+    Icon: Cpu,
   },
   {
-    id: "enterprise",
-    stat: "2x",
-    label: "faster time to market",
-    videoSrc:
-      "https://framerusercontent.com/assets/FNmet1EVdzlxlDw518uVkowKxw.mp4",
-    posterSrc:
-      "https://framerusercontent.com/images/ydQ4lfokqxcCYfp2CxNAzOzCc.jpeg?scale-down-to=512&width=1280&height=719",
-    logoSrc:
-      "https://framerusercontent.com/images/id3aQCVAlGsfjavYwoAaB4f3rWc.png?width=842&height=560",
-    company: "Enterprise Customer",
+    id: "open-source",
+    tag: "100% Open Source",
+    stat: "$0",
+    label: "per seat — unlimited boards, collaborators, and self-hosting",
+    detail: "No paywalls, no seat tax, full .memo backup & offline-first PWA support.",
+    gradient: "from-[#1c1917] via-[#292524] to-[#1e3a5f]",
+    accent: "#60a5fa",
+    Icon: Layers,
   },
 ];
 
 const SCALE_FACTS = [
-  { value: "100M+", label: "people collaborating on Miro" },
-  { value: "250+", label: "apps and integrations" },
-  { value: "6,000+", label: "templates" },
+  { value: "25+", label: "native canvas widgets & formats in Memo" },
+  { value: "100%", label: "open-source & free with zero seat limits" },
+  { value: "Real-time", label: "WebRTC voice huddle, cursors & live polls" },
 ];
 
 const INTELLIGENT_CANVAS_CARDS = [
   {
     id: "canvas",
-    title: "Intelligent Canvas",
+    badge: "Canvas Engine",
+    title: "Memo Intelligent Canvas",
     description:
-      "See and shape the work on a shared visual canvas and decide what happens next",
-    imageSrc:
-      "https://framerusercontent.com/images/b8LZHCGjTt53iMJhOAsl0aUiRfw.png?width=1342&height=872",
+      "Shape ideas on an infinite multiplayer board with frames, auto-layout, 5 themes, and pressure-sensitive pen ink.",
     href: "/board/new",
+    accent: "#3859ff",
+    Icon: Layers,
+    bullets: ["Figma-style frames & layers", "Visual Diff & Cherry-Pick history", "Offline-first PWA sync"],
   },
   {
     id: "create",
+    badge: "AI Flows & Diagrams",
     title: "Create anything from anything",
     description:
-      "Turn a prompt, a doc, or your data into a diagram, a timeline, or a deck, all on one canvas.",
-    imageSrc:
-      "https://framerusercontent.com/images/d2XJJlP10T7dBkutmAGzPiZqM8.png?width=1580&height=862",
+      "Turn a prompt, SQL schema, or sticky cluster into Mermaid diagrams, Prisma models, live prototypes, or .PPTX slides.",
     href: "/board/new?template=flowchart",
+    accent: "#14b8a6",
+    Icon: GitFork,
+    bullets: ["2-way SQL / Prisma / Drizzle ERD", "Make Real sketch-to-UI sandbox", "Chained multi-step AI Flows"],
   },
   {
     id: "mcp",
-    title: "MCP",
-    description: "Any agent can work on the canvas",
-    imageSrc:
-      "https://framerusercontent.com/images/rNa8nBktlKklIUaRVbgwUDI.png?scale-down-to=1024&width=2168&height=1628",
+    badge: "MCP Protocol",
+    title: "Connect any AI agent via MCP",
+    description:
+      "Give Google Antigravity, Claude, Cursor, and Codex secure API tokens to inspect and draw directly on Memo boards.",
     href: "/board/new",
+    accent: "#7c3aed",
+    Icon: Cpu,
+    bullets: ["One-click MCP config snippets", "Scoped personal access tokens", "Live agent cursor presence"],
   },
   {
     id: "connect",
-    title: "Connect your tools",
+    badge: "Live Data & Intake",
+    title: "Forms, Live Polls & API Cards",
     description:
-      "Teams and AI work from shared context pulled from the tools you already use",
-    imageSrc:
-      "https://framerusercontent.com/images/0tGJK1sEgJhZ5yPF0W91m1W40.png?width=1266&height=1164",
+      "Collect public responses without login via /form/[id], run QR audience polls, and track GitHub or REST API KPIs live.",
     href: "/dashboard",
+    accent: "#f59e0b",
+    Icon: Activity,
+    bullets: ["Public Form-to-Board collector", "QR Live Polls & Word Clouds", "GitHub README live SVG embed"],
   },
 ];
 
 const GETTING_STARTED_CARDS = [
   {
-    id: "pricing",
-    badge: "Pricing",
-    title: "Select a plan",
-    imageSrc:
-      "https://framerusercontent.com/images/nDl7hMgk3lz5P8pMtAuj1ud7Hy8.png?scale-down-to=512&width=540&height=420",
-    href: "/dashboard",
+    id: "open-source",
+    badge: "Open Source",
+    title: "100% Free & Self-Hostable",
+    subtitle: "Inspect the code, deploy on Vercel + Supabase, or use memoco.online.",
+    href: "https://github.com/Virgarakha/memo",
+    Icon: Layers,
+    accent: "bg-indigo-50 text-[#3859ff]",
   },
   {
     id: "templates",
     badge: "Templates",
-    title: "Get started fast",
-    imageSrc:
-      "https://framerusercontent.com/images/9UpWE0ntDpz31gYdqHX0PnWoZo.png?scale-down-to=512&width=540&height=420",
+    title: "Get started fast in Memo",
+    subtitle: "Start from flowcharts, Kanban sprints, retros, or mind maps.",
     href: "/board/new?template=brainstorm",
+    Icon: LayoutTemplate,
+    accent: "bg-teal-50 text-teal-700",
   },
   {
-    id: "partners",
-    badge: "Solution Partners",
-    title: "Explore the network",
-    imageSrc:
-      "https://framerusercontent.com/images/aWqMa3w2fGAiOiCaAifW1vI5iZ0.png?scale-down-to=512&width=540&height=420",
-    href: "https://github.com/Virgarakha/memo",
+    id: "explore",
+    badge: "Community Hub",
+    title: "Explore Memo boards",
+    subtitle: "Clone community templates published by makers and teams.",
+    href: "/explore",
+    Icon: Users,
+    accent: "bg-amber-50 text-amber-700",
   },
   {
-    id: "community",
-    badge: "Community",
-    title: "Connect with Miro users",
-    imageSrc:
-      "https://framerusercontent.com/images/jE9EEchZdIvXR2nxDldppRlf4UQ.png?scale-down-to=512&width=540&height=420",
-    href: "https://github.com/Virgarakha/memo",
+    id: "forms",
+    badge: "Intake Forms",
+    title: "Collect ideas via public link",
+    subtitle: "Share /form links or QR codes that drop stickies live on canvas.",
+    href: "/board/new",
+    Icon: ClipboardList,
+    accent: "bg-rose-50 text-rose-700",
   },
   {
-    id: "blog",
-    badge: "Blog",
-    title: "Dive in to ways of working",
-    imageSrc:
-      "https://framerusercontent.com/images/54fgARxfE1yaO0U194V6yowtGTQ.png?scale-down-to=512&width=540&height=420",
-    href: "/board/new?template=retro",
-  },
-  {
-    id: "academy",
-    badge: "Academy",
-    title: "Get started with Miro",
-    imageSrc:
-      "https://framerusercontent.com/images/sKiwlC23bqmQuePnZcGOiejWtHU.png?scale-down-to=512&width=540&height=420",
+    id: "db-designer",
+    badge: "DB Studio",
+    title: "Visual SQL & Prisma ERD",
+    subtitle: "Design database tables visually and export production schemas.",
     href: "/board/new?template=flowchart",
+    Icon: Database,
+    accent: "bg-violet-50 text-violet-700",
+  },
+  {
+    id: "export",
+    badge: "Export Studio",
+    title: "Ship decks, code & docs",
+    subtitle: "Export any Memo board to .PPTX, React TSX, PRD Markdown, or SVG.",
+    href: "/dashboard",
+    Icon: Download,
+    accent: "bg-sky-50 text-sky-700",
   },
 ];
 
@@ -154,7 +175,6 @@ export default function MiroImpactAndCanvasSections({
 }) {
   const canvasTrackRef = useRef<HTMLDivElement | null>(null);
   const resourceTrackRef = useRef<HTMLDivElement | null>(null);
-  const [playingYoutube, setPlayingYoutube] = useState(false);
 
   function scrollContainer(
     ref: React.RefObject<HTMLDivElement | null>,
@@ -173,19 +193,17 @@ export default function MiroImpactAndCanvasSections({
 
   return (
     <div className="w-full flex flex-col">
-      {/* 1. Customer Impact, Video Testimonials & Scale Facts */}
+      {/* 1. Memo Platform Impact & Scale Facts */}
       <section
         id="impact"
         className="relative w-full py-12 sm:py-24 px-3.5 sm:px-8 flex flex-col items-center overflow-hidden"
       >
         <div className="relative w-full max-w-[1160px] flex flex-col items-center">
           {/* Floating Collaborator & Sidekick Pills on Desktop */}
-          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white pl-1 pr-3 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.08)] border border-[#dededc] absolute left-4 top-2">
-            <img
-              src="https://framerusercontent.com/images/i7DJrlQt76AYLhaXr2qZ4A29hN8.jpg?scale-down-to=512&width=2048&height=2048"
-              alt="Aida"
-              className="size-6 rounded-full object-cover"
-            />
+          <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white pl-1.5 pr-3 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.08)] border border-[#dededc] absolute left-4 top-2">
+            <span className="size-6 rounded-full bg-[#14b8a6] text-white text-[10px] font-bold flex items-center justify-center">
+              A
+            </span>
             <span className="text-[12.5px] font-medium text-[#191812]">
               Aida
             </span>
@@ -193,8 +211,8 @@ export default function MiroImpactAndCanvasSections({
 
           <div className="hidden lg:inline-flex items-center gap-1.5 rounded-full p-[1.5px] miro-ai-gradient-ring shadow-[0_4px_14px_rgba(0,0,0,0.08)] absolute right-6 top-6">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12.5px] font-medium text-[#191812]">
-              <Sparkles className="size-3.5 text-[#8e83ff]" />
-              Sidekick
+              <Sparkles className="size-3.5 text-[#3859ff]" />
+              Memo Sidekick
             </span>
           </div>
 
@@ -202,49 +220,42 @@ export default function MiroImpactAndCanvasSections({
             The only thing more important than moving fast is moving the needle
           </h2>
 
-          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[540px]">
-            See how over 250,000 companies are getting great done in Miro
+          <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[17.5px] leading-[1.5] text-[#555a6a] text-center max-w-[560px]">
+            See how modern product, design, and engineering teams build together
+            in Memo
           </p>
 
-          {/* 3 Portrait Video Testimonial Cards (Swipeable horizontal snap on mobile or clean 3-col grid on md+) */}
+          {/* 3 Native Memo Highlight Cards */}
           <div className="mt-9 sm:mt-12 w-full max-w-[1008px] flex md:grid md:grid-cols-3 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible miro-no-scrollbar snap-x snap-mandatory pb-2 md:pb-0">
-            {TESTIMONIAL_CARDS.map((card) => (
+            {IMPACT_HIGHLIGHT_CARDS.map((card) => (
               <div
                 key={card.id}
-                className="group snap-center shrink-0 w-[78vw] max-w-[300px] md:w-auto md:max-w-none relative h-[350px] sm:h-[428px] rounded-[20px] sm:rounded-[24px] overflow-hidden bg-[#191812] shadow-[0_12px_32px_rgba(25,24,18,0.10)] flex flex-col justify-between p-5 sm:p-7"
+                className={`group snap-center shrink-0 w-[80vw] max-w-[310px] md:w-auto md:max-w-none relative h-[340px] sm:h-[390px] rounded-[20px] sm:rounded-[24px] overflow-hidden bg-gradient-to-br ${card.gradient} shadow-[0_12px_32px_rgba(25,24,18,0.12)] flex flex-col justify-between p-6 sm:p-7 text-white`}
               >
-                <video
-                  src={card.videoSrc}
-                  poster={card.posterSrc}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  preload="metadata"
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                />
-                {/* Dark Gradient Scrim */}
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/15"
+                  className="pointer-events-none absolute -right-12 -top-12 size-44 rounded-full opacity-20 blur-2xl"
+                  style={{ backgroundColor: card.accent }}
                 />
 
-                {/* Top Company Logo */}
+                {/* Top Tag */}
                 <div className="relative z-10 flex items-center justify-between">
-                  <img
-                    src={card.logoSrc}
-                    alt={card.company}
-                    className="h-6 sm:h-7 w-auto max-w-[125px] object-contain brightness-0 invert opacity-95"
-                  />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[11.5px] font-semibold text-white/95">
+                    <card.Icon className="size-3.5" style={{ color: card.accent }} />
+                    {card.tag}
+                  </span>
                 </div>
 
                 {/* Bottom Metric */}
-                <div className="relative z-10 text-white">
-                  <p className="font-miro-apris text-[42px] sm:text-[54px] leading-none tracking-[-0.02em]">
+                <div className="relative z-10 space-y-2.5">
+                  <p className="font-miro-apris text-[44px] sm:text-[56px] leading-none tracking-[-0.02em]">
                     {card.stat}
                   </p>
-                  <p className="mt-1.5 sm:mt-2 text-[14px] sm:text-[15px] font-medium text-white/90">
+                  <p className="text-[15px] sm:text-[16px] font-semibold text-white leading-snug">
                     {card.label}
+                  </p>
+                  <p className="text-[12.5px] text-white/70 leading-relaxed">
+                    {card.detail}
                   </p>
                 </div>
               </div>
@@ -267,7 +278,7 @@ export default function MiroImpactAndCanvasSections({
         </div>
       </section>
 
-      {/* 2. Experience the Intelligent Canvas (Horizontal Canvas Window) */}
+      {/* 2. Experience Memo Intelligent Canvas (Horizontal Canvas Window) */}
       <section
         id="intelligent-canvas"
         className="w-full py-10 sm:py-20 px-2.5 sm:px-6"
@@ -277,37 +288,14 @@ export default function MiroImpactAndCanvasSections({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pb-5 sm:pb-7 border-b border-[#eeeeeb]">
             <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-3">
               <h2 className="font-miro-roobert text-[23px] sm:text-[34px] font-normal tracking-[-0.02em] leading-[1.15] text-[#191812]">
-                Experience the Intelligent Canvas
+                Experience the Memo Canvas
               </h2>
 
-              {/* Miro Format Pill: Slides */}
+              {/* Memo Format Pill: Slides */}
               <div className="inline-flex items-center gap-2 rounded-xl border border-[#e0e2e8] bg-[#fafafc] px-2.5 sm:px-3 py-1.5 shadow-2xs shrink-0">
-                <svg
-                  width="14"
-                  height="12"
-                  viewBox="0 0 14 12"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M10.3335 3.99935V5.33268H8.3335V3.99935H10.3335Z"
-                    fill="#DB4F4F"
-                  />
-                  <path
-                    d="M10.3335 6.66602V7.99935H8.3335V6.66602H10.3335Z"
-                    fill="#DB4F4F"
-                  />
-                  <path
-                    d="M6.4285 5.65635C6.68744 5.81171 6.68744 6.18698 6.4285 6.34235L4.27263 7.63587C4.00602 7.79583 3.66683 7.60379 3.66683 7.29287V4.70582C3.66683 4.39491 4.00602 4.20286 4.27263 4.36283L6.4285 5.65635Z"
-                    fill="#DB4F4F"
-                  />
-                  <path
-                    d="M11.6668 0.666016C12.7714 0.666016 13.6668 1.56145 13.6668 2.66602V9.33268C13.6668 10.4373 12.7714 11.3327 11.6668 11.3327H2.3335C1.22893 11.3327 0.333496 10.4373 0.333496 9.33268V2.66602C0.333496 1.56145 1.22893 0.666016 2.3335 0.666016H11.6668ZM2.3335 1.99935C1.96531 1.99935 1.66683 2.29783 1.66683 2.66602V9.33268C1.66683 9.70087 1.96531 9.99935 2.3335 9.99935H11.6668C12.035 9.99935 12.3335 9.70087 12.3335 9.33268V2.66602C12.3335 2.29783 12.035 1.99935 11.6668 1.99935H2.3335Z"
-                    fill="#DB4F4F"
-                  />
-                </svg>
+                <span className="size-2.5 rounded-full bg-[#14b8a6]" />
                 <span className="text-[12.5px] sm:text-[13px] font-medium text-[#1c1c1e]">
-                  Slides
+                  Memo Slides
                 </span>
                 <span className="h-3.5 w-px bg-[#e0e2e8]" />
                 <Play className="size-3 text-[#656b81] fill-[#656b81]" />
@@ -316,18 +304,18 @@ export default function MiroImpactAndCanvasSections({
               </div>
             </div>
 
-            {/* Collaborator Chris + Carousel Buttons */}
+            {/* Collaborator + Carousel Buttons */}
             <div className="flex items-center justify-between sm:justify-end gap-3">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f1] px-3 py-1 border border-[#dededc] text-[12px] sm:text-[12.5px] font-medium text-[#191812]">
                 <span className="size-2 rounded-full bg-[#3859ff]" />
-                Chris
+                Chris · Editing
               </div>
 
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => scrollContainer(canvasTrackRef, -1, 340)}
-                  aria-label="Previous slide"
+                  aria-label="Previous feature"
                   className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="size-4" />
@@ -335,7 +323,7 @@ export default function MiroImpactAndCanvasSections({
                 <button
                   type="button"
                   onClick={() => scrollContainer(canvasTrackRef, 1, 340)}
-                  aria-label="Next slide"
+                  aria-label="Next feature"
                   className="size-9 sm:size-10 rounded-full border border-[#dededc] bg-white hover:bg-[#f4f4f1] flex items-center justify-center text-[#191812] transition-colors cursor-pointer"
                 >
                   <ArrowRight className="size-4" />
@@ -344,7 +332,7 @@ export default function MiroImpactAndCanvasSections({
             </div>
           </div>
 
-          {/* 4 Horizontal Feature Cards */}
+          {/* 4 Horizontal Native Memo Feature Cards */}
           <div
             ref={canvasTrackRef}
             className="mt-6 sm:mt-8 flex items-stretch gap-4 sm:gap-6 overflow-x-auto miro-no-scrollbar snap-x snap-mandatory pb-2"
@@ -352,19 +340,50 @@ export default function MiroImpactAndCanvasSections({
             {INTELLIGENT_CANVAS_CARDS.map((card) => (
               <div
                 key={card.id}
-                className="snap-start shrink-0 w-[calc(100vw-56px)] max-w-[460px] sm:max-w-none sm:w-[520px] lg:w-[580px] flex flex-col gap-3.5 sm:gap-4"
+                className="snap-start shrink-0 w-[calc(100vw-56px)] max-w-[440px] sm:max-w-none sm:w-[480px] lg:w-[540px] flex flex-col gap-3.5 sm:gap-4"
               >
-                <div className="w-full aspect-[1.778/1] rounded-[16px] sm:rounded-[20px] bg-[#f4f4f1] border border-[#e6e6e3] overflow-hidden">
-                  <img
-                    src={card.imageSrc}
-                    alt={card.title}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover"
-                  />
+                <div
+                  className="w-full rounded-[18px] sm:rounded-[22px] bg-[#fafaf8] border border-[#e6e6e3] p-5 sm:p-6 flex flex-col justify-between gap-4 min-h-[220px] sm:min-h-[250px]"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(#dcdcd6 1px, transparent 1px)",
+                    backgroundSize: "18px 18px",
+                  }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#e4e4e0] text-[11.5px] font-semibold text-[#191812] shadow-2xs"
+                    >
+                      <card.Icon
+                        className="size-3.5"
+                        style={{ color: card.accent }}
+                      />
+                      {card.badge}
+                    </span>
+                    <span
+                      className="size-2.5 rounded-full"
+                      style={{ backgroundColor: card.accent }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2">
+                    {card.bullets.map((b) => (
+                      <div
+                        key={b}
+                        className="px-3.5 py-2.5 rounded-xl bg-white/95 border border-[#e8e8e4] shadow-2xs flex items-center gap-2.5 text-[13px] font-medium text-[#191812]"
+                      >
+                        <span
+                          className="size-2 rounded-full shrink-0"
+                          style={{ backgroundColor: card.accent }}
+                        />
+                        <span>{b}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 px-0.5 sm:px-1">
-                  <div className="max-w-[430px]">
+                  <div className="max-w-[410px]">
                     <h3 className="text-[18px] sm:text-[20px] font-medium text-[#191812] tracking-[-0.015em]">
                       {card.title}
                     </h3>
@@ -376,7 +395,7 @@ export default function MiroImpactAndCanvasSections({
                     href={resolveCta(card.href)}
                     className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#191812] hover:text-[#3859ff] shrink-0 transition-colors"
                   >
-                    <span>Learn more</span>
+                    <span>Try in Memo</span>
                     <ArrowRight className="size-4" />
                   </Link>
                 </div>
@@ -386,62 +405,99 @@ export default function MiroImpactAndCanvasSections({
         </div>
       </section>
 
-      {/* 3. Dark Spotlight Banner: "The AI platform for teamwork" */}
+      {/* 3. Dark Spotlight Banner: "The open-source AI platform for teamwork" */}
       <section id="teamwork-ai" className="w-full px-2.5 sm:px-4 py-4 sm:py-6">
         <div
-          className="relative w-full max-w-[1360px] mx-auto rounded-[24px] sm:rounded-[32px] bg-[#191812] text-white py-12 sm:py-28 px-4 sm:px-12 overflow-hidden flex flex-col items-center text-center"
+          className="relative w-full max-w-[1360px] mx-auto rounded-[24px] sm:rounded-[32px] bg-[#191812] text-white py-12 sm:py-24 px-4 sm:px-12 overflow-hidden flex flex-col items-center text-center"
           style={{
             backgroundImage:
               "radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px)",
             backgroundSize: "22px 22px",
           }}
         >
-          <div className="relative z-10 max-w-[720px] flex flex-col items-center">
+          <div className="relative z-10 max-w-[740px] flex flex-col items-center">
+            <span className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[12px] font-medium text-[#2dd4bf]">
+              <Sparkles className="size-3.5" />
+              Memo Platform Capabilities
+            </span>
             <h2 className="font-miro-apris text-[32px] sm:text-[50px] leading-[1.08] text-white text-balance">
-              The AI platform for teamwork
+              The open-source AI platform for teamwork
             </h2>
-            <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[540px]">
-              Move beyond individual AI productivity to team and cross-team
-              collaboration with AI.
+            <p className="mt-3.5 sm:mt-4 text-[15px] sm:text-[18px] leading-[1.5] text-[#bdbcb8] max-w-[560px]">
+              Move beyond isolated AI chat tabs to real-time team and agent
+              collaboration on one shared Memo canvas.
             </p>
-            <Link
-              href={isLoggedIn ? "/dashboard" : "/login?mode=signup"}
-              className="mt-6 sm:mt-7 w-full sm:w-auto inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-[#f4f4f1] text-[#191812] text-[14.5px] font-medium transition-colors"
-            >
-              Explore Intelligent Canvas
-            </Link>
+            <div className="mt-6 sm:mt-7 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+              <Link
+                href={isLoggedIn ? "/dashboard" : "/login?mode=signup"}
+                className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-[#f4f4f1] text-[#191812] text-[14.5px] font-medium transition-colors"
+              >
+                Launch Memo Workspace
+              </Link>
+              <a
+                href="https://github.com/Virgarakha/memo"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[14.5px] font-medium transition-colors"
+              >
+                Star on GitHub ↗
+              </a>
+            </div>
           </div>
 
-          {/* Interactive Video Showcase */}
-          <div className="relative z-10 mt-8 sm:mt-12 w-full max-w-[940px] aspect-video rounded-[16px] sm:rounded-[24px] overflow-hidden border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
-            {playingYoutube ? (
-              <iframe
-                src="https://www.youtube-nocookie.com/embed/MjEgM6-O7Ts?autoplay=1&rel=0"
-                title="Miro for Product Acceleration"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="w-full h-full border-0"
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPlayingYoutube(true)}
-                aria-label="Play Miro for Product Acceleration video"
-                className="group relative w-full h-full block cursor-pointer"
+          {/* Interactive Memo Capabilities Bento Grid (replaces Miro YouTube embed) */}
+          <div className="relative z-10 mt-10 sm:mt-14 w-full max-w-[980px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 text-left">
+            {[
+              {
+                Icon: Workflow,
+                title: "AI Visual Flows",
+                desc: "Connect sticky notes and docs into chained AI steps that synthesize tables, PRDs, and Mermaid graphs.",
+                accent: "text-violet-400",
+              },
+              {
+                Icon: Mic,
+                title: "WebRTC Voice Huddle",
+                desc: "Jump into encrypted peer-to-peer board audio and screen sharing without leaving your canvas.",
+                accent: "text-emerald-400",
+              },
+              {
+                Icon: GitCompareArrows,
+                title: "Visual Diff & Cherry-Pick",
+                desc: "Inspect added, modified, and deleted widgets across snapshots and restore single objects cleanly.",
+                accent: "text-amber-400",
+              },
+              {
+                Icon: ClipboardList,
+                title: "Public Form-to-Board",
+                desc: "Turn any frame, Kanban, or table into a public /form link with QR code — zero login required.",
+                accent: "text-sky-400",
+              },
+              {
+                Icon: Vote,
+                title: "Live Polls & Word Cloud",
+                desc: "Run multiple-choice polls, 1–5 sentiment scales, and animated word clouds synced from audience phones.",
+                accent: "text-rose-400",
+              },
+              {
+                Icon: Database,
+                title: "2-Way Visual DB Designer",
+                desc: "Model tables visually on canvas and export production-ready PostgreSQL, Prisma, or Drizzle schemas.",
+                accent: "text-teal-400",
+              },
+            ].map((feat) => (
+              <div
+                key={feat.title}
+                className="rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] border border-white/10 p-5 space-y-2 transition-colors"
               >
-                <img
-                  src="https://i.ytimg.com/vi_webp/MjEgM6-O7Ts/maxresdefault.webp"
-                  alt="Miro for Product Acceleration"
-                  loading="lazy"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                />
-                <div className="absolute inset-0 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center">
-                  <span className="size-13 sm:size-20 rounded-full bg-white/95 text-[#191812] shadow-[0_8px_28px_rgba(0,0,0,0.3)] flex items-center justify-center transition-transform group-hover:scale-105">
-                    <Play className="size-5 sm:size-7 fill-[#191812] ml-0.5 sm:ml-1" />
-                  </span>
-                </div>
-              </button>
-            )}
+                <feat.Icon className={`size-5 ${feat.accent}`} />
+                <h3 className="text-[15.5px] font-semibold text-white">
+                  {feat.title}
+                </h3>
+                <p className="text-[13px] leading-relaxed text-[#bdbcb8]">
+                  {feat.desc}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -454,7 +510,7 @@ export default function MiroImpactAndCanvasSections({
         <div className="max-w-[1200px] mx-auto">
           <div className="flex items-center justify-between gap-3 mb-6 sm:mb-8">
             <h2 className="font-miro-roobert text-[24px] sm:text-[36px] font-normal tracking-[-0.02em] leading-[1.15] text-[#191812]">
-              Need help getting started?
+              Start building with Memo
             </h2>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -485,7 +541,7 @@ export default function MiroImpactAndCanvasSections({
               const isExternal = card.href.startsWith("http");
               const resolved = resolveCta(card.href);
               const inner = (
-                <div className="group w-[236px] sm:w-[264px] h-[296px] sm:h-[330px] rounded-[20px] sm:rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-5 sm:p-6 flex flex-col justify-between transition-all overflow-hidden relative">
+                <div className="group w-[240px] sm:w-[270px] h-[270px] sm:h-[296px] rounded-[20px] sm:rounded-[24px] bg-white border border-[#dededc]/90 hover:border-[#bdbcb8] shadow-[0_2px_12px_rgba(25,24,18,0.03)] hover:shadow-[0_12px_28px_rgba(25,24,18,0.08)] p-5 sm:p-6 flex flex-col justify-between transition-all overflow-hidden relative">
                   {/* Top Row: Category Pill + Arrow Up Right Button */}
                   <div className="flex items-center justify-between gap-2 relative z-10">
                     <span className="inline-flex items-center rounded-lg bg-[#f4f4f1] px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#42413a]">
@@ -496,21 +552,24 @@ export default function MiroImpactAndCanvasSections({
                     </span>
                   </div>
 
-                  {/* Artwork */}
-                  <div className="my-2 flex-1 flex items-center justify-center overflow-hidden">
-                    <img
-                      src={card.imageSrc}
-                      alt={card.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="max-h-[146px] sm:max-h-[168px] w-auto object-contain transition-transform duration-300 group-hover:scale-105"
-                    />
+                  {/* Clean Memo Icon Tile */}
+                  <div className="my-2 flex-1 flex items-center justify-start">
+                    <div
+                      className={`size-14 rounded-2xl ${card.accent} flex items-center justify-center transition-transform duration-300 group-hover:scale-105`}
+                    >
+                      <card.Icon className="size-7" />
+                    </div>
                   </div>
 
-                  {/* Title */}
-                  <h3 className="text-[17px] sm:text-[18px] font-medium leading-snug text-[#191812] tracking-[-0.01em] relative z-10">
-                    {card.title}
-                  </h3>
+                  {/* Title & Subtitle */}
+                  <div className="space-y-1 relative z-10">
+                    <h3 className="text-[17px] sm:text-[18px] font-medium leading-snug text-[#191812] tracking-[-0.01em]">
+                      {card.title}
+                    </h3>
+                    <p className="text-[12.5px] leading-snug text-[#555a6a]">
+                      {card.subtitle}
+                    </p>
+                  </div>
                 </div>
               );
 

@@ -201,7 +201,7 @@ export default function ShareModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.14 }}
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4 select-text"
+      className="fixed inset-0 z-[95] bg-black/35 flex items-center justify-center p-3 sm:p-4 select-text"
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -209,22 +209,23 @@ export default function ShareModal({
         exit={{ opacity: 0, scale: 0.98, y: 6 }}
         transition={{ duration: 0.15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[480px] rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.16)] overflow-hidden"
+        className="w-full max-w-[480px] max-h-[90dvh] flex flex-col rounded-[14px] sm:rounded-[12px] bg-white border border-[#e4e4e0] shadow-[0_16px_48px_rgba(15,23,42,0.18)] overflow-hidden"
       >
-        <div className="px-5 py-3.5 border-b border-[#ecece9] flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-[#ecece9] flex items-center justify-between gap-3 shrink-0">
           <h3 className="font-semibold text-[15px] text-[#1c1c1e] truncate">
             Share &ldquo;{board.title}&rdquo;
           </h3>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close share dialog"
             className="w-7 h-7 rounded-[6px] hover:bg-[#f3f3f1] flex items-center justify-center text-[#656871] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
           {/* Pending Access Requests */}
           {isOwnerOrAdmin && pendingRequests.length > 0 && (
             <div className="p-3 rounded-[8px] bg-[#fafaf9] border border-[#e4e4e0] space-y-2">
@@ -234,13 +235,13 @@ export default function ShareModal({
               {pendingRequests.map((req) => (
                 <div
                   key={req.id}
-                  className="pt-2 border-t border-[#ecece9] flex items-center justify-between gap-2 text-xs"
+                  className="pt-2 border-t border-[#ecece9] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
                     <p className="font-medium text-[#1c1c1e] truncate">
                       {req.requester_email}
                     </p>
-                    <p className="text-[11px] text-[#6e6e73]">
+                    <p className="text-[11px] text-[#6e6e73] break-words">
                       Requested {req.requested_role}
                       {req.message ? ` · "${req.message}"` : ""}
                     </p>
@@ -249,14 +250,14 @@ export default function ShareModal({
                     <button
                       type="button"
                       onClick={() => handleResolveRequest(req, "approved")}
-                      className="h-7 px-2.5 rounded-[6px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium cursor-pointer"
+                      className="flex-1 sm:flex-none h-7.5 sm:h-7 px-2.5 rounded-[6px] bg-[#4262ff] hover:bg-[#3353ef] text-white font-medium cursor-pointer"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
                       onClick={() => handleResolveRequest(req, "declined")}
-                      className="h-7 px-2.5 rounded-[6px] border border-[#e4e4e0] hover:bg-[#f3f3f1] text-[#555861] font-medium cursor-pointer"
+                      className="flex-1 sm:flex-none h-7.5 sm:h-7 px-2.5 rounded-[6px] border border-[#e4e4e0] hover:bg-[#f3f3f1] text-[#555861] font-medium cursor-pointer"
                     >
                       Decline
                     </button>
@@ -268,35 +269,40 @@ export default function ShareModal({
 
           {/* Invite by Email */}
           {isOwnerOrAdmin && (
-            <form onSubmit={handleInviteGuest} className="flex items-center gap-2">
+            <form
+              onSubmit={handleInviteGuest}
+              className="flex flex-col sm:flex-row sm:items-center gap-2"
+            >
               <input
                 type="email"
                 required
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
                 placeholder="Invite people by email..."
-                className="flex-1 h-8.5 px-3 text-[12.5px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
+                className="w-full sm:flex-1 min-w-0 h-9 sm:h-8.5 px-3 text-[13px] sm:text-[12.5px] rounded-[7px] border border-[#dcdcd8] focus:outline-none focus:border-[#4262ff]"
               />
-              <select
-                value={inviteRole}
-                onChange={(e) =>
-                  setInviteRole(
-                    e.target.value as "editor" | "commenter" | "viewer"
-                  )
-                }
-                className="h-8.5 px-2.5 text-[12.5px] rounded-[7px] border border-[#dcdcd8] bg-white font-medium text-[#1c1c1e]"
-              >
-                <option value="editor">Can edit</option>
-                <option value="commenter">Can comment</option>
-                <option value="viewer">Can view</option>
-              </select>
-              <button
-                type="submit"
-                disabled={busy}
-                className="h-8.5 px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12.5px] font-medium cursor-pointer shrink-0"
-              >
-                Invite
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  value={inviteRole}
+                  onChange={(e) =>
+                    setInviteRole(
+                      e.target.value as "editor" | "commenter" | "viewer"
+                    )
+                  }
+                  className="flex-1 sm:flex-none min-w-0 h-9 sm:h-8.5 px-2.5 text-[12.5px] rounded-[7px] border border-[#dcdcd8] bg-white font-medium text-[#1c1c1e]"
+                >
+                  <option value="editor">Can edit</option>
+                  <option value="commenter">Can comment</option>
+                  <option value="viewer">Can view</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="h-9 sm:h-8.5 px-4 sm:px-3.5 rounded-[7px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[12.5px] font-medium cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  Invite
+                </button>
+              </div>
             </form>
           )}
 
@@ -308,10 +314,10 @@ export default function ShareModal({
                   key={m.id}
                   className="py-2 flex items-center justify-between gap-2 text-xs"
                 >
-                  <span className="font-medium text-[#1c1c1e] truncate">
+                  <span className="font-medium text-[#1c1c1e] truncate min-w-0 flex-1">
                     {m.invited_email}
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {isOwnerOrAdmin ? (
                       <>
                         <select
@@ -328,7 +334,8 @@ export default function ShareModal({
                         <button
                           type="button"
                           onClick={() => handleRemoveMember(m.id)}
-                          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          aria-label={`Remove ${m.invited_email}`}
+                          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -345,15 +352,15 @@ export default function ShareModal({
           )}
 
           {/* General Access Rows */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
+          <div className="space-y-3 sm:space-y-2.5">
+            <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <Users className="w-4 h-4 text-[#656871] shrink-0" strokeWidth={1.7} />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-[#1c1c1e]">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium text-[#1c1c1e] leading-snug">
                     Team members
                   </p>
-                  <p className="text-[11.5px] text-[#6e6e73] truncate">
+                  <p className="text-[11px] sm:text-[11.5px] text-[#6e6e73] leading-snug">
                     Everyone in this workspace team
                   </p>
                 </div>
@@ -364,7 +371,7 @@ export default function ShareModal({
                 onChange={(e) =>
                   handleUpdateTeamAccess(e.target.value as AccessLevel)
                 }
-                className="h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e]"
+                className="h-8 px-2 sm:px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e] shrink-0"
               >
                 <option value="edit">Can edit</option>
                 <option value="comment">Can comment</option>
@@ -373,14 +380,14 @@ export default function ShareModal({
               </select>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <Globe className="w-4 h-4 text-[#656871] shrink-0" strokeWidth={1.7} />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-[#1c1c1e]">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium text-[#1c1c1e] leading-snug">
                     Anyone with the link
                   </p>
-                  <p className="text-[11.5px] text-[#6e6e73] truncate">
+                  <p className="text-[11px] sm:text-[11.5px] text-[#6e6e73] leading-snug">
                     Public visitors without an account
                   </p>
                 </div>
@@ -391,7 +398,7 @@ export default function ShareModal({
                 onChange={(e) =>
                   handleUpdatePublicAccess(e.target.value as AccessLevel)
                 }
-                className="h-8 px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e]"
+                className="h-8 px-2 sm:px-2.5 rounded-[7px] border border-[#dcdcd8] bg-white text-xs font-medium text-[#1c1c1e] shrink-0"
               >
                 <option value="none">No access</option>
                 <option value="view">Can view</option>
@@ -407,7 +414,7 @@ export default function ShareModal({
               <span className="text-[12.5px] font-medium text-[#1c1c1e]">
                 GitHub README live SVG
               </span>
-              <div className="inline-flex rounded-[6px] bg-[#f3f3f1] p-0.5 text-[11px] font-medium">
+              <div className="inline-flex rounded-[6px] bg-[#f3f3f1] p-0.5 text-[11px] font-medium shrink-0">
                 <button
                   type="button"
                   onClick={() => setSvgDarkTheme(false)}
@@ -434,13 +441,13 @@ export default function ShareModal({
             </div>
 
             {board.public_access === "none" && (
-              <div className="px-2.5 py-2 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] flex items-center justify-between gap-2 text-[11.5px] text-[#555861]">
+              <div className="px-2.5 py-2 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px] text-[#555861]">
                 <span>Set link access to &ldquo;Can view&rdquo; for external SVG embeds.</span>
                 {isOwnerOrAdmin && (
                   <button
                     type="button"
                     onClick={() => void handleUpdatePublicAccess("view")}
-                    className="h-6.5 px-2.5 rounded-[5px] bg-[#1c1c1e] text-white font-medium shrink-0 cursor-pointer"
+                    className="h-7 sm:h-6.5 px-2.5 rounded-[5px] bg-[#1c1c1e] text-white font-medium shrink-0 cursor-pointer self-start sm:self-auto"
                   >
                     Enable
                   </button>
@@ -448,46 +455,48 @@ export default function ShareModal({
               </div>
             )}
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
               <input
                 type="text"
                 readOnly
                 value={githubReadmeMarkdown}
-                className="flex-1 h-8 px-2.5 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] text-[11px] font-mono text-[#555861] focus:outline-none"
+                className="w-full sm:flex-1 min-w-0 h-8 px-2.5 rounded-[7px] bg-[#fafaf9] border border-[#e4e4e0] text-[11px] font-mono text-[#555861] focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  void copyTextSafe(githubReadmeMarkdown);
-                  setCopiedReadmeMd(true);
-                  setTimeout(() => setCopiedReadmeMd(false), 2000);
-                }}
-                className="h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                {copiedReadmeMd ? (
-                  <>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyTextSafe(githubReadmeMarkdown);
+                    setCopiedReadmeMd(true);
+                    setTimeout(() => setCopiedReadmeMd(false), 2000);
+                  }}
+                  className="flex-1 sm:flex-none h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  {copiedReadmeMd ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#4262ff]" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <span>Markdown</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyTextSafe(liveSvgUrl);
+                    setCopiedSvgUrl(true);
+                    setTimeout(() => setCopiedSvgUrl(false), 2000);
+                  }}
+                  className="flex-1 sm:flex-none h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                >
+                  {copiedSvgUrl ? (
                     <Check className="w-3.5 h-3.5 text-[#4262ff]" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <span>Markdown</span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void copyTextSafe(liveSvgUrl);
-                  setCopiedSvgUrl(true);
-                  setTimeout(() => setCopiedSvgUrl(false), 2000);
-                }}
-                className="h-8 px-2.5 rounded-[7px] border border-[#e4e4e0] bg-white hover:bg-[#f5f5f3] text-[#1c1c1e] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                {copiedSvgUrl ? (
-                  <Check className="w-3.5 h-3.5 text-[#4262ff]" />
-                ) : (
-                  <span>.SVG</span>
-                )}
-              </button>
+                  ) : (
+                    <span>.SVG</span>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -500,16 +509,16 @@ export default function ShareModal({
                 setCopiedLink(true);
                 setTimeout(() => setCopiedLink(false), 2000);
               }}
-              className="flex-1 h-9 px-4 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 min-w-0 h-9 px-3 sm:px-4 rounded-[8px] bg-[#4262ff] hover:bg-[#3353ef] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               {copiedLink ? (
                 <>
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-3.5 h-3.5 shrink-0" />
                   <span>Link copied</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
                   <span>Copy board link</span>
                 </>
               )}
@@ -522,7 +531,7 @@ export default function ShareModal({
                 setCopiedEmbed(true);
                 setTimeout(() => setCopiedEmbed(false), 2000);
               }}
-              className="h-9 px-3 rounded-[8px] border border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#1c1c1e] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 rounded-[8px] border border-[#e4e4e0] hover:bg-[#f5f5f3] text-[#1c1c1e] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
             >
               {copiedEmbed ? (
                 <>

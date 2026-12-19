@@ -29,7 +29,8 @@ export type FormatCategoryKey =
   | "slides"
   | "engage"
   | "talktrack"
-  | "flows";
+  | "flows"
+  | "kpi_card";
 
 export interface FormatBuildContext {
   boardId: string;
@@ -763,8 +764,65 @@ export function buildFormatPreset(
     ];
   }
 
-  // 10. ENGAGE ACTIVITIES (Interactive Live Poll / Icebreaker)
+  // 10. ENGAGE ACTIVITIES (Interactive Live Poll / 1-5 Pulse Scale / Word Cloud)
   if (category === "engage") {
+    if (presetKey === "wordcloud") {
+      return [
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "engage",
+          x,
+          y,
+          width: 420,
+          height: 320,
+          z_index: z + 1,
+          content: "Live Word Cloud",
+          style: {
+            engageData: {
+              mode: "wordcloud",
+              question: "Describe our next release in one word:",
+              options: [],
+              words: [
+                { text: "Fast", count: 4 },
+                { text: "Collaborative", count: 3 },
+                { text: "AI-First", count: 5 },
+                { text: "Clean", count: 2 },
+              ],
+              allowPublicVote: true,
+              hideResults: false,
+            },
+          },
+        }),
+      ];
+    }
+
+    if (presetKey === "scale") {
+      return [
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "engage",
+          x,
+          y,
+          width: 420,
+          height: 300,
+          z_index: z + 1,
+          content: "Team Sentiment Pulse",
+          style: {
+            engageData: {
+              mode: "scale",
+              question: "How confident are you about our launch timeline?",
+              options: [],
+              scaleCounts: { "1": 0, "2": 1, "3": 2, "4": 4, "5": 3 },
+              scaleMinLabel: "Needs Work",
+              scaleMaxLabel: "Ship Ready",
+              allowPublicVote: true,
+              hideResults: false,
+            },
+          },
+        }),
+      ];
+    }
+
     return [
       makeWidget(ctx, {
         parent_frame_id: null,
@@ -772,17 +830,20 @@ export function buildFormatPreset(
         x,
         y,
         width: 420,
-        height: 310,
+        height: 330,
         z_index: z + 1,
         content: "Live Pulse Poll",
         style: {
           engageData: {
-            question: "Fokus fitur mana yang paling berdampak untuk sprint berikutnya?",
+            mode: "poll",
+            question: "Which focus area delivers the biggest impact next sprint?",
             options: [
-              { id: "opt1", label: "⚡ AI Flows & Otomasi Kanvas", votes: 3 },
-              { id: "opt2", label: "📊 Sinkronisasi Tabel & Roadmap", votes: 2 },
-              { id: "opt3", label: "📱 Prototipe UI Interaktif", votes: 1 },
+              { id: "opt1", label: "AI Flows & Canvas Automation", votes: 3 },
+              { id: "opt2", label: "Live Data & KPI Dashboards", votes: 2 },
+              { id: "opt3", label: "Mobile Touch & Offline Mode", votes: 1 },
             ],
+            allowPublicVote: true,
+            hideResults: false,
           },
         },
       }),
@@ -1260,6 +1321,122 @@ export function buildFormatPreset(
               { id: generateUuid(), name: "status", dataType: "text", isNullable: false },
               { id: generateUuid(), name: "created_at", dataType: "timestamptz", isNullable: false },
             ],
+          },
+        },
+      }),
+    ];
+  }
+
+  // 17. LIVE KPI & EXTERNAL DATA CARDS (JSON API / GitHub Live / CSV)
+  if (category === "kpi_card") {
+    if (presetKey === "github_repo") {
+      return [
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "kpi_card",
+          x,
+          y,
+          width: 320,
+          height: 220,
+          z_index: z + 1,
+          content: "GitHub Repo Stars",
+          style: {
+            kpiData: {
+              source: "github_repo",
+              metricLabel: "GitHub Stars (vercel/next.js)",
+              value: "130,000+",
+              delta: "Live",
+              deltaPositive: true,
+              accentColor: "#1c1c1e",
+              githubRepo: "vercel/next.js",
+              githubMetric: "stargazers_count",
+              sparkline: [118000, 121000, 124500, 127200, 130000],
+              refreshIntervalSec: 0,
+            },
+          },
+        }),
+      ];
+    }
+
+    if (presetKey === "json_api") {
+      return [
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "kpi_card",
+          x,
+          y,
+          width: 320,
+          height: 220,
+          z_index: z + 1,
+          content: "Live JSON API KPI",
+          style: {
+            kpiData: {
+              source: "json_api",
+              metricLabel: "External API Metric",
+              value: "—",
+              delta: "HTTPS",
+              deltaPositive: true,
+              accentColor: "#4262ff",
+              apiUrl: "https://api.github.com/repos/Virgarakha/memo",
+              jsonPath: "stargazers_count",
+              sparkline: [10, 14, 18, 22, 26],
+              refreshIntervalSec: 60,
+            },
+          },
+        }),
+      ];
+    }
+
+    if (presetKey === "csv") {
+      return [
+        makeWidget(ctx, {
+          parent_frame_id: null,
+          type: "kpi_card",
+          x,
+          y,
+          width: 320,
+          height: 220,
+          z_index: z + 1,
+          content: "CSV Revenue Metric",
+          style: {
+            kpiData: {
+              source: "csv",
+              metricLabel: "Total Q1-Q4 Revenue",
+              value: "72,000",
+              prefix: "$",
+              delta: "+24.2%",
+              deltaPositive: true,
+              accentColor: "#10b981",
+              csvText:
+                "Month,Revenue,Signups\nJan,12400,320\nFeb,15800,410\nMar,19200,530\nApr,24600,680",
+              csvColumn: "Revenue",
+              csvAgg: "sum",
+              sparkline: [12400, 15800, 19200, 24600],
+            },
+          },
+        }),
+      ];
+    }
+
+    return [
+      makeWidget(ctx, {
+        parent_frame_id: null,
+        type: "kpi_card",
+        x,
+        y,
+        width: 320,
+        height: 215,
+        z_index: z + 1,
+        content: "Executive KPI",
+        style: {
+          kpiData: {
+            source: "manual",
+            metricLabel: "Active Weekly Teams",
+            value: "1,480",
+            delta: "+18.4%",
+            deltaPositive: true,
+            accentColor: "#4262ff",
+            sparkline: [840, 920, 1080, 1210, 1340, 1480],
           },
         },
       }),

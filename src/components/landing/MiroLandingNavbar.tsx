@@ -13,68 +13,67 @@ interface NavColumn {
 const MEGA_MENUS: Record<string, NavColumn[]> = {
   Product: [
     {
-      heading: "Featured",
+      heading: "Core Workspace",
       items: [
-        { label: "Intelligent Canvas™", href: "#intelligent-canvas" },
-        { label: "Flows", href: "#use-cases" },
-        { label: "Prototypes & Wireframes", href: "#use-cases" },
-        { label: "Mermaid Diagrams", href: "/board/new?template=flowchart" },
-        { label: "Engage", href: "#impact" },
+        { label: "Memo Intelligent Canvas", href: "#intelligent-canvas" },
+        { label: "AI Visual Flows", href: "#use-cases" },
+        { label: "Prototypes & UI Sandbox", href: "#use-cases" },
+        { label: "Mermaid Diagrams & Focus", href: "/board/new?template=flowchart" },
+        { label: "Live Polls & Word Cloud", href: "#impact" },
       ],
     },
     {
-      heading: "Platform",
+      heading: "Platform & AI",
       items: [
-        { label: "AI Overview", href: "#teamwork-ai" },
-        { label: "AI Workflows", href: "#intelligent-canvas" },
-        { label: "Connectors", href: "#intelligent-canvas" },
-        { label: "MCP Server", href: "#intelligent-canvas" },
-        { label: "Explore AI Playbooks", href: "#get-started" },
-        { label: "Blueprints", href: "#get-started" },
-        { label: "Integrations", href: "#intelligent-canvas" },
-        { label: "Security", href: "#footer" },
+        { label: "Memo Sidekick AI", href: "#teamwork-ai" },
+        { label: "MCP Agent Bridge", href: "#intelligent-canvas" },
+        { label: "Visual DB Designer (SQL/Prisma)", href: "#intelligent-canvas" },
+        { label: "Public Form-to-Board", href: "#get-started" },
+        { label: "Live KPI & API Cards", href: "#intelligent-canvas" },
+        { label: "Visual Diff & Version History", href: "#teamwork-ai" },
+        { label: "Webhooks & GitHub Sync", href: "#intelligent-canvas" },
       ],
     },
     {
-      heading: "Formats",
+      heading: "Canvas Formats",
       items: [
-        { label: "Whiteboard", href: "/board/new" },
-        { label: "Diagrams", href: "/board/new?template=flowchart" },
-        { label: "Kanban", href: "/board/new?template=kanban" },
-        { label: "Timelines", href: "/board/new?template=roadmap" },
-        { label: "TalkTrack", href: "#teamwork-ai" },
-        { label: "Tables", href: "/board/new" },
-        { label: "Docs", href: "/board/new" },
-        { label: "Slides", href: "#intelligent-canvas" },
+        { label: "Infinite Whiteboard", href: "/board/new" },
+        { label: "Flowcharts & ERDs", href: "/board/new?template=flowchart" },
+        { label: "Kanban & Sprint Boards", href: "/board/new?template=kanban" },
+        { label: "Gantt Roadmaps", href: "/board/new?template=roadmap" },
+        { label: "Talktrack & Slide Flows", href: "#teamwork-ai" },
+        { label: "Formula Tables & Charts", href: "/board/new" },
+        { label: "Structured Docs", href: "/board/new" },
+        { label: "Native Mind Maps", href: "/board/new?template=mindmap" },
       ],
     },
   ],
   "Use Cases": [
     {
-      heading: "Featured",
+      heading: "Start Fast",
       items: [
-        { label: "Explore AI Playbooks", href: "#use-cases" },
-        { label: "Explore Templates", href: "/explore" },
+        { label: "Community Explore Hub", href: "/explore" },
+        { label: "Open-Source Templates", href: "#get-started" },
       ],
     },
     {
-      heading: "General",
+      heading: "Collaboration",
       items: [
-        { label: "Diagramming", href: "#use-cases" },
-        { label: "Workshops", href: "#use-cases" },
-        { label: "Brainstorming", href: "/board/new?template=brainstorm" },
-        { label: "Mind Maps", href: "/board/new?template=mindmap" },
-        { label: "Concept Maps", href: "#use-cases" },
-        { label: "Flowcharts", href: "/board/new?template=flowchart" },
+        { label: "Architecture Diagramming", href: "#use-cases" },
+        { label: "Facilitated Workshops", href: "#use-cases" },
+        { label: "Brainstorming & Dot-Voting", href: "/board/new?template=brainstorm" },
+        { label: "Keyboard Mind Mapping", href: "/board/new?template=mindmap" },
+        { label: "Retrospectives", href: "/board/new?template=retro" },
+        { label: "Flowcharts & Process Maps", href: "/board/new?template=flowchart" },
       ],
     },
     {
-      heading: "Specialized",
+      heading: "Product & Engineering",
       items: [
-        { label: "Roadmapping", href: "#use-cases" },
-        { label: "Process Mapping", href: "#use-cases" },
-        { label: "Technical Design & Documentation", href: "#use-cases" },
-        { label: "Prototypes & Wireframes", href: "#use-cases" },
+        { label: "Quarterly Roadmapping", href: "#use-cases" },
+        { label: "Database Schema Design", href: "#intelligent-canvas" },
+        { label: "Technical Specs & PRDs", href: "#use-cases" },
+        { label: "Interactive Prototypes", href: "#use-cases" },
         { label: "Customer Journey Mapping", href: "#use-cases" },
         { label: "Research Synthesis", href: "#use-cases" },
       ],
@@ -82,58 +81,56 @@ const MEGA_MENUS: Record<string, NavColumn[]> = {
   ],
   Solutions: [
     {
-      heading: "By Business Segment",
-      items: [
-        { label: "Enterprise", href: "#impact" },
-        { label: "Small Businesses", href: "#use-cases" },
-        { label: "Startups", href: "#get-started" },
-      ],
-    },
-    {
       heading: "By Team",
       items: [
         { label: "Product Management", href: "#use-cases" },
         { label: "Design & UX", href: "#use-cases" },
-        { label: "Engineering", href: "#intelligent-canvas" },
-        { label: "Product Leadership & Ops", href: "#impact" },
-        { label: "Operations", href: "#use-cases" },
-        { label: "Marketing", href: "#use-cases" },
-        { label: "IT", href: "#intelligent-canvas" },
+        { label: "Software Engineering", href: "#intelligent-canvas" },
+        { label: "Startup Founders", href: "#impact" },
+        { label: "Operations & Strategy", href: "#use-cases" },
       ],
     },
     {
-      heading: "By Strategic Initiative",
+      heading: "AI & MCP Workflows",
       items: [
-        { label: "Product Operating System", href: "#teamwork-ai" },
-        { label: "AI Transformation", href: "#teamwork-ai" },
-        { label: "Ways of Working Transformation", href: "#get-started" },
-        { label: "Cloud & Software Transformation", href: "#intelligent-canvas" },
+        { label: "Antigravity + Memo MCP", href: "#hero" },
+        { label: "Claude & Cursor Integration", href: "#hero" },
+        { label: "BYOK AI Providers", href: "#teamwork-ai" },
+        { label: "Meeting-to-Board Synthesis", href: "#teamwork-ai" },
+      ],
+    },
+    {
+      heading: "Deployment",
+      items: [
+        { label: "Memo Cloud (memoco.online)", href: "/dashboard" },
+        { label: "Self-Hosted Open Source", href: "https://github.com/Virgarakha/memo" },
+        { label: "Offline-First PWA", href: "#get-started" },
       ],
     },
   ],
   Resources: [
     {
-      heading: "Learning",
-      items: [
-        { label: "Customer Stories", href: "#impact" },
-        { label: "Academy", href: "#get-started" },
-        { label: "Webinars", href: "#teamwork-ai" },
-      ],
-    },
-    {
-      heading: "Community & Support",
-      items: [
-        { label: "Help Center", href: "#get-started" },
-        { label: "Events", href: "#get-started" },
-        { label: "Community", href: "#get-started" },
-        { label: "Blog", href: "#get-started" },
-      ],
-    },
-    {
       heading: "Open Source",
       items: [
         { label: "GitHub Repository", href: "https://github.com/Virgarakha/memo" },
-        { label: "Solution Partners", href: "#get-started" },
+        { label: "Report an Issue", href: "https://github.com/Virgarakha/memo/issues" },
+        { label: "Changelog & Commits", href: "https://github.com/Virgarakha/memo/commits" },
+      ],
+    },
+    {
+      heading: "Community",
+      items: [
+        { label: "Explore Community Boards", href: "/explore" },
+        { label: "Starter Templates", href: "#get-started" },
+        { label: "Quickstart Guides", href: "#get-started" },
+      ],
+    },
+    {
+      heading: "Integrations",
+      items: [
+        { label: "MCP Protocol Setup", href: "#intelligent-canvas" },
+        { label: "GitHub README Live SVG", href: "#intelligent-canvas" },
+        { label: "Export Studio (.PPTX / TSX)", href: "#teamwork-ai" },
       ],
     },
   ],
@@ -188,7 +185,7 @@ export default function MiroLandingNavbar({
             </button>
           </div>
 
-          {/* Brand Logo (compact on small mobile so right CTAs never overflow) */}
+          {/* Memo Brand Logo */}
           <Link
             href="/"
             aria-label="Memo home page"
@@ -241,7 +238,7 @@ export default function MiroLandingNavbar({
                 href="#get-started"
                 className="inline-flex items-center rounded-md px-3 py-2 text-[14px] font-medium text-[#191812] hover:bg-[#f4f4f1] transition-colors"
               >
-                Pricing
+                Open Source
               </a>
             </li>
           </ul>
@@ -254,7 +251,7 @@ export default function MiroLandingNavbar({
               rel="noopener noreferrer"
               className="hidden xl:inline-flex items-center justify-center rounded-md px-3 py-2 text-[14px] font-medium text-[#191812] hover:bg-[#f4f4f1] transition-colors"
             >
-              Contact sales
+              GitHub ↗
             </a>
 
             {isLoggedIn ? (
@@ -284,7 +281,7 @@ export default function MiroLandingNavbar({
                   href={primaryCtaHref}
                   className="inline-flex items-center justify-center h-8.5 sm:h-9.5 px-3 sm:px-4 rounded-[9px] sm:rounded-[10px] bg-[#3859ff] hover:bg-[#314cd9] text-white text-[13px] sm:text-[14px] font-medium whitespace-nowrap transition-colors"
                 >
-                  Sign up free
+                  Start free
                 </Link>
               </>
             )}
@@ -418,7 +415,7 @@ export default function MiroLandingNavbar({
                     onClick={() => setMobileOpen(false)}
                     className="flex-1 py-2 px-2 text-[15px] font-semibold text-[#191812]"
                   >
-                    Pricing
+                    Open Source
                   </a>
                   <a
                     href="https://github.com/Virgarakha/memo"
@@ -464,7 +461,7 @@ export default function MiroLandingNavbar({
                       onClick={() => setMobileOpen(false)}
                       className="h-11 rounded-[10px] bg-[#3859ff] text-white font-medium text-[14px] flex items-center justify-center"
                     >
-                      Sign up free
+                      Start free
                     </Link>
                   </>
                 )}

@@ -213,6 +213,70 @@ export type Database = {
           },
         ]
       }
+      board_forms: {
+        Row: {
+          board_id: string
+          created_at: string
+          created_by: string | null
+          description: string
+          fields: NonNullable<Json>
+          id: string
+          is_active: boolean
+          sticky_color: string
+          submissions_count: number
+          target_kind: string
+          target_widget_id: string | null
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          board_id: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          fields?: NonNullable<Json>
+          id?: string
+          is_active?: boolean
+          sticky_color?: string
+          submissions_count?: number
+          target_kind?: string
+          target_widget_id?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Update: {
+          board_id?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          fields?: NonNullable<Json>
+          id?: string
+          is_active?: boolean
+          sticky_color?: string
+          submissions_count?: number
+          target_kind?: string
+          target_widget_id?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "board_forms_board_id_fkey"
+            columns: ["board_id"]
+            isOneToOne: false
+            referencedRelation: "boards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "board_forms_target_widget_id_fkey"
+            columns: ["target_widget_id"]
+            isOneToOne: false
+            referencedRelation: "board_widgets"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       board_members: {
         Row: {
           board_id: string
@@ -1404,12 +1468,31 @@ export type Database = {
     }
     Functions: {
       get_board_session_info: { Args: { p_board_id: string }; Returns: Json }
+      get_public_engage_widget: {
+        Args: { p_board_id: string; p_widget_id: string }
+        Returns: Json
+      }
       increment_template_downloads: {
         Args: { p_template_id: string }
         Returns: undefined
       }
       mcp_execute_action: {
         Args: { p_action: string; p_payload?: Json; p_token_hash: string }
+        Returns: Json
+      }
+      submit_public_board_form: {
+        Args: { p_answers: Json; p_form_id: string; p_submitter_name?: string }
+        Returns: Json
+      }
+      submit_public_engage_response: {
+        Args: {
+          p_board_id: string
+          p_mode: string
+          p_option_id?: string
+          p_rating?: number
+          p_widget_id: string
+          p_word?: string
+        }
         Returns: Json
       }
     }

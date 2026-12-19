@@ -111,6 +111,9 @@ import ExportStudioModal from "@/components/board/ExportStudioModal";
 import SchemaExportModal from "@/components/board/SchemaExportModal";
 import FacilitatorKitModal from "@/components/board/FacilitatorKitModal";
 import BoardAuditLogDrawer from "@/components/board/BoardAuditLogDrawer";
+import FormBuilderModal from "@/components/board/FormBuilderModal";
+import { buildPressureStrokeSvgPath } from "@/lib/pressure-pen";
+import type { DiffStatus } from "@/lib/board-diff";
 import { BOARD_THEME_LIST, resolveBoardTheme } from "@/lib/board-themes";
 import {
   computeSelectionMath,
@@ -135,6 +138,10 @@ import {
 import {
   appendMindMapBranch,
   buildInitialMindMapWidgets,
+  expandMindMapNodeWithIdeas,
+  getCollapsedMindMapInfo,
+  relayoutMindMapTree,
+  toggleMindMapNodeCollapse,
 } from "@/lib/mindmap";
 import {
   exportBoardOrFramesToPdf,
@@ -158,6 +165,7 @@ import {
 import {
   executeSingleFlowStep,
   resolveDownstreamFlowChain,
+  spawnChainedFlowStep,
 } from "@/lib/flow-dag-runner";
 import {
   buildConnectorSvgPath,
@@ -434,6 +442,7 @@ type DragInteraction =
       originX: number;
       originY: number;
       points: Array<[number, number]>;
+      pressures: number[];
       snapshotBefore: CanvasWidget[];
     }
   | {
@@ -607,6 +616,11 @@ export default function CanvasWorkspace({
     [widgets, resolvedActivePageId]
   );
 
+  const collapsedMindMapInfo = useMemo(
+    () => getCollapsedMindMapInfo(pageWidgets),
+    [pageWidgets]
+  );
+
   const widgetCountByPage = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const pg of boardPages) counts[pg.id] = 0;
@@ -769,6 +783,20 @@ export default function CanvasWorkspace({
     Record<string, Record<string, number>>
   >({});
   const [showVersionHistoryModal, setShowVersionHistoryModal] = useState(false);
+  const [showFormBuilderModal, setShowFormBuilderModal] = useState(false);
+  const [diffHighlights, setDiffHighlights] = useState<{
+    label: string;
+    map: Record<string, DiffStatus>;
+  } | null>(null);
+  const [expandingMindMapId, setExpandingMindMapId] = useState<string | null>(
+    null
+  );
+  const [manualSyncingOutbox, setManualSyncingOutbox] = useState(false);
+  const touchLongPressRef = useRef<{
+    timerId: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const [showFlowArrows, setShowFlowArrows] = useState(true);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showFindReplace, setShowFindReplace] = useState(false);
@@ -2781,6 +2809,221 @@ export default function CanvasWorkspace({
     ]
   );
 
+  const handleToggleMindMapCollapse = useCallback(
+    async (nodeId: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const res = toggleMindMapNodeCollapse(before, nodeId);
+      if (!res) return;
+      setWidgets(res.nextWidgets);
+      pushHistory(
+        res.isCollapsed ? "Collapse Mind Map Branch" : "Expand Mind Map Branch",
+        before,
+        res.nextWidgets
+      );
+      broadcastWidgetsUpsert(res.changedWidgets, true);
+      await persistWidgetsUpsert(res.changedWidgets);
+    },
+    [broadcastWidgetsUpsert, canEdit, persistWidgetsUpsert, pushHistory]
+  );
+
+  const handleRelayoutMindMap = useCallback(
+    async (sourceWidget: CanvasWidget) => {
+      if (!canEdit || !sourceWidget.style.mindMapNode) return;
+      const before = widgetsRef.current;
+      const relaid = relayoutMindMapTree(
+        before,
+        sourceWidget.style.mindMapNode.rootId
+      );
+      const beforeMap = new Map(before.map((w) => [w.id, w]));
+      const changed = relaid.filter((w) => {
+        const prev = beforeMap.get(w.id);
+        return !prev || prev.x !== w.x || prev.y !== w.y;
+      });
+      if (changed.length === 0) return;
+      setWidgets(relaid);
+      pushHistory("Re-balance Mind Map Tree", before, relaid);
+      broadcastWidgetsUpsert(changed, true);
+      await persistWidgetsUpsert(changed);
+      showClipboardFeedback("Mind Map layout balanced ✓");
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleExpandMindMapWithAi = useCallback(
+    async (sourceWidget: CanvasWidget) => {
+      if (!canEdit || !sourceWidget.style.mindMapNode || expandingMindMapId) {
+        return;
+      }
+      setExpandingMindMapId(sourceWidget.id);
+      try {
+        const before = widgetsRef.current;
+        const latest =
+          before.find((w) => w.id === sourceWidget.id) ?? sourceWidget;
+        const rootNode = before.find(
+          (w) => w.id === latest.style.mindMapNode?.rootId
+        );
+        const existingChildren = before
+          .filter((w) => w.style.mindMapNode?.parentId === latest.id)
+          .map((w) => w.content);
+
+        const res = await fetch("/api/ai/mindmap-expand", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: latest.content || "Topic",
+            rootTopic: rootNode?.content || "",
+            existingChildren,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ideas?: string[];
+        };
+        const ideas =
+          Array.isArray(json.ideas) && json.ideas.length > 0
+            ? json.ideas
+            : ["Key Drivers", "Challenges", "Quick Wins", "Next Steps"];
+
+        const freshBefore = widgetsRef.current;
+        const freshSource =
+          freshBefore.find((w) => w.id === sourceWidget.id) ?? latest;
+        const expanded = expandMindMapNodeWithIdeas(
+          freshBefore,
+          freshSource,
+          ideas,
+          board.id,
+          persona.userId,
+          persona.name
+        );
+        if (!expanded) return;
+
+        setWidgets(expanded.nextWidgets);
+        pushHistory("AI Expand Mind Map Branch", freshBefore, expanded.nextWidgets);
+        broadcastWidgetsUpsert(expanded.changedWidgets, true);
+        await persistWidgetsUpsert(expanded.changedWidgets);
+        showClipboardFeedback(
+          `AI expanded ${expanded.createdIds.length} child branches ✓`
+        );
+      } finally {
+        setExpandingMindMapId(null);
+      }
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      expandingMindMapId,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleChainFlowStep = useCallback(
+    async (sourceFlow: CanvasWidget) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const res = spawnChainedFlowStep(sourceFlow, before, {
+        boardId: board.id,
+        userId: persona.userId,
+        authorName: persona.name,
+      });
+      setWidgets(res.nextWidgets);
+      setSelectedIds([res.nextFlow.id]);
+      pushHistory("Chain AI Flow Step", before, res.nextWidgets);
+      broadcastWidgetsUpsert([res.nextFlow, res.connector], true);
+      await persistWidgetsUpsert([res.nextFlow, res.connector]);
+      showClipboardFeedback("Chained downstream AI Flow step ✓");
+    },
+    [
+      board.id,
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      persona.name,
+      persona.userId,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleJumpToWidget = useCallback((widgetId: string) => {
+    const target = widgetsRef.current.find((w) => w.id === widgetId);
+    if (!target) return;
+    const zoom = Math.max(0.75, Math.min(1.15, cameraRef.current.zoom));
+    const el = viewportRef.current;
+    const vw = el?.clientWidth || 1200;
+    const vh = el?.clientHeight || 720;
+    const nextCam = {
+      x: Math.round(vw / 2 - (target.x + target.width / 2) * zoom),
+      y: Math.round(vh / 2 - (target.y + target.height / 2) * zoom),
+      zoom,
+    };
+    cameraRef.current = nextCam;
+    setCamera(nextCam);
+    setSelectedIds([target.id]);
+  }, []);
+
+  const handleCherryPickVersionWidget = useCallback(
+    async (pickedWidget: CanvasWidget, label: string) => {
+      if (!canEdit) return;
+      const before = widgetsRef.current;
+      const exists = before.some((w) => w.id === pickedWidget.id);
+      const after = exists
+        ? before.map((w) => (w.id === pickedWidget.id ? pickedWidget : w))
+        : [...before, pickedWidget];
+      setWidgets(after);
+      setSelectedIds([pickedWidget.id]);
+      pushHistory(`Cherry-pick ${label}`, before, after);
+      broadcastWidgetsUpsert([pickedWidget], true);
+      await persistWidgetsUpsert([pickedWidget]);
+      showClipboardFeedback(`Restored "${label}" ✓`);
+    },
+    [
+      broadcastWidgetsUpsert,
+      canEdit,
+      persistWidgetsUpsert,
+      pushHistory,
+      showClipboardFeedback,
+    ]
+  );
+
+  const handleManualFlushOutbox = useCallback(async () => {
+    if (!canEdit || manualSyncingOutbox) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      showClipboardFeedback("Still offline — changes remain safely queued locally.");
+      return;
+    }
+    setManualSyncingOutbox(true);
+    setSyncStatus("saving");
+    const res = await flushBoardOutboxToSupabase(supabase, board.id);
+    setPendingOutboxCount(res.remaining);
+    setManualSyncingOutbox(false);
+    if (res.remaining === 0) {
+      setSyncStatus("synced");
+      broadcastWidgetsUpsert(widgetsRef.current, true);
+      showClipboardFeedback("All queued offline changes synced ✓");
+    } else {
+      setSyncStatus("offline");
+      showClipboardFeedback(`${res.remaining} changes still pending sync.`);
+    }
+  }, [
+    board.id,
+    broadcastWidgetsUpsert,
+    canEdit,
+    manualSyncingOutbox,
+    showClipboardFeedback,
+    supabase,
+  ]);
+
   const handleInsertEmbed = useCallback(
     async (
       parsed: ParsedRichEmbed,
@@ -4631,6 +4874,7 @@ export default function CanvasWorkspace({
     map: Map<string, CanvasWidget>
   ): boolean {
     if (w.style.hidden) return true;
+    if (collapsedMindMapInfo.hiddenWidgetIds.has(w.id)) return true;
     if (w.parent_frame_id) {
       const parent = map.get(w.parent_frame_id);
       if (parent?.style.hidden) return true;
@@ -4665,6 +4909,13 @@ export default function CanvasWorkspace({
     return null;
   }
 
+  function cancelTouchLongPress() {
+    if (touchLongPressRef.current) {
+      window.clearTimeout(touchLongPressRef.current.timerId);
+      touchLongPressRef.current = null;
+    }
+  }
+
   function handleViewportTouchCaptureDown(
     e: React.PointerEvent<HTMLDivElement>
   ) {
@@ -4682,7 +4933,63 @@ export default function CanvasWorkspace({
       x: e.clientX,
       y: e.clientY,
     });
+    if (activeTouchPointersRef.current.size === 1 && !editingWidgetId) {
+      cancelTouchLongPress();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const timerId = window.setTimeout(() => {
+        touchLongPressRef.current = null;
+        if (
+          activeTouchPointersRef.current.size !== 1 ||
+          pinchGestureRef.current
+        ) {
+          return;
+        }
+        const activeRect = viewportRectRef.current;
+        const world = screenToWorld(
+          startX,
+          startY,
+          activeRect.left,
+          activeRect.top,
+          cameraRef.current
+        );
+        const wx = Math.round(world.x);
+        const wy = Math.round(world.y);
+        lastPointerWorldRef.current = { x: wx, y: wy };
+        const hit = findHitWidgetAtPoint(world.x, world.y);
+        interactionRef.current = null;
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          try {
+            navigator.vibrate(14);
+          } catch {
+            // Ignore vibration permission errors
+          }
+        }
+        if (hit) {
+          if (!selectedIds.includes(hit.id)) {
+            setSelectedIds([hit.id]);
+          }
+          setContextMenu({
+            screenX: startX,
+            screenY: startY,
+            worldX: wx,
+            worldY: wy,
+            targetWidgetId: hit.id,
+          });
+        } else {
+          setContextMenu({
+            screenX: startX,
+            screenY: startY,
+            worldX: wx,
+            worldY: wy,
+            targetWidgetId: null,
+          });
+        }
+      }, 520);
+      touchLongPressRef.current = { timerId, startX, startY };
+    }
     if (activeTouchPointersRef.current.size === 2) {
+      cancelTouchLongPress();
       e.stopPropagation();
       interactionRef.current = null;
       setLassoRect(null);
@@ -4711,6 +5018,7 @@ export default function CanvasWorkspace({
     e: React.PointerEvent<HTMLDivElement>
   ) {
     if (e.pointerType !== "touch") return;
+    cancelTouchLongPress();
     if (!pinchGestureRef.current) {
       activeTouchPointersRef.current.delete(e.pointerId);
     }
@@ -5058,11 +5366,15 @@ export default function CanvasWorkspace({
       return;
     }
 
-    // Freehand Pen Tool
+    // Freehand Pen Tool (supports Apple Pencil / Stylus pressure + velocity calligraphy)
     if (activeTool === "pen") {
       const wId = generateUuid();
       const originX = Math.round(world.x);
       const originY = Math.round(world.y);
+      const initialPressure =
+        e.pointerType === "pen" && e.pressure > 0
+          ? Math.max(0.15, Math.min(1, e.pressure))
+          : 0.65;
       const newPen: CanvasWidget = {
         id: wId,
         board_id: board.id,
@@ -5080,8 +5392,10 @@ export default function CanvasWorkspace({
         content: "",
         style: {
           stroke: penColor,
-          strokeWidth: 3,
+          strokeWidth: 3.5,
           points: [[0, 0]],
+          penPressures: [initialPressure],
+          penVariableWidth: true,
         },
         is_locked: false,
         created_by: persona.userId,
@@ -5094,6 +5408,7 @@ export default function CanvasWorkspace({
         originX,
         originY,
         points: [[0, 0]],
+        pressures: [initialPressure],
         snapshotBefore: before,
       };
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -5356,6 +5671,15 @@ export default function CanvasWorkspace({
       e.pointerType === "touch" &&
       activeTouchPointersRef.current.has(e.pointerId)
     ) {
+      if (
+        touchLongPressRef.current &&
+        Math.hypot(
+          e.clientX - touchLongPressRef.current.startX,
+          e.clientY - touchLongPressRef.current.startY
+        ) > 10
+      ) {
+        cancelTouchLongPress();
+      }
       activeTouchPointersRef.current.set(e.pointerId, {
         x: e.clientX,
         y: e.clientY,
@@ -5618,8 +5942,14 @@ export default function CanvasWorkspace({
       const relX = Math.round((world.x - inter.originX) * 10) / 10;
       const relY = Math.round((world.y - inter.originY) * 10) / 10;
       const last = inter.points[inter.points.length - 1];
-      if (!last || Math.hypot(relX - last[0], relY - last[1]) >= 2.5) {
+      const segDist = last ? Math.hypot(relX - last[0], relY - last[1]) : 99;
+      if (!last || segDist >= 2.5) {
         inter.points.push([relX, relY]);
+        const ptPressure =
+          e.pointerType === "pen" && e.pressure > 0
+            ? Math.max(0.15, Math.min(1, e.pressure))
+            : Math.max(0.32, Math.min(1, 0.92 - segDist * 0.011));
+        inter.pressures.push(Math.round(ptPressure * 100) / 100);
         let maxAbsX = 8;
         let maxAbsY = 8;
         for (const pt of inter.points) {
@@ -5633,7 +5963,12 @@ export default function CanvasWorkspace({
             ...w,
             width: maxAbsX,
             height: maxAbsY,
-            style: { ...w.style, points: [...inter.points] },
+            style: {
+              ...w.style,
+              points: [...inter.points],
+              penPressures: [...inter.pressures],
+              penVariableWidth: true,
+            },
           };
           return drawn;
         });
@@ -11233,6 +11568,7 @@ export default function CanvasWorkspace({
             onOpenSchemaExport={() => setShowSchemaExport(true)}
             onOpenFacilitatorKit={() => setShowFacilitatorKit(true)}
             onOpenAuditLog={() => setShowAuditLogDrawer(true)}
+            onOpenFormBuilder={() => setShowFormBuilderModal(true)}
             onClose={() => setShowFormatsMenu(false)}
           />
         )}
@@ -11677,7 +12013,7 @@ export default function CanvasWorkspace({
                 </div>
               )}
 
-              {/* 4. Mind Map Icon-Only Quick Branching */}
+              {/* 4. Mind Map Keyboard-First Branching, AI Expand, Collapse & Re-layout */}
               {Boolean(primarySelected.style.mindMapNode) &&
                 !primarySelected.is_locked && (
                   <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
@@ -11703,6 +12039,50 @@ export default function CanvasWorkspace({
                         <Plus className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={expandingMindMapId === primarySelected.id}
+                      onClick={() =>
+                        void handleExpandMindMapWithAi(primarySelected)
+                      }
+                      title="Expand Branch with AI (adds 4 smart sub-ideas)"
+                      className="h-7 px-2 rounded-[7px] bg-violet-50 hover:bg-violet-100 text-violet-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      {expandingMindMapId === primarySelected.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span className="hidden sm:inline">AI Expand</span>
+                    </button>
+                    {(collapsedMindMapInfo.descendantCountByNodeId.get(
+                      primarySelected.id
+                    ) ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleToggleMindMapCollapse(primarySelected.id)
+                        }
+                        title={
+                          primarySelected.style.mindMapNode?.collapsed
+                            ? "Expand hidden branch"
+                            : "Collapse branch"
+                        }
+                        className="h-7 px-2 rounded-[7px] hover:bg-[#f2f2f3] text-slate-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        {primarySelected.style.mindMapNode?.collapsed
+                          ? `+${collapsedMindMapInfo.descendantCountByNodeId.get(primarySelected.id)}`
+                          : "Fold"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleRelayoutMindMap(primarySelected)}
+                      title="Auto-balance Mind Map Tree"
+                      className="w-7 h-7 rounded-[7px] hover:bg-[#f2f2f3] text-slate-600 flex items-center justify-center cursor-pointer"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
 
@@ -13412,6 +13792,51 @@ export default function CanvasWorkspace({
                     </div>
                   </div>
 
+                  {/* Mind Map Collapse/Expand (+/-) Pill Badge */}
+                  {Boolean(w.style.mindMapNode) &&
+                    (collapsedMindMapInfo.descendantCountByNodeId.get(w.id) ?? 0) >
+                      0 && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleMindMapCollapse(w.id);
+                        }}
+                        title={
+                          w.style.mindMapNode?.collapsed
+                            ? "Expand hidden child branches"
+                            : "Collapse child branches"
+                        }
+                        className={`absolute top-1/2 -translate-y-1/2 z-30 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-bold shadow-sm border flex items-center justify-center transition cursor-pointer ${
+                          w.style.mindMapNode?.direction === "left"
+                            ? "-left-3"
+                            : "-right-3"
+                        } ${
+                          w.style.mindMapNode?.collapsed
+                            ? "bg-[#4262ff] text-white border-[#4262ff]"
+                            : "bg-white text-slate-600 border-slate-300 opacity-85 hover:opacity-100 hover:border-[#4262ff] hover:text-[#4262ff]"
+                        }`}
+                      >
+                        {w.style.mindMapNode?.collapsed
+                          ? `+${collapsedMindMapInfo.descendantCountByNodeId.get(w.id)}`
+                          : "−"}
+                      </button>
+                    )}
+
+                  {/* Visual Diff Highlight Pill (when comparing snapshots) */}
+                  {diffHighlights?.map[w.id] && (
+                    <span
+                      className={`absolute -top-2.5 left-2 z-30 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider text-white shadow-xs pointer-events-none ${
+                        diffHighlights.map[w.id] === "added"
+                          ? "bg-emerald-600"
+                          : "bg-amber-500"
+                      }`}
+                    >
+                      {diffHighlights.map[w.id]}
+                    </span>
+                  )}
+
                   {activeTool === "connector" && <AnchorDots widget={w} />}
                   {isSelected && canEdit && !w.is_locked && (
                     <ResizeHandle
@@ -13623,6 +14048,51 @@ export default function CanvasWorkspace({
                     )}
                   </div>
 
+                  {/* Mind Map Collapse/Expand (+/-) Pill Badge */}
+                  {Boolean(w.style.mindMapNode) &&
+                    (collapsedMindMapInfo.descendantCountByNodeId.get(w.id) ?? 0) >
+                      0 && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleMindMapCollapse(w.id);
+                        }}
+                        title={
+                          w.style.mindMapNode?.collapsed
+                            ? "Expand hidden child branches"
+                            : "Collapse child branches"
+                        }
+                        className={`absolute top-1/2 -translate-y-1/2 z-30 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-bold shadow-sm border flex items-center justify-center transition cursor-pointer ${
+                          w.style.mindMapNode?.direction === "left"
+                            ? "-left-3"
+                            : "-right-3"
+                        } ${
+                          w.style.mindMapNode?.collapsed
+                            ? "bg-[#4262ff] text-white border-[#4262ff]"
+                            : "bg-white text-slate-600 border-slate-300 opacity-85 hover:opacity-100 hover:border-[#4262ff] hover:text-[#4262ff]"
+                        }`}
+                      >
+                        {w.style.mindMapNode?.collapsed
+                          ? `+${collapsedMindMapInfo.descendantCountByNodeId.get(w.id)}`
+                          : "−"}
+                      </button>
+                    )}
+
+                  {/* Visual Diff Highlight Pill (when comparing snapshots) */}
+                  {diffHighlights?.map[w.id] && (
+                    <span
+                      className={`absolute -top-2.5 left-2 z-30 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider text-white shadow-xs pointer-events-none ${
+                        diffHighlights.map[w.id] === "added"
+                          ? "bg-emerald-600"
+                          : "bg-amber-500"
+                      }`}
+                    >
+                      {diffHighlights.map[w.id]}
+                    </span>
+                  )}
+
                   {activeTool === "connector" && <AnchorDots widget={w} />}
                   {isSelected && canEdit && !w.is_locked && (
                     <ResizeHandle
@@ -13817,6 +14287,51 @@ export default function CanvasWorkspace({
                     )}
                   </div>
 
+                  {/* Mind Map Collapse/Expand (+/-) Pill Badge */}
+                  {Boolean(w.style.mindMapNode) &&
+                    (collapsedMindMapInfo.descendantCountByNodeId.get(w.id) ?? 0) >
+                      0 && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleMindMapCollapse(w.id);
+                        }}
+                        title={
+                          w.style.mindMapNode?.collapsed
+                            ? "Expand hidden child branches"
+                            : "Collapse child branches"
+                        }
+                        className={`absolute top-1/2 -translate-y-1/2 z-30 h-5 min-w-5 px-1.5 rounded-full text-[10px] font-bold shadow-sm border flex items-center justify-center transition cursor-pointer ${
+                          w.style.mindMapNode?.direction === "left"
+                            ? "-left-3"
+                            : "-right-3"
+                        } ${
+                          w.style.mindMapNode?.collapsed
+                            ? "bg-[#4262ff] text-white border-[#4262ff]"
+                            : "bg-white text-slate-600 border-slate-300 opacity-85 hover:opacity-100 hover:border-[#4262ff] hover:text-[#4262ff]"
+                        }`}
+                      >
+                        {w.style.mindMapNode?.collapsed
+                          ? `+${collapsedMindMapInfo.descendantCountByNodeId.get(w.id)}`
+                          : "−"}
+                      </button>
+                    )}
+
+                  {/* Visual Diff Highlight Pill (when comparing snapshots) */}
+                  {diffHighlights?.map[w.id] && (
+                    <span
+                      className={`absolute -top-2.5 left-2 z-30 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider text-white shadow-xs pointer-events-none ${
+                        diffHighlights.map[w.id] === "added"
+                          ? "bg-emerald-600"
+                          : "bg-amber-500"
+                      }`}
+                    >
+                      {diffHighlights.map[w.id]}
+                    </span>
+                  )}
+
                   {activeTool === "connector" && <AnchorDots widget={w} />}
                   {isSelected && canEdit && !w.is_locked && (
                     <ResizeHandle
@@ -13895,6 +14410,8 @@ export default function CanvasWorkspace({
                   onRunFlowNode={(fw, runPipeline) =>
                     void handleRunFlowNode(fw, runPipeline ?? true)
                   }
+                  onChainFlowStep={(fw) => void handleChainFlowStep(fw)}
+                  onJumpToWidget={handleJumpToWidget}
                   onTogglePlayTalktrack={handleTogglePlayTalktrack}
                   onCreateLinkedChart={(tw) =>
                     void handleCreateLinkedChartFromTable(tw)
@@ -14166,8 +14683,15 @@ export default function CanvasWorkspace({
                 const absPoints: Array<[number, number]> = w.style.points.map(
                   ([px, py]) => [w.x + px, w.y + py]
                 );
-                const d =
-                  w.style.penSmooth === false
+                const useVariablePressure =
+                  w.style.penVariableWidth === true && absPoints.length >= 2;
+                const d = useVariablePressure
+                  ? buildPressureStrokeSvgPath(
+                      absPoints,
+                      w.style.penPressures,
+                      w.style.strokeWidth || 3.5
+                    )
+                  : w.style.penSmooth === false
                     ? absPoints
                         .map(
                           (pt, idx) =>
@@ -14175,6 +14699,9 @@ export default function CanvasWorkspace({
                         )
                         .join(" ")
                     : buildSmoothSvgPath(absPoints);
+                const strokeCol = isSelected
+                  ? "#4f46e5"
+                  : w.style.stroke || "#0f172a";
                 return (
                   <g
                     key={w.id}
@@ -14183,23 +14710,30 @@ export default function CanvasWorkspace({
                   >
                     <path
                       d={d}
-                      fill="none"
+                      fill={useVariablePressure ? "transparent" : "none"}
                       stroke="transparent"
                       strokeWidth={14}
                       onPointerDown={(e) => handleWidgetPointerDown(e, w)}
                       onContextMenu={(e) => handleOpenContextMenu(e, w)}
                     />
-                    <path
-                      d={d}
-                      fill="none"
-                      stroke={
-                        isSelected ? "#4f46e5" : w.style.stroke || "#0f172a"
-                      }
-                      strokeWidth={w.style.strokeWidth || 3}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="pointer-events-none"
-                    />
+                    {useVariablePressure ? (
+                      <path
+                        d={d}
+                        fill={strokeCol}
+                        stroke="none"
+                        className="pointer-events-none"
+                      />
+                    ) : (
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke={strokeCol}
+                        strokeWidth={w.style.strokeWidth || 3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="pointer-events-none"
+                      />
+                    )}
                   </g>
                 );
               }
@@ -15686,7 +16220,7 @@ export default function CanvasWorkspace({
         )}
       </AnimatePresence>
 
-      {/* Board Version History & Snapshot Restore Modal */}
+      {/* Board Version History, Visual Diff & Cherry-Pick Modal */}
       <AnimatePresence>
         {showVersionHistoryModal && (
           <VersionHistoryModal
@@ -15697,8 +16231,82 @@ export default function CanvasWorkspace({
             canEdit={canEdit}
             isOwnerOrAdmin={isOwnerOrAdmin}
             onRestoreSnapshot={handleRestoreVersionSnapshot}
+            onCherryPickWidget={handleCherryPickVersionWidget}
+            onHighlightDiffOnCanvas={(map, label) =>
+              setDiffHighlights({ label, map })
+            }
             onClose={() => setShowVersionHistoryModal(false)}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Public Form-to-Board Collector Builder Modal */}
+      <AnimatePresence>
+        {showFormBuilderModal && (
+          <FormBuilderModal
+            boardId={board.id}
+            boardTitle={board.title}
+            userId={persona.userId}
+            canEdit={canEdit}
+            widgets={widgets}
+            onClose={() => setShowFormBuilderModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Visual Diff Active Canvas Banner */}
+      <AnimatePresence>
+        {diffHighlights && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-full bg-[#1c1c1e] text-white text-xs font-medium shadow-lg flex items-center gap-2.5 max-w-[92vw]"
+          >
+            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+            <span className="truncate">
+              Visual Diff vs &ldquo;{diffHighlights.label}&rdquo;
+            </span>
+            <button
+              type="button"
+              onClick={() => setDiffHighlights(null)}
+              className="px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold cursor-pointer shrink-0"
+            >
+              Clear
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile & Desktop Offline Queue / Sync Status Floating Pill */}
+      <AnimatePresence>
+        {canEdit && (syncStatus === "offline" || pendingOutboxCount > 0) && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            className="fixed bottom-16 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-full bg-[#1c1c1e] text-white text-xs font-medium shadow-xl border border-white/10 flex items-center gap-2.5 max-w-[92vw]"
+          >
+            <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">
+              {syncStatus === "offline"
+                ? pendingOutboxCount > 0
+                  ? `Offline · ${pendingOutboxCount} changes saved locally`
+                  : "Offline mode · Edits saved locally"
+                : `${pendingOutboxCount} queued changes pending sync`}
+            </span>
+            <button
+              type="button"
+              disabled={manualSyncingOutbox}
+              onClick={() => void handleManualFlushOutbox()}
+              className="px-2.5 py-0.5 rounded-full bg-[#4262ff] hover:bg-[#3353ef] disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              {manualSyncingOutbox && (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              )}
+              <span>Sync Now</span>
+            </button>
+          </motion.div>
         )}
       </AnimatePresence>
 

@@ -174,6 +174,23 @@ function extractLinesFromWidget(
     return lines;
   }
 
+  if (w.type === "kpi_card" && w.style.kpiData) {
+    const k = w.style.kpiData;
+    lines.push(
+      `KPI ${k.metricLabel}: ${k.prefix ?? ""}${k.value}${k.suffix ?? ""} (${k.delta ?? "stable"})`
+    );
+    return lines;
+  }
+
+  if (w.type === "engage" && w.style.engageData) {
+    const e = w.style.engageData;
+    lines.push(`Poll: ${e.question}`);
+    for (const o of e.options.slice(0, 6)) {
+      lines.push(`- ${o.label}: ${o.votes} votes`);
+    }
+    return lines;
+  }
+
   return lines;
 }
 
@@ -506,6 +523,78 @@ function buildArtifactPayload(
     };
   }
 
+  if (targetFormat === "sticky") {
+    const aiTitle =
+      typeof aiData?.title === "string" && aiData.title.trim()
+        ? aiData.title.trim()
+        : flowWidget.content || "Flow Synthesis";
+    const summaryText =
+      typeof aiData?.summary === "string" && aiData.summary.trim()
+        ? `${aiTitle}\n\n${aiData.summary.trim()}`
+        : `${aiTitle}\n\n${upstreamLines
+            .slice(0, 5)
+            .map((l) => `• ${l}`)
+            .join("\n")}`;
+
+    return {
+      title: summaryText,
+      width: 260,
+      height: 240,
+      style: {
+        fill: "#fff394",
+        textColor: "#1c1c1e",
+        fontSize: 13,
+      },
+    };
+  }
+
+  if (targetFormat === "kpi_card") {
+    const aiTitle =
+      typeof aiData?.title === "string" && aiData.title.trim()
+        ? aiData.title.trim()
+        : "Flow KPI Summary";
+    const metricLabel =
+      typeof aiData?.metricLabel === "string" && aiData.metricLabel.trim()
+        ? aiData.metricLabel.trim()
+        : "Synthesized Items";
+    const value =
+      typeof aiData?.value === "string" || typeof aiData?.value === "number"
+        ? String(aiData.value)
+        : String(Math.max(1, upstreamLines.length));
+    const sparkline = Array.isArray(aiData?.sparkline)
+      ? aiData.sparkline
+          .map((n) => Number(n))
+          .filter((n) => Number.isFinite(n))
+          .slice(0, 12)
+      : [12, 18, 22, 27, 31, Math.max(12, upstreamLines.length * 6)];
+
+    return {
+      title: aiTitle,
+      width: 310,
+      height: 215,
+      style: {
+        kpiData: {
+          source: "manual",
+          metricLabel,
+          value,
+          prefix: typeof aiData?.prefix === "string" ? aiData.prefix : "",
+          suffix: typeof aiData?.suffix === "string" ? aiData.suffix : "",
+          delta:
+            typeof aiData?.delta === "string" && aiData.delta.trim()
+              ? aiData.delta.trim()
+              : "+12%",
+          deltaPositive:
+            typeof aiData?.deltaPositive === "boolean"
+              ? aiData.deltaPositive
+              : true,
+          accentColor: "#4262ff",
+          sparkline,
+          lastSyncedAt: new Date().toISOString(),
+        },
+      },
+    };
+  }
+
   // Default: Table
   const aiTitle =
     typeof aiData?.title === "string" && aiData.title.trim()
@@ -708,5 +797,112 @@ export async function executeSingleFlowStep(
     nextWidgets,
     upsertedWidgets,
     outputWidget,
+  };
+}
+
+export function getFlowConnectionStats(
+  flowWidget: CanvasWidget,
+  allWidgets: CanvasWidget[]
+): {
+  upstreamCount: number;
+  downstreamFlowCount: number;
+  outputWidgetId: string | null;
+} {
+  const upstreamCount = allWidgets.filter(
+    (w) =>
+      w.type === "connector" &&
+      w.style.toId === flowWidget.id &&
+      Boolean(w.style.fromId)
+  ).length;
+
+  const chain = resolveDownstreamFlowChain(flowWidget.id, allWidgets);
+  const downstreamFlowCount = Math.max(0, chain.length - 1);
+  const out = findFlowOutputArtifact(flowWidget, allWidgets);
+
+  return {
+    upstreamCount,
+    downstreamFlowCount,
+    outputWidgetId: out?.id ?? null,
+  };
+}
+
+/**
+ * Spawns a chained downstream AI Flow node directly to the right of `sourceFlow`
+ * connected via an animated purple pipeline edge.
+ */
+export function spawnChainedFlowStep(
+  sourceFlow: CanvasWidget,
+  allWidgets: CanvasWidget[],
+  ctx: FlowExecutionContext
+): {
+  nextFlow: CanvasWidget;
+  connector: CanvasWidget;
+  nextWidgets: CanvasWidget[];
+} {
+  const maxZ = allWidgets.reduce((m, w) => Math.max(m, w.z_index), 0);
+  const nextFlowId = generateUuid();
+  const prevFmt = sourceFlow.style.flowData?.targetFormat ?? "table";
+  const nextFmt: FlowTargetFormat =
+    prevFmt === "table"
+      ? "doc"
+      : prevFmt === "doc"
+        ? "kanban"
+        : prevFmt === "kanban"
+          ? "diagram"
+          : "kpi_card";
+
+  const nextFlow: CanvasWidget = {
+    id: nextFlowId,
+    board_id: ctx.boardId,
+    parent_frame_id: sourceFlow.parent_frame_id,
+    type: "flow",
+    x: Math.round(sourceFlow.x + sourceFlow.width + 90),
+    y: Math.round(sourceFlow.y),
+    width: 310,
+    height: 235,
+    rotation: 0,
+    z_index: maxZ + 1,
+    content: `Step · ${nextFmt.toUpperCase()}`,
+    style: {
+      flowData: {
+        targetFormat: nextFmt,
+        prompt: `Transform upstream ${prevFmt} output into an actionable ${nextFmt}`,
+        status: "idle",
+      },
+    },
+    is_locked: false,
+    created_by: ctx.userId,
+    author_name: ctx.authorName,
+  };
+
+  const connector: CanvasWidget = {
+    id: generateUuid(),
+    board_id: ctx.boardId,
+    parent_frame_id: sourceFlow.parent_frame_id,
+    type: "connector",
+    x: Math.round(sourceFlow.x + sourceFlow.width),
+    y: Math.round(sourceFlow.y + sourceFlow.height / 2),
+    width: 90,
+    height: 20,
+    rotation: 0,
+    z_index: maxZ + 2,
+    content: "Next Step",
+    style: {
+      fromId: sourceFlow.id,
+      toId: nextFlowId,
+      stroke: "#7c3aed",
+      strokeWidth: 2.5,
+      routing: "curved",
+      endArrow: true,
+    },
+    is_locked: false,
+    created_by: ctx.userId,
+    author_name: ctx.authorName,
+  };
+
+  return {
+    nextFlow,
+    connector,
+    nextWidgets: [...allWidgets, nextFlow, connector],
   };
 }

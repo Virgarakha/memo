@@ -74,7 +74,25 @@ function buildSchemaPrompt(
   "title": "Diagram title",
   "mermaid": "flowchart TD\\n  n1([\\"Start\\"]) --> n2[\\"Step\\"]\\n  ..."
 } (6 to 9 clean flowchart TD nodes with short labels)`
-            : `Return ONLY valid JSON:
+            : targetFormat === "sticky"
+              ? `Return ONLY valid JSON:
+{
+  "title": "Short headline",
+  "summary": "Concise 3-5 bullet executive synthesis separated by newlines"
+}`
+              : targetFormat === "kpi_card"
+                ? `Return ONLY valid JSON:
+{
+  "title": "KPI Card title",
+  "metricLabel": "Short KPI metric name",
+  "value": "42",
+  "prefix": "",
+  "suffix": "%",
+  "delta": "+14%",
+  "deltaPositive": true,
+  "sparkline": [18, 24, 29, 34, 38, 42]
+}`
+                : `Return ONLY valid JSON:
 {
   "title": "Prototype title",
   "appName": "Short app name",

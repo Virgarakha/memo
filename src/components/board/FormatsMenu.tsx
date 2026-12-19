@@ -4,10 +4,12 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { FormatCategoryKey } from "@/lib/miro-formats";
 import {
+  Activity,
   BarChart3,
   Blocks,
   CalendarRange,
   ChevronRight,
+  ClipboardList,
   Code2,
   Columns3,
   Cpu,
@@ -176,9 +178,25 @@ const FORMAT_MENU_ENTRIES: FormatMenuEntry[] = [
     Icon: MapIcon,
   },
   {
+    key: "kpi_card",
+    label: "Live KPI & API Card",
+    Icon: Activity,
+    simplePreset: { key: "manual", label: "Executive KPI Card" },
+    templates: [
+      { key: "github_repo", label: "GitHub Repo Live Stars" },
+      { key: "json_api", label: "HTTPS JSON API Metric" },
+      { key: "csv", label: "CSV Data Aggregation" },
+    ],
+  },
+  {
     key: "engage",
-    label: "Voting poll",
+    label: "Live Poll & Word Cloud",
     Icon: Vote,
+    simplePreset: { key: "poll", label: "Multiple Choice Poll" },
+    templates: [
+      { key: "scale", label: "1–5 Sentiment Pulse" },
+      { key: "wordcloud", label: "Live Word Cloud" },
+    ],
     dividerBefore: true,
   },
   {
@@ -221,6 +239,7 @@ interface FormatsMenuProps {
   onOpenSchemaExport?: () => void;
   onOpenFacilitatorKit?: () => void;
   onOpenAuditLog?: () => void;
+  onOpenFormBuilder?: () => void;
   onClose: () => void;
 }
 
@@ -249,6 +268,7 @@ export default function FormatsMenu({
   onOpenSchemaExport,
   onOpenFacilitatorKit,
   onOpenAuditLog,
+  onOpenFormBuilder,
   onClose,
 }: FormatsMenuProps) {
   const [hoveredKey, setHoveredKey] = useState<FormatCategoryKey>("table");
@@ -505,6 +525,21 @@ export default function FormatsMenu({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Puzzle className="w-4 h-4 shrink-0 text-[#3859ff]" />
                     <span className="truncate">Canvas Plugins (SDK)</span>
+                  </span>
+                </button>
+              )}
+              {onOpenFormBuilder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenFormBuilder();
+                    onClose();
+                  }}
+                  className="w-full h-8 flex items-center justify-between px-2.5 rounded-[7px] text-[13px] text-[#1c1c1e] hover:bg-[#eef2ff] transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <ClipboardList className="w-4 h-4 shrink-0 text-[#4262ff]" />
+                    <span className="truncate">Public Form-to-Board</span>
                   </span>
                 </button>
               )}
