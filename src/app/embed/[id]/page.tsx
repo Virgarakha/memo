@@ -8,10 +8,12 @@ const UUID_REGEX =
 
 export default async function EmbedBoardPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ frame?: string; widget?: string; theme?: string }>;
 }) {
-  const { id } = await params;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
 
   if (!UUID_REGEX.test(id)) {
     return <EmbedUnavailableView message="Invalid board link." />;
@@ -52,13 +54,77 @@ export default async function EmbedBoardPage({
     return <EmbedUnavailableView message="Board not found." />;
   }
 
-  const widgets: CanvasWidget[] = (widgetsRes.data ?? []).map((w) => ({
+  const allWidgets: CanvasWidget[] = (widgetsRes.data ?? []).map((w) => ({
     ...w,
     type: w.type as CanvasWidget["type"],
     style: (w.style ?? {}) as CanvasWidget["style"],
   }));
 
-  return <BoardEmbedPlayer board={board} widgets={widgets} />;
+  const frameParam = typeof query.frame === "string" ? query.frame.trim() : "";
+  const widgetParam = typeof query.widget === "string" ? query.widget.trim() : "";
+  const themeOverride = typeof query.theme === "string" ? query.theme.trim() : "";
+
+  let filteredWidgets = allWidgets;
+  let focusLabel: string | undefined;
+  let focusFrameId: string | undefined;
+  let focusWidgetId: string | undefined;
+
+  if (frameParam) {
+    const targetFrame = allWidgets.find(
+      (w) => w.id === frameParam && w.type === "frame"
+    );
+    if (targetFrame) {
+      focusFrameId = targetFrame.id;
+      focusLabel = targetFrame.content || "Frame";
+      const includedIds = new Set<string>([targetFrame.id]);
+      for (const w of allWidgets) {
+        if (w.id === targetFrame.id || w.type === "connector") continue;
+        if (w.parent_frame_id === targetFrame.id) {
+          includedIds.add(w.id);
+          continue;
+        }
+        const cx = w.x + w.width / 2;
+        const cy = w.y + w.height / 2;
+        if (
+          cx >= targetFrame.x &&
+          cx <= targetFrame.x + targetFrame.width &&
+          cy >= targetFrame.y &&
+          cy <= targetFrame.y + targetFrame.height
+        ) {
+          includedIds.add(w.id);
+        }
+      }
+      filteredWidgets = allWidgets.filter((w) => {
+        if (includedIds.has(w.id)) return true;
+        if (w.type === "connector") {
+          return (
+            Boolean(w.style.fromId && includedIds.has(w.style.fromId)) &&
+            Boolean(w.style.toId && includedIds.has(w.style.toId))
+          );
+        }
+        return false;
+      });
+    }
+  } else if (widgetParam) {
+    const targetWidget = allWidgets.find((w) => w.id === widgetParam);
+    if (targetWidget) {
+      focusWidgetId = targetWidget.id;
+      focusLabel =
+        targetWidget.content?.slice(0, 42) || targetWidget.type.toUpperCase();
+      filteredWidgets = [targetWidget];
+    }
+  }
+
+  return (
+    <BoardEmbedPlayer
+      board={board}
+      widgets={filteredWidgets}
+      focusLabel={focusLabel}
+      focusFrameId={focusFrameId}
+      focusWidgetId={focusWidgetId}
+      themeOverride={themeOverride || undefined}
+    />
+  );
 }
 
 function EmbedUnavailableView({

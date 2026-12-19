@@ -4,8 +4,11 @@ import { generateUuid } from "@/lib/id";
 import DashboardClient from "@/components/dashboard/DashboardClient";
 import type {
   Board,
+  DashboardInboxItem,
+  KanbanWidgetData,
   MarketplaceTemplate,
   Space,
+  TableWidgetData,
   Team,
 } from "@/types/memo";
 
@@ -97,6 +100,7 @@ export default async function DashboardPage({
     teamBoardsRes,
     starsRes,
     guestInvitesRes,
+    recentVisitsRes,
     marketplaceTemplatesRes,
     purchasesRes,
   ] = await Promise.all([
@@ -122,6 +126,12 @@ export default async function DashboardPage({
         `user_id.eq.${userId}${userEmail ? `,invited_email.eq.${userEmail.toLowerCase()}` : ""}`
       ),
     supabase
+      .from("user_recent_boards")
+      .select("board_id, last_visited_at")
+      .eq("user_id", userId)
+      .order("last_visited_at", { ascending: false })
+      .limit(50),
+    supabase
       .from("marketplace_templates")
       .select("*")
       .order("created_at", { ascending: false })
@@ -141,22 +151,189 @@ export default async function DashboardPage({
     (p) => p.template_id
   );
 
-  // Also load any external Guest boards not already in user's teams
+  // Also load any external Shared / Recently Visited boards not already in user's teams
   const existingBoardIdSet = new Set(teamBoards.map((b) => b.id));
-  const guestBoardIds = (guestInvitesRes.data ?? [])
-    .map((g) => g.board_id)
-    .filter((id) => !existingBoardIdSet.has(id));
+  const externalBoardIds = Array.from(
+    new Set([
+      ...(recentVisitsRes.data ?? []).map((r) => r.board_id),
+      ...(guestInvitesRes.data ?? []).map((g) => g.board_id),
+    ])
+  ).filter((id) => !existingBoardIdSet.has(id));
 
   let guestBoards: Board[] = [];
-  if (guestBoardIds.length > 0) {
+  if (externalBoardIds.length > 0) {
     const { data: gBoards } = await supabase
       .from("boards")
       .select("*")
-      .in("id", guestBoardIds)
+      .in("id", externalBoardIds)
       .eq("is_archived", false)
       .order("updated_at", { ascending: false });
     guestBoards = gBoards ?? [];
   }
+
+  // Cross-board "My Tasks & @Mentions" Inbox aggregation
+  const accessibleBoards = [
+    ...teamBoards.filter((b) => !b.is_archived),
+    ...guestBoards,
+  ];
+  const accessibleBoardMap = new Map(accessibleBoards.map((b) => [b.id, b]));
+  const accessibleBoardIds = Array.from(accessibleBoardMap.keys()).slice(0, 40);
+
+  const inboxItems: DashboardInboxItem[] = [];
+  if (accessibleBoardIds.length > 0) {
+    const [commentsRes, taskWidgetsRes] = await Promise.all([
+      supabase
+        .from("board_comments")
+        .select("id, board_id, content, author_name, author_id, resolved, updated_at")
+        .in("board_id", accessibleBoardIds)
+        .eq("resolved", false)
+        .order("updated_at", { ascending: false })
+        .limit(45),
+      supabase
+        .from("board_widgets")
+        .select("id, board_id, type, content, style, updated_at")
+        .in("board_id", accessibleBoardIds)
+        .in("type", ["kanban", "table", "doc"])
+        .order("updated_at", { ascending: false })
+        .limit(80),
+    ]);
+
+    const nameTokens = Array.from(
+      new Set(
+        [
+          profile?.full_name?.trim().toLowerCase() ?? "",
+          profile?.full_name?.trim().split(/\s+/)[0]?.toLowerCase() ?? "",
+          userEmail.split("@")[0]?.toLowerCase() ?? "",
+        ].filter((t) => t.length >= 2)
+      )
+    );
+
+    const matchesUserText = (txt: string) => {
+      const low = txt.toLowerCase();
+      return nameTokens.some((tok) => low.includes(`@${tok}`) || low.includes(tok));
+    };
+
+    for (const c of commentsRes.data ?? []) {
+      const boardRef = accessibleBoardMap.get(c.board_id);
+      if (!boardRef) continue;
+      const lowContent = (c.content || "").toLowerCase();
+      const isDirectMention = nameTokens.some((tok) =>
+        lowContent.includes(`@${tok}`)
+      );
+      if (!isDirectMention && c.author_id === userId) continue;
+
+      inboxItems.push({
+        id: `comment-${c.id}`,
+        kind: isDirectMention ? "mention" : "comment",
+        boardId: c.board_id,
+        boardTitle: boardRef.title,
+        title: isDirectMention
+          ? `${c.author_name || "Teammate"} mentioned you`
+          : `Open comment by ${c.author_name || "Teammate"}`,
+        preview: (c.content || "").slice(0, 160),
+        authorName: c.author_name || "Teammate",
+        badge: isDirectMention ? "@Mention" : "Comment",
+        commentId: c.id,
+        updatedAt: c.updated_at,
+      });
+    }
+
+    for (const w of taskWidgetsRes.data ?? []) {
+      const boardRef = accessibleBoardMap.get(w.board_id);
+      if (!boardRef) continue;
+      const style = (w.style ?? {}) as {
+        kanbanData?: KanbanWidgetData;
+        tableData?: TableWidgetData;
+        docData?: {
+          subtitle?: string;
+          blocks?: Array<{
+            id?: string;
+            kind?: string;
+            text?: string;
+            checked?: boolean;
+          }>;
+        };
+      };
+
+      if (w.type === "kanban" && style.kanbanData?.columns) {
+        let addedForKanban = 0;
+        for (const col of style.kanbanData.columns) {
+          if (/done|complete|finished|closed/i.test(col.title || "")) continue;
+          for (const card of col.cards ?? []) {
+            if (!card.text?.trim() || addedForKanban >= 4) continue;
+            addedForKanban++;
+            inboxItems.push({
+              id: `kanban-${w.id}-${card.id}`,
+              kind: "kanban",
+              boardId: w.board_id,
+              boardTitle: boardRef.title,
+              title: card.text.trim().slice(0, 90),
+              preview: `${w.content || "Kanban"} · ${col.title}`,
+              badge: col.title || "Kanban",
+              widgetId: w.id,
+              updatedAt: w.updated_at,
+            });
+          }
+        }
+      } else if (w.type === "table" && style.tableData?.columns && style.tableData?.rows) {
+        const cols = style.tableData.columns;
+        const primaryCol = cols[0];
+        const statusCol = cols.find((c) => c.kind === "status");
+        const ownerCol = cols.find((c) => c.kind === "owner");
+        let addedForTable = 0;
+        for (let rIdx = 0; rIdx < style.tableData.rows.length; rIdx++) {
+          if (addedForTable >= 4) break;
+          const row = style.tableData.rows[rIdx];
+          const statusVal = statusCol ? (row[statusCol.id] || "") : "";
+          if (/done|complete|closed/i.test(statusVal)) continue;
+          const ownerVal = ownerCol ? (row[ownerCol.id] || "") : "";
+          if (ownerCol && ownerVal && !matchesUserText(ownerVal) && boardRef.owner_id !== userId) {
+            continue;
+          }
+          const titleVal = primaryCol ? (row[primaryCol.id] || "").trim() : "";
+          if (!titleVal) continue;
+          addedForTable++;
+          inboxItems.push({
+            id: `table-${w.id}-${rIdx}`,
+            kind: "table",
+            boardId: w.board_id,
+            boardTitle: boardRef.title,
+            title: titleVal.slice(0, 90),
+            preview: `${w.content || "Table"}${ownerVal ? ` · Owner: ${ownerVal}` : ""}`,
+            badge: statusVal || "Task",
+            widgetId: w.id,
+            updatedAt: w.updated_at,
+          });
+        }
+      } else if (w.type === "doc" && Array.isArray(style.docData?.blocks)) {
+        let addedChecklist = 0;
+        for (let i = 0; i < style.docData.blocks.length; i++) {
+          if (addedChecklist >= 4) break;
+          const blk = style.docData.blocks[i];
+          if (blk.kind !== "todo" || blk.checked) continue;
+          const taskText = (blk.text || "").trim();
+          if (!taskText) continue;
+          addedChecklist++;
+          inboxItems.push({
+            id: `doc-${w.id}-${blk.id || i}`,
+            kind: "checklist",
+            boardId: w.board_id,
+            boardTitle: boardRef.title,
+            title: taskText.slice(0, 90),
+            preview: `Checklist in "${w.content || "Doc"}"`,
+            badge: "To-do",
+            widgetId: w.id,
+            updatedAt: w.updated_at,
+          });
+        }
+      }
+    }
+  }
+
+  inboxItems.sort(
+    (a, b) =>
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
 
   return (
     <DashboardClient
@@ -179,6 +356,7 @@ export default async function DashboardPage({
       initialBoards={teamBoards}
       initialGuestBoards={guestBoards}
       initialStarredIds={starredBoardIds}
+      initialInboxItems={inboxItems.slice(0, 60)}
       initialMarketplaceTemplates={marketplaceTemplates}
       initialPurchasedTemplateIds={purchasedTemplateIds}
       highlightedTemplateId={highlightedTemplateId}

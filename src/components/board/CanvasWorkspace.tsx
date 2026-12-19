@@ -112,6 +112,19 @@ import SchemaExportModal from "@/components/board/SchemaExportModal";
 import FacilitatorKitModal from "@/components/board/FacilitatorKitModal";
 import BoardAuditLogDrawer from "@/components/board/BoardAuditLogDrawer";
 import FormBuilderModal from "@/components/board/FormBuilderModal";
+import ProfileSettingsModal from "@/components/dashboard/ProfileSettingsModal";
+import SavedViewsPopover from "@/components/board/SavedViewsPopover";
+import {
+  loadUserPreferences,
+  type MemoUserPreferences,
+} from "@/lib/user-preferences";
+import {
+  buildWidgetsFromCsv,
+  buildWidgetsFromExcalidraw,
+  buildWidgetsFromMarkdown,
+  extractPdfPagesClient,
+} from "@/lib/file-importers";
+import type { AffinityClusterResult } from "@/app/api/ai/cluster-stickies/route";
 import { buildPressureStrokeSvgPath } from "@/lib/pressure-pen";
 import type { DiffStatus } from "@/lib/board-diff";
 import { BOARD_THEME_LIST, resolveBoardTheme } from "@/lib/board-themes";
@@ -193,6 +206,7 @@ import type {
   BoardMember,
   BoardPageDef,
   BoardSessionInfo,
+  CameraViewBookmark,
   CanvasTool,
   CanvasWidget,
   ConnectorArrowStyle,
@@ -223,6 +237,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Blocks,
+  Bookmark,
   Check,
   Circle,
   Cloud,
@@ -317,6 +332,7 @@ interface CanvasWorkspaceProps {
   initialMarketplaceTemplates?: MarketplaceTemplate[];
   initialPurchasedTemplateIds?: string[];
   focusWidgetId: string | null;
+  focusViewId?: string | null;
   focusCommentId?: string | null;
   embedViewOnly: boolean;
   initialPrototypeMode?: boolean;
@@ -477,6 +493,7 @@ export default function CanvasWorkspace({
   initialMarketplaceTemplates = [],
   initialPurchasedTemplateIds = [],
   focusWidgetId,
+  focusViewId = null,
   focusCommentId = null,
   embedViewOnly,
   initialPrototypeMode = false,
@@ -512,8 +529,20 @@ export default function CanvasWorkspace({
   });
   const toastTimerRef = useRef<number | null>(null);
 
+  const [liveProfile, setLiveProfile] = useState<Profile | null>(currentProfile);
+  const [userPrefs, setUserPrefs] = useState<MemoUserPreferences>(() =>
+    loadUserPreferences()
+  );
+  const userPrefsRef = useRef<MemoUserPreferences>(userPrefs);
+  useEffect(() => {
+    userPrefsRef.current = userPrefs;
+  }, [userPrefs]);
+  const [showProfileSettings, setShowProfileSettings] = useState(false);
+  const [showSavedViews, setShowSavedViews] = useState(false);
+  const [clusteringStickies, setClusteringStickies] = useState(false);
+
   // Stable session persona (supports both authenticated users & anonymous Visitors)
-  const [persona] = useState(() => {
+  const [basePersona] = useState(() => {
     const cid =
       typeof crypto !== "undefined"
         ? generateUuid()
@@ -542,6 +571,21 @@ export default function CanvasWorkspace({
     };
   });
 
+  const persona = useMemo(
+    () =>
+      liveProfile
+        ? {
+            ...basePersona,
+            name:
+              liveProfile.full_name ||
+              liveProfile.email.split("@")[0] ||
+              basePersona.name,
+            color: liveProfile.avatar_color || basePersona.color,
+          }
+        : basePersona,
+    [basePersona, liveProfile]
+  );
+
   const effectiveRole = embedViewOnly ? "viewer" : sessionInfo.effective_role;
   const isOwnerOrAdmin = !embedViewOnly && sessionInfo.raw_role === "owner";
   const canEdit =
@@ -551,6 +595,40 @@ export default function CanvasWorkspace({
     !embedViewOnly && (canEdit || effectiveRole === "commenter");
 
   const [board, setBoard] = useState<Board>(initialBoard);
+
+  // Saved Camera Views & Deep-Link Bookmarks (?view=<id>)
+  const savedCameraViews = useMemo<CameraViewBookmark[]>(() => {
+    const raw: unknown = board.camera_views;
+    if (!Array.isArray(raw)) return [];
+    const out: CameraViewBookmark[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const r = item as Record<string, unknown>;
+      if (
+        typeof r.id === "string" &&
+        typeof r.name === "string" &&
+        typeof r.x === "number" &&
+        typeof r.y === "number" &&
+        typeof r.zoom === "number"
+      ) {
+        out.push({
+          id: r.id,
+          name: r.name,
+          x: r.x,
+          y: r.y,
+          zoom: r.zoom,
+          pageId: typeof r.pageId === "string" ? r.pageId : undefined,
+          createdByName:
+            typeof r.createdByName === "string" ? r.createdByName : undefined,
+          createdAt:
+            typeof r.createdAt === "string"
+              ? r.createdAt
+              : new Date().toISOString(),
+        });
+      }
+    }
+    return out;
+  }, [board.camera_views]);
 
   // Multi-Page Boards (Figma-style pages inside 1 board)
   const boardPages = useMemo<BoardPageDef[]>(() => {
@@ -1129,6 +1207,20 @@ export default function CanvasWorkspace({
     }
   }, [focusWidgetId, focusWidgetOnMount]);
 
+  // Deep-link to saved camera bookmark when ?view=<id> is provided
+  useEffect(() => {
+    if (!focusViewId) return;
+    const match = savedCameraViews.find((v) => v.id === focusViewId);
+    if (!match) return;
+    const timer = window.setTimeout(() => {
+      if (match.pageId) setActivePageId(match.pageId);
+      setCamera({ x: match.x, y: match.y, zoom: match.zoom });
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // Run once on initial deep-link arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusViewId]);
+
   // Deep-link camera pan & open thread when navigating via `?comment=<id>`
   useEffect(() => {
     if (!focusCommentId) return;
@@ -1620,6 +1712,7 @@ export default function CanvasWorkspace({
               userId: persona.userId,
               name: persona.name,
               color: persona.color,
+              avatarUrl: liveProfile?.avatar_url ?? null,
               isVisitor: persona.isVisitor,
               cursorX: null,
               cursorY: null,
@@ -1641,7 +1734,7 @@ export default function CanvasWorkspace({
         void supabase.removeChannel(activeChannel);
       }
     };
-  }, [board.id, persona, supabase]);
+  }, [board.id, liveProfile?.avatar_url, persona, supabase]);
 
   // ============================================================================
   // Persistence & Broadcast Helpers
@@ -4809,7 +4902,12 @@ export default function CanvasWorkspace({
       const rect = viewportRectRef.current;
 
       let nextCam: Camera;
-      if (e.ctrlKey || e.metaKey) {
+      const shouldZoomOnWheel =
+        e.ctrlKey ||
+        e.metaKey ||
+        (userPrefsRef.current.scrollWheelMode === "mouse" &&
+          Math.abs(e.deltaX) < Math.abs(e.deltaY));
+      if (shouldZoomOnWheel) {
         const zoomFactor = Math.exp(-e.deltaY * 0.0045);
         const nextZoom = Math.min(
           3.5,
@@ -8288,8 +8386,8 @@ export default function CanvasWorkspace({
     );
   }
 
-  function handleClusterStickies() {
-    if (!canEdit) return;
+  async function handleClusterStickies() {
+    if (!canEdit || clusteringStickies) return;
     const before = widgetsRef.current;
     const selectedStickies = before.filter(
       (w) =>
@@ -8302,36 +8400,267 @@ export default function CanvasWorkspace({
       selectedStickies.length >= 2
         ? selectedStickies
         : before.filter(
-            (w) => w.type === "sticky" && !w.is_locked && !w.style.hidden
+            (w) =>
+              w.type === "sticky" &&
+              !w.is_locked &&
+              !w.style.hidden &&
+              (w.page_id || "main") === resolvedActivePageId
           );
 
     if (targetStickies.length < 2) {
       showClipboardFeedback(
-        "Add at least 2 sticky notes to cluster by topic."
+        "Select or add at least 2 sticky notes to cluster by theme."
       );
       return;
     }
 
-    const res = clusterStickyWidgetsIntoFrames({
-      stickiesToCluster: targetStickies,
-      allWidgets: before,
-      boardId: board.id,
-      userId: persona.userId,
-      authorName: persona.name,
-    });
-    if (!res) return;
-
-    setWidgets(res.nextAllWidgets);
-    setSelectedIds(res.createdFrames.map((f) => f.id));
-    pushHistory("Cluster Stickies by Topic", before, res.nextAllWidgets);
-    const toSync = [...res.createdFrames, ...res.updatedStickies];
-    broadcastWidgetsUpsert(toSync, true);
-    void persistWidgetsUpsert(toSync);
-    if (res.createdFrames[0]) {
-      focusWidgetOnMount(res.createdFrames[0].id);
-    }
+    setClusteringStickies(true);
     showClipboardFeedback(
-      `${res.updatedStickies.length} sticky notes dikelompokkan ke ${res.clusterCount} Frame Topik ✓`
+      `Clustering ${targetStickies.length} sticky notes with AI...`
+    );
+
+    try {
+      const response = await fetch("/api/ai/cluster-stickies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          boardTitle: board.title,
+          items: targetStickies.map((s) => ({
+            id: s.id,
+            text: s.content || "Note",
+          })),
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Cluster API failed");
+      }
+
+      const data = (await response.json()) as AffinityClusterResult;
+      if (!Array.isArray(data.clusters) || data.clusters.length === 0) {
+        throw new Error("Empty clusters");
+      }
+
+      const stickyMap = new Map(targetStickies.map((s) => [s.id, s]));
+      const originX = Math.min(...targetStickies.map((s) => s.x));
+      const originY = Math.min(...targetStickies.map((s) => s.y));
+      let maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+
+      const createdFrames: CanvasWidget[] = [];
+      const updatedStickyMap = new Map<string, CanvasWidget>();
+
+      const COL_COUNT = 2;
+      const CARD_W = 200;
+      const CARD_H = 160;
+      const GAP = 16;
+      const FRAME_PAD = 24;
+      const FRAME_GAP = 40;
+
+      let cursorX = originX;
+      let maxFrameBottom = originY;
+
+      for (const cluster of data.clusters) {
+        const clusterStickies = cluster.itemIds
+          .map((id) => stickyMap.get(id))
+          .filter((w): w is CanvasWidget => Boolean(w));
+        if (clusterStickies.length === 0) continue;
+
+        const cols = Math.min(COL_COUNT, clusterStickies.length);
+        const rows = Math.ceil(clusterStickies.length / cols);
+        const frameW = FRAME_PAD * 2 + cols * CARD_W + (cols - 1) * GAP;
+        const frameH = FRAME_PAD * 2 + rows * CARD_H + (rows - 1) * GAP + 16;
+        const frameId = generateUuid();
+
+        const frameWidget: CanvasWidget = {
+          id: frameId,
+          board_id: board.id,
+          page_id: resolvedActivePageId,
+          parent_frame_id: null,
+          type: "frame",
+          x: Math.round(cursorX),
+          y: Math.round(originY),
+          width: frameW,
+          height: frameH,
+          rotation: 0,
+          z_index: ++maxZ,
+          content: cluster.title,
+          is_locked: false,
+          style: {
+            fill: cluster.color || "#eef2ff",
+            stroke: "#cbd5e1",
+            borderRadius: 16,
+            framePadding: FRAME_PAD,
+          },
+          created_by: persona.userId,
+          author_name: persona.name,
+        };
+        createdFrames.push(frameWidget);
+
+        clusterStickies.forEach((st, idx) => {
+          const r = Math.floor(idx / cols);
+          const c = idx % cols;
+          const nextX = Math.round(cursorX + FRAME_PAD + c * (CARD_W + GAP));
+          const nextY = Math.round(
+            originY + FRAME_PAD + 12 + r * (CARD_H + GAP)
+          );
+          updatedStickyMap.set(st.id, {
+            ...st,
+            parent_frame_id: frameId,
+            x: nextX,
+            y: nextY,
+            width: CARD_W,
+            height: CARD_H,
+            z_index: ++maxZ,
+          });
+        });
+
+        cursorX += frameW + FRAME_GAP;
+        maxFrameBottom = Math.max(maxFrameBottom, originY + frameH);
+      }
+
+      // Create Executive Summary Doc card to the right of all cluster frames
+      const summaryDoc: CanvasWidget = {
+        id: generateUuid(),
+        board_id: board.id,
+        page_id: resolvedActivePageId,
+        parent_frame_id: null,
+        type: "doc",
+        x: Math.round(cursorX),
+        y: Math.round(originY),
+        width: 380,
+        height: Math.max(340, Math.min(540, maxFrameBottom - originY)),
+        rotation: 0,
+        z_index: ++maxZ,
+        content: data.executiveSummary?.title || "Brainstorm Synthesis",
+        is_locked: false,
+        style: {
+          fill: "#ffffff",
+          stroke: "#d8dce8",
+          textColor: "#1c1c1e",
+          docData: {
+            subtitle: `${updatedStickyMap.size} notes · ${createdFrames.length} themes`,
+            blocks: [
+              { id: "h1", kind: "heading", text: "Key Themes" },
+              ...(data.executiveSummary?.keyThemes ?? []).map((t, i) => ({
+                id: `theme-${i}`,
+                kind: "callout" as const,
+                text: t,
+                calloutTone: "info" as const,
+              })),
+              { id: "h2", kind: "heading", text: "Recommended Next Actions" },
+              ...(data.executiveSummary?.nextActions ?? []).map((a, i) => ({
+                id: `act-${i}`,
+                kind: "todo" as const,
+                text: a,
+                checked: false,
+              })),
+            ],
+          },
+        },
+        created_by: persona.userId,
+        author_name: persona.name,
+      };
+
+      const nextAll = [
+        ...before.map((w) => updatedStickyMap.get(w.id) ?? w),
+        ...createdFrames,
+        summaryDoc,
+      ];
+      const toSync = [
+        ...createdFrames,
+        ...Array.from(updatedStickyMap.values()),
+        summaryDoc,
+      ];
+
+      setWidgets(nextAll);
+      setSelectedIds([...createdFrames.map((f) => f.id), summaryDoc.id]);
+      pushHistory("AI Cluster Stickies by Theme", before, nextAll);
+      broadcastWidgetsUpsert(toSync, true);
+      void persistWidgetsUpsert(toSync);
+      if (createdFrames[0]) {
+        focusWidgetOnMount(createdFrames[0].id);
+      }
+      showClipboardFeedback(
+        `Clustered ${updatedStickyMap.size} notes into ${createdFrames.length} theme frames + synthesis card`
+      );
+    } catch {
+      // Deterministic local fallback if network fails
+      const res = clusterStickyWidgetsIntoFrames({
+        stickiesToCluster: targetStickies,
+        allWidgets: before,
+        boardId: board.id,
+        userId: persona.userId,
+        authorName: persona.name,
+      });
+      if (res) {
+        setWidgets(res.nextAllWidgets);
+        setSelectedIds(res.createdFrames.map((f) => f.id));
+        pushHistory("Cluster Stickies by Topic", before, res.nextAllWidgets);
+        const toSync = [...res.createdFrames, ...res.updatedStickies];
+        broadcastWidgetsUpsert(toSync, true);
+        void persistWidgetsUpsert(toSync);
+        if (res.createdFrames[0]) {
+          focusWidgetOnMount(res.createdFrames[0].id);
+        }
+        showClipboardFeedback(
+          `Grouped ${res.updatedStickies.length} sticky notes into ${res.clusterCount} frames`
+        );
+      }
+    } finally {
+      setClusteringStickies(false);
+    }
+  }
+
+  function handleSaveCurrentCameraView(name: string) {
+    if (!canEdit) return;
+    const cam = cameraRef.current;
+    const nextBookmark: CameraViewBookmark = {
+      id: generateUuid().slice(0, 10),
+      name: name.trim().slice(0, 42),
+      x: Math.round(cam.x),
+      y: Math.round(cam.y),
+      zoom: Number(cam.zoom.toFixed(3)),
+      pageId: resolvedActivePageId,
+      createdByName: persona.name,
+      createdAt: new Date().toISOString(),
+    };
+    const nextViews = [nextBookmark, ...savedCameraViews].slice(0, 24);
+    void handlePatchBoard({
+      camera_views: nextViews as unknown as Board["camera_views"],
+    });
+    showClipboardFeedback(`Saved camera view "${nextBookmark.name}"`);
+  }
+
+  function handleDeleteCameraView(viewId: string) {
+    if (!canEdit) return;
+    const nextViews = savedCameraViews.filter((v) => v.id !== viewId);
+    void handlePatchBoard({
+      camera_views: nextViews as unknown as Board["camera_views"],
+    });
+    showClipboardFeedback("Removed saved view");
+  }
+
+  function handleJumpToCameraView(view: CameraViewBookmark) {
+    if (view.pageId && view.pageId !== resolvedActivePageId) {
+      setActivePageId(view.pageId);
+    }
+    setCamera({ x: view.x, y: view.y, zoom: view.zoom });
+    showClipboardFeedback(`Jumped to "${view.name}"`);
+  }
+
+  async function handleCopyEmbedSnippet(
+    widgetId: string,
+    kind: "frame" | "widget"
+  ) {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
+    const embedUrl = `${origin}/embed/${board.id}?${kind}=${encodeURIComponent(widgetId)}`;
+    const snippet = `<iframe src="${embedUrl}" width="800" height="500" style="border:1px solid #e4e4e0;border-radius:12px" allowfullscreen></iframe>`;
+    await copyTextSafe(snippet);
+    showClipboardFeedback(
+      board.public_access === "none"
+        ? `Copied ${kind} embed code (set board access to public in Share for external viewers)`
+        : `Copied isolated ${kind} <iframe> embed code`
     );
   }
 
@@ -9022,6 +9351,8 @@ export default function CanvasWorkspace({
     setIsDraggingImageOver(false);
     if (!canEdit) return;
     const allFiles = Array.from(e.dataTransfer.files ?? []);
+    if (allFiles.length === 0) return;
+
     const imageFiles = allFiles.filter((f) => f.type.startsWith("image/"));
     const pdfFiles = allFiles.filter(
       (f) =>
@@ -9036,13 +9367,29 @@ export default function CanvasWorkspace({
         f.type === "text/tab-separated-values"
       );
     });
+    const markdownFiles = allFiles.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return (
+        lower.endsWith(".md") ||
+        lower.endsWith(".markdown") ||
+        lower.endsWith(".txt")
+      );
+    });
+    const excalidrawFiles = allFiles.filter((f) => {
+      const lower = f.name.toLowerCase();
+      return lower.endsWith(".excalidraw") || lower.endsWith(".excalidraw.json");
+    });
+
     if (
       imageFiles.length === 0 &&
       pdfFiles.length === 0 &&
-      csvFiles.length === 0
+      csvFiles.length === 0 &&
+      markdownFiles.length === 0 &&
+      excalidrawFiles.length === 0
     ) {
       return;
     }
+
     const rect = viewportRectRef.current;
     const dropWorld = screenToWorld(
       e.clientX,
@@ -9053,27 +9400,226 @@ export default function CanvasWorkspace({
     );
     const point = { x: Math.round(dropWorld.x), y: Math.round(dropWorld.y) };
     lastPointerWorldRef.current = point;
+
     imageFiles.forEach((file, idx) => {
       void insertImageBlobAt(file, point, idx);
     });
+
+    // Multi-page PDF -> Rasterize pages into individual annotatable image cards inside a Frame
     pdfFiles.forEach((pdfFile, idx) => {
-      showClipboardFeedback(`Mengunggah dokumen PDF "${pdfFile.name}"...`);
-      void uploadPdfForBoardEmbed(supabase, board.id, pdfFile)
-        .then((parsed) =>
-          handleInsertEmbed(parsed, {
-            x: point.x + idx * 36,
-            y: point.y + idx * 36,
-          })
-        )
+      showClipboardFeedback(`Extracting pages from "${pdfFile.name}"...`);
+      void extractPdfPagesClient(pdfFile, 12)
+        .then(async (pages) => {
+          if (pages.length === 0) throw new Error("No pages extracted");
+          const before = widgetsRef.current;
+          let maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+          const GAP = 24;
+          const PAD = 28;
+          const cols = Math.min(3, pages.length);
+          const rows = Math.ceil(pages.length / cols);
+          const cardW = pages[0].width;
+          const cardH = Math.max(...pages.map((p) => p.height));
+          const frameW = PAD * 2 + cols * cardW + (cols - 1) * GAP;
+          const frameH = PAD * 2 + rows * cardH + (rows - 1) * GAP + 12;
+          const baseX = point.x + idx * 48;
+          const baseY = point.y + idx * 48;
+          const frameId = generateUuid();
+
+          const frameWidget: CanvasWidget = {
+            id: frameId,
+            board_id: board.id,
+            page_id: resolvedActivePageId,
+            parent_frame_id: null,
+            type: "frame",
+            x: baseX,
+            y: baseY,
+            width: frameW,
+            height: frameH,
+            rotation: 0,
+            z_index: ++maxZ,
+            content: `${pdfFile.name.replace(/\.pdf$/i, "")} (${pages.length}p)`,
+            is_locked: false,
+            style: {
+              fill: "#f8fafc",
+              stroke: "#cbd5e1",
+              borderRadius: 16,
+              framePadding: PAD,
+            },
+            created_by: persona.userId,
+            author_name: persona.name,
+          };
+
+          const pageWidgetsToAdd: CanvasWidget[] = [];
+          for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+            const pg = pages[pIdx];
+            let imageUrl = pg.dataUrl;
+            if (pg.blob) {
+              const path = `pdf-pages/${board.id}/${generateUuid()}.webp`;
+              const { error: upErr } = await supabase.storage
+                .from("board-assets")
+                .upload(path, pg.blob, {
+                  cacheControl: "3600",
+                  upsert: true,
+                  contentType: "image/webp",
+                });
+              if (!upErr) {
+                const { data: pub } = supabase.storage
+                  .from("board-assets")
+                  .getPublicUrl(path);
+                if (pub?.publicUrl) imageUrl = pub.publicUrl;
+              }
+            }
+            const r = Math.floor(pIdx / cols);
+            const c = pIdx % cols;
+            pageWidgetsToAdd.push({
+              id: generateUuid(),
+              board_id: board.id,
+              page_id: resolvedActivePageId,
+              parent_frame_id: frameId,
+              type: "image",
+              x: baseX + PAD + c * (cardW + GAP),
+              y: baseY + PAD + 8 + r * (cardH + GAP),
+              width: pg.width,
+              height: pg.height,
+              rotation: 0,
+              z_index: ++maxZ,
+              content: `${pdfFile.name} · Page ${pg.pageNumber}`,
+              is_locked: false,
+              style: {
+                imageUrl,
+                imageBorderRadius: 10,
+                imageShadow: true,
+              },
+              created_by: persona.userId,
+              author_name: persona.name,
+            });
+          }
+
+          const created = [frameWidget, ...pageWidgetsToAdd];
+          const nextAll = [...widgetsRef.current, ...created];
+          setWidgets(nextAll);
+          setSelectedIds([frameId]);
+          pushHistory(`Import PDF (${pages.length} pages)`, before, nextAll);
+          broadcastWidgetsUpsert(created, true);
+          void persistWidgetsUpsert(created);
+          showClipboardFeedback(
+            `Imported ${pages.length} PDF page${pages.length === 1 ? "" : "s"} onto canvas`
+          );
+        })
         .catch(() => {
-          showClipboardFeedback("Failed to upload PDF file.");
+          // Graceful fallback to embedded PDF card
+          void uploadPdfForBoardEmbed(supabase, board.id, pdfFile)
+            .then((parsed) =>
+              handleInsertEmbed(parsed, {
+                x: point.x + idx * 36,
+                y: point.y + idx * 36,
+              })
+            )
+            .catch(() => {
+              showClipboardFeedback("Failed to import PDF file.");
+            });
         });
     });
+
+    // CSV -> Native Miro Table View
     csvFiles.forEach((csvFile, idx) => {
-      void handleImportCsvFileAt(csvFile, {
-        x: point.x + idx * 44,
-        y: point.y + idx * 44,
-      });
+      void csvFile
+        .text()
+        .then((txt) => {
+          const before = widgetsRef.current;
+          const maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+          const created = buildWidgetsFromCsv(txt, csvFile.name, {
+            boardId: board.id,
+            pageId: resolvedActivePageId,
+            originX: point.x + idx * 44,
+            originY: point.y + idx * 44,
+            startZIndex: maxZ + 1,
+            userId: persona.userId,
+            authorName: persona.name,
+          });
+          if (created.length === 0) {
+            void handleImportCsvFileAt(csvFile, {
+              x: point.x + idx * 44,
+              y: point.y + idx * 44,
+            });
+            return;
+          }
+          const nextAll = [...before, ...created];
+          setWidgets(nextAll);
+          setSelectedIds(created.map((w) => w.id));
+          pushHistory(`Import CSV "${csvFile.name}"`, before, nextAll);
+          broadcastWidgetsUpsert(created, true);
+          void persistWidgetsUpsert(created);
+          showClipboardFeedback(`Imported "${csvFile.name}" as interactive table`);
+        })
+        .catch(() => {
+          showClipboardFeedback("Failed to read CSV file.");
+        });
+    });
+
+    // Markdown / Text -> Structured Doc Card
+    markdownFiles.forEach((mdFile, idx) => {
+      void mdFile
+        .text()
+        .then((txt) => {
+          const before = widgetsRef.current;
+          const maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+          const created = buildWidgetsFromMarkdown(txt, mdFile.name, {
+            boardId: board.id,
+            pageId: resolvedActivePageId,
+            originX: point.x + idx * 44,
+            originY: point.y + idx * 44,
+            startZIndex: maxZ + 1,
+            userId: persona.userId,
+            authorName: persona.name,
+          });
+          if (created.length === 0) return;
+          const nextAll = [...before, ...created];
+          setWidgets(nextAll);
+          setSelectedIds(created.map((w) => w.id));
+          pushHistory(`Import Markdown "${mdFile.name}"`, before, nextAll);
+          broadcastWidgetsUpsert(created, true);
+          void persistWidgetsUpsert(created);
+          showClipboardFeedback(`Imported "${mdFile.name}" as Doc card`);
+        })
+        .catch(() => {
+          showClipboardFeedback("Failed to import Markdown file.");
+        });
+    });
+
+    // Excalidraw JSON -> Native editable shapes, text, arrows & pen strokes
+    excalidrawFiles.forEach((exFile, idx) => {
+      void exFile
+        .text()
+        .then((txt) => {
+          const before = widgetsRef.current;
+          const maxZ = before.reduce((acc, w) => Math.max(acc, w.z_index), 1);
+          const created = buildWidgetsFromExcalidraw(txt, {
+            boardId: board.id,
+            pageId: resolvedActivePageId,
+            originX: point.x + idx * 60,
+            originY: point.y + idx * 60,
+            startZIndex: maxZ + 1,
+            userId: persona.userId,
+            authorName: persona.name,
+          });
+          if (created.length === 0) {
+            showClipboardFeedback("No drawable elements found in Excalidraw file.");
+            return;
+          }
+          const nextAll = [...before, ...created];
+          setWidgets(nextAll);
+          setSelectedIds(created.map((w) => w.id));
+          pushHistory(`Import Excalidraw "${exFile.name}"`, before, nextAll);
+          broadcastWidgetsUpsert(created, true);
+          void persistWidgetsUpsert(created);
+          showClipboardFeedback(
+            `Converted ${created.length} Excalidraw elements onto Memo canvas`
+          );
+        })
+        .catch(() => {
+          showClipboardFeedback("Invalid Excalidraw JSON file.");
+        });
     });
   }
 
@@ -9818,7 +10364,7 @@ export default function CanvasWorkspace({
                   name: persona.name,
                   color: persona.color,
                 }}
-                avatarUrl={currentProfile?.avatar_url ?? null}
+                avatarUrl={liveProfile?.avatar_url ?? null}
               />
             )}
 
@@ -10016,26 +10562,84 @@ export default function CanvasWorkspace({
 
             <div className="h-5 w-px bg-[#e6e6e6] mx-1.5 hidden sm:block shrink-0" />
 
-            {/* Zone 2: Live Collaborator Avatars + Workspace Plan Badge */}
-            <div className="hidden sm:flex items-center gap-1.5 shrink-0">
-              <div className="flex items-center -space-x-1.5">
-                {currentProfile?.avatar_url ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={currentProfile.avatar_url}
-                    alt={persona.name}
-                    title={`${persona.name} (You)`}
-                    referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full object-cover ring-2 ring-white shrink-0"
-                  />
+            {/* Zone 2: Live Collaborator Profile Avatars (Visible on BOTH Mobile & Desktop!) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Mobile Compact Live Peer Avatars (shown whenever someone else is online on the board) */}
+              {peerList.length > 0 && (
+                <div className="flex sm:hidden items-center -space-x-1.5 mr-0.5">
+                  {peerList.slice(0, 3).map((peer) => {
+                    const isFollowing = followingClientId === peer.clientId;
+                    return (
+                      <button
+                        key={peer.clientId}
+                        type="button"
+                        onClick={() =>
+                          setFollowingClientId(isFollowing ? null : peer.clientId)
+                        }
+                        title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Online`}
+                        className={`relative w-6.5 h-6.5 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 transition cursor-pointer shrink-0 ${
+                          isFollowing
+                            ? "ring-[#4262ff] scale-105"
+                            : "ring-white"
+                        }`}
+                        style={{ backgroundColor: peer.color }}
+                      >
+                        {peer.avatarUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={peer.avatarUrl}
+                            alt={peer.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full rounded-full object-cover"
+                          />
+                        ) : (
+                          peer.name[0]?.toUpperCase()
+                        )}
+                        <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                      </button>
+                    );
+                  })}
+                  {peerList.length > 3 && (
+                    <span className="w-6.5 h-6.5 rounded-full bg-[#f2f2f3] text-[#1c1c1e] text-[9.5px] font-bold flex items-center justify-center ring-2 ring-white shrink-0">
+                      +{peerList.length - 3}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Desktop Full Online Collaborator Stack (You + up to 5 Online Peers with Profile Photos) */}
+              <div className="hidden sm:flex items-center -space-x-1.5">
+                {liveProfile?.avatar_url ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowProfileSettings(true)}
+                    title={`${persona.name} (You · Online) — Click to edit profile & preferences`}
+                    className="relative w-7 h-7 rounded-full ring-2 ring-white hover:scale-105 transition shrink-0 cursor-pointer"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={liveProfile.avatar_url}
+                      alt={persona.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+                  </button>
                 ) : (
-                  <div
-                    title={`${persona.name} (You${persona.isVisitor ? " - Visitor" : ""})`}
-                    className="w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (liveProfile) setShowProfileSettings(true);
+                    }}
+                    title={`${persona.name} (You${persona.isVisitor ? " - Visitor" : ""} · Online)${liveProfile ? " — Click to edit profile & preferences" : ""}`}
+                    className={`relative w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white shrink-0 ${
+                      liveProfile ? "hover:scale-105 transition cursor-pointer" : ""
+                    }`}
                     style={{ backgroundColor: persona.color }}
                   >
                     {persona.name[0]?.toUpperCase()}
-                  </div>
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+                  </button>
                 )}
                 {peerList.slice(0, 5).map((peer) => {
                   const isFollowing = followingClientId === peer.clientId;
@@ -10046,18 +10650,34 @@ export default function CanvasWorkspace({
                       onClick={() =>
                         setFollowingClientId(isFollowing ? null : peer.clientId)
                       }
-                      title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Click to ${isFollowing ? "stop following" : "follow viewport"}`}
-                      className={`w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 transition cursor-pointer shrink-0 ${
+                      title={`${peer.name}${peer.isVisitor ? " (Visitor)" : ""} — Online · Click to ${isFollowing ? "stop following" : "follow viewport"}`}
+                      className={`relative w-7 h-7 rounded-full text-white text-[11px] font-bold flex items-center justify-center ring-2 transition cursor-pointer shrink-0 ${
                         isFollowing
-                          ? "ring-[#4262ff] scale-110"
+                          ? "ring-[#4262ff] scale-110 z-10"
                           : "ring-white hover:scale-105"
                       }`}
                       style={{ backgroundColor: peer.color }}
                     >
-                      {peer.name[0]?.toUpperCase()}
+                      {peer.avatarUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={peer.avatarUrl}
+                          alt={peer.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full rounded-full object-cover"
+                        />
+                      ) : (
+                        peer.name[0]?.toUpperCase()
+                      )}
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
                     </button>
                   );
                 })}
+                {peerList.length > 5 && (
+                  <span className="w-7 h-7 rounded-full bg-[#f2f2f3] text-[#1c1c1e] text-[10px] font-bold flex items-center justify-center ring-2 ring-white shrink-0">
+                    +{peerList.length - 5}
+                  </span>
+                )}
               </div>
 
               {canEdit && peerList.length > 0 && (
@@ -10065,7 +10685,7 @@ export default function CanvasWorkspace({
                   type="button"
                   onClick={handleBringEveryoneToMe}
                   title="Bring everyone to me"
-                  className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#4262ff] hover:bg-[#e8ecff] transition cursor-pointer shrink-0"
+                  className="hidden sm:flex w-7 h-7 rounded-[7px] items-center justify-center text-[#4262ff] hover:bg-[#e8ecff] transition cursor-pointer shrink-0"
                 >
                   <Navigation className="w-3.5 h-3.5" />
                 </button>
@@ -11034,6 +11654,51 @@ export default function CanvasWorkspace({
                   )}
 
                   {canEdit && (
+                    <div className="px-3 py-2 rounded-[10px] bg-[#fafaf9] border border-[#ecece9] space-y-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#656871] block">
+                        Canvas Theme
+                      </span>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {BOARD_THEME_LIST.map((th) => {
+                          const isCurrent = activeBoardTheme.id === th.id;
+                          return (
+                            <button
+                              key={th.id}
+                              type="button"
+                              title={th.label}
+                              onClick={() => {
+                                void handlePatchBoard({ canvas_theme: th.id });
+                                recordBoardAudit(
+                                  "theme.changed",
+                                  "board",
+                                  `Switched canvas theme to ${th.label}`
+                                );
+                              }}
+                              style={{
+                                backgroundColor: th.swatchBg,
+                                borderColor: isCurrent
+                                  ? "#4262ff"
+                                  : th.swatchBorder,
+                              }}
+                              className={`h-7 rounded-lg border-2 flex items-center justify-center cursor-pointer ${
+                                isCurrent ? "ring-2 ring-[#4262ff]/35" : ""
+                              }`}
+                            >
+                              {isCurrent && (
+                                <Check
+                                  className={`w-3.5 h-3.5 ${
+                                    th.isDark ? "text-white" : "text-[#4262ff]"
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {canEdit && (
                     <div className="px-3 py-2 rounded-[10px] bg-[#fafaf9] border border-[#ecece9] flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-xs font-medium text-[#1c1c1e]">
                         <Timer className="w-4 h-4 text-[#555861] shrink-0" />
@@ -11296,6 +11961,51 @@ export default function CanvasWorkspace({
                         <span className="font-medium">Version History</span>
                       </button>
                     </>
+                  )}
+
+                  {canEdit && (
+                    <div className="px-3 py-2 rounded-[10px] bg-[#fafaf9] border border-[#ecece9] space-y-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#656871] block">
+                        Canvas Theme
+                      </span>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {BOARD_THEME_LIST.map((th) => {
+                          const isCurrent = activeBoardTheme.id === th.id;
+                          return (
+                            <button
+                              key={th.id}
+                              type="button"
+                              title={th.label}
+                              onClick={() => {
+                                void handlePatchBoard({ canvas_theme: th.id });
+                                recordBoardAudit(
+                                  "theme.changed",
+                                  "board",
+                                  `Switched canvas theme to ${th.label}`
+                                );
+                              }}
+                              style={{
+                                backgroundColor: th.swatchBg,
+                                borderColor: isCurrent
+                                  ? "#4262ff"
+                                  : th.swatchBorder,
+                              }}
+                              className={`h-7 rounded-lg border-2 flex items-center justify-center cursor-pointer ${
+                                isCurrent ? "ring-2 ring-[#4262ff]/35" : ""
+                              }`}
+                            >
+                              {isCurrent && (
+                                <Check
+                                  className={`w-3.5 h-3.5 ${
+                                    th.isDark ? "text-white" : "text-[#4262ff]"
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
 
                   {canEdit && (
@@ -12098,6 +12808,23 @@ export default function CanvasWorkspace({
                     <LayoutGrid className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Tidy up</span>
                   </button>
+                  {selectedWidgetsList.filter((w) => w.type === "sticky")
+                    .length >= 2 && (
+                    <button
+                      type="button"
+                      disabled={clusteringStickies}
+                      onClick={() => void handleClusterStickies()}
+                      title="AI Affinity Clustering — Group selected sticky notes into theme frames + executive summary"
+                      className="h-7 px-2 rounded-[7px] bg-[#eef2ff] hover:bg-[#e0e7ff] disabled:opacity-60 text-[#3859ff] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {clusteringStickies ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span className="hidden sm:inline">Cluster AI</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleMultiAlign("tidy-flow")}
@@ -13299,7 +14026,7 @@ export default function CanvasWorkspace({
             <div className="px-5 py-3 rounded-xl miro-popover flex items-center gap-2.5 text-sm font-semibold text-[#4262ff]">
               <ImagePlus className="w-5 h-5" />
               <span>
-                Drop images, PDFs, or CSV files here to add to the board
+                Drop PDFs, Markdown, Excalidraw, CSV, or Images here to add to the board
               </span>
             </div>
           </div>
@@ -15333,10 +16060,25 @@ export default function CanvasWorkspace({
                 />
                 <span
                   style={{ backgroundColor: peer.color }}
-                  className="ml-3 -mt-1 inline-block px-2 py-0.5 rounded-full text-white text-[10px] font-bold whitespace-nowrap shadow"
+                  className="ml-3 -mt-1 inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-white text-[10px] font-bold whitespace-nowrap shadow"
                 >
-                  {peer.name}
-                  {peer.isVisitor ? " (Visitor)" : ""}
+                  {peer.avatarUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={peer.avatarUrl}
+                      alt={peer.name}
+                      referrerPolicy="no-referrer"
+                      className="w-4 h-4 rounded-full object-cover ring-1 ring-white/70 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-4 h-4 rounded-full bg-black/20 flex items-center justify-center text-[9px] shrink-0">
+                      {peer.name[0]?.toUpperCase()}
+                    </span>
+                  )}
+                  <span>
+                    {peer.name}
+                    {peer.isVisitor ? " (Visitor)" : ""}
+                  </span>
                 </span>
                 {peer.cursorChat && (
                   <div
@@ -15555,6 +16297,18 @@ export default function CanvasWorkspace({
         )}
 
         {/* Interactive Minimap & Live Collaborator Radar (Toggled from Miro Bottom-Right Overview Bar) */}
+        {!embedViewOnly && showSavedViews && (
+          <SavedViewsPopover
+            boardId={board.id}
+            views={savedCameraViews}
+            canEdit={canEdit}
+            onJumpToView={handleJumpToCameraView}
+            onSaveCurrentView={handleSaveCurrentCameraView}
+            onDeleteView={handleDeleteCameraView}
+            onClose={() => setShowSavedViews(false)}
+          />
+        )}
+
         {!embedViewOnly && showMinimap && (
           pageWidgets.length > 0 || peerList.length > 0 ? (
             <Minimap
@@ -15589,6 +16343,30 @@ export default function CanvasWorkspace({
               <button
                 type="button"
                 onClick={() => {
+                  setShowMinimap(false);
+                  setShowFramesPanel(false);
+                  setShowCommentsPanel(false);
+                  setShowInsightsDrawer(false);
+                  setShowSavedViews((o) => !o);
+                }}
+                title="Saved camera views & deep-link bookmarks"
+                className={`h-8 px-1.5 sm:px-2 rounded-[7px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                  showSavedViews
+                    ? "bg-[#e8ecff] text-[#4262ff] font-semibold"
+                    : "text-[#1c1c1e] hover:bg-[#f2f2f3]"
+                }`}
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                {savedCameraViews.length > 0 && (
+                  <span className="text-[11px] tabular-nums">
+                    {savedCameraViews.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSavedViews(false);
                   setShowFramesPanel(false);
                   setShowCommentsPanel(false);
                   setShowInsightsDrawer(false);
@@ -15799,6 +16577,9 @@ export default function CanvasWorkspace({
             onCut={handleCutSelected}
             onDuplicate={handleDuplicateSelected}
             onCopyWidgetLink={handleCopyWidgetLink}
+            onCopyEmbedSnippet={(wId, kind) =>
+              void handleCopyEmbedSnippet(wId, kind)
+            }
             onBringToFront={handleBringSelectedToFront}
             onSendToBack={handleSendSelectedToBack}
             onToggleLock={() =>
@@ -15863,7 +16644,7 @@ export default function CanvasWorkspace({
             }
             onOpenCommandPalette={() => setShowCommandPalette(true)}
             onOpenFindReplace={() => setShowFindReplace(true)}
-            onClusterStickies={handleClusterStickies}
+            onClusterStickies={() => void handleClusterStickies()}
             stickiesCount={
               widgets.filter((w) => w.type === "sticky" && !w.style.hidden)
                 .length
@@ -16856,6 +17637,23 @@ export default function CanvasWorkspace({
             boardId={board.id}
             boardTitle={board.title}
             onClose={() => setShowAuditLogDrawer(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Account, Profile & Canvas Preferences Modal */}
+      <AnimatePresence>
+        {showProfileSettings && liveProfile && (
+          <ProfileSettingsModal
+            profile={liveProfile}
+            onClose={() => setShowProfileSettings(false)}
+            onProfileUpdated={(updated) => {
+              setLiveProfile(updated);
+              showClipboardFeedback("Profile updated");
+            }}
+            onPreferencesUpdated={(nextPrefs) => {
+              setUserPrefs(nextPrefs);
+            }}
           />
         )}
       </AnimatePresence>

@@ -56,6 +56,31 @@ export interface BoardPageDef {
   name: string;
 }
 
+export interface CameraViewBookmark {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  zoom: number;
+  pageId?: string;
+  createdByName?: string;
+  createdAt: string;
+}
+
+export interface DashboardInboxItem {
+  id: string;
+  kind: "mention" | "comment" | "kanban" | "table" | "checklist";
+  boardId: string;
+  boardTitle: string;
+  title: string;
+  preview: string;
+  authorName?: string;
+  badge?: string;
+  widgetId?: string;
+  commentId?: string;
+  updatedAt: string;
+}
+
 export type PlanTier = "free" | "starter" | "business";
 
 export type WidgetType =
@@ -604,6 +629,7 @@ export interface LivePresenceUser {
   userId: string | null;
   name: string;
   color: string;
+  avatarUrl?: string | null;
   isVisitor: boolean;
   cursorX: number | null;
   cursorY: number | null;

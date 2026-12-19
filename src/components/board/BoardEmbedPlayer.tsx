@@ -8,17 +8,30 @@ import {
   buildConnectorSvgPath,
   resolveConnectorEndpoints,
 } from "@/lib/canvas-geometry";
+import { resolveBoardTheme } from "@/lib/board-themes";
 import MiroBrandLogo from "@/components/brand/MiroBrandLogo";
 
 interface BoardEmbedPlayerProps {
   board: Board;
   widgets: CanvasWidget[];
+  focusLabel?: string;
+  focusFrameId?: string;
+  focusWidgetId?: string;
+  themeOverride?: string;
 }
 
 export default function BoardEmbedPlayer({
   board,
   widgets,
+  focusLabel,
+  focusFrameId,
+  focusWidgetId,
+  themeOverride,
 }: BoardEmbedPlayerProps) {
+  const theme = useMemo(
+    () => resolveBoardTheme(themeOverride || board.canvas_theme),
+    [themeOverride, board.canvas_theme]
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [camera, setCamera] = useState({ x: 80, y: 80, zoom: 0.72 });
   const dragRef = useRef<{
@@ -158,15 +171,15 @@ export default function BoardEmbedPlayer({
         }
       }}
       style={{
-        backgroundImage:
-          "radial-gradient(rgba(28,28,30,0.12) 1px, transparent 1px)",
+        backgroundColor: theme.canvasBg,
+        backgroundImage: `radial-gradient(${theme.dotColor} 1px, transparent 1px)`,
         backgroundSize: `${Math.max(12, 24 * camera.zoom)}px ${Math.max(
           12,
           24 * camera.zoom
         )}px`,
         backgroundPosition: `${camera.x}px ${camera.y}px`,
       }}
-      className="fixed inset-0 bg-[#f7f7f5] overflow-hidden select-none cursor-grab active:cursor-grabbing"
+      className={`fixed inset-0 overflow-hidden select-none cursor-grab active:cursor-grabbing ${theme.rootClass}`}
     >
       {/* World Transform Layer */}
       <div
@@ -195,7 +208,11 @@ export default function BoardEmbedPlayer({
                   }}
                   className="absolute border shadow-xs"
                 >
-                  <span className="absolute -top-6 left-0 text-xs font-semibold text-[#555861] whitespace-nowrap">
+                  <span
+                    className={`absolute -top-6 left-0 text-xs font-semibold whitespace-nowrap ${
+                      theme.isDark ? "text-[#d4d8e2]" : "text-[#555861]"
+                    }`}
+                  >
                     {w.content || "Frame"}
                   </span>
                 </div>
@@ -347,20 +364,35 @@ export default function BoardEmbedPlayer({
       {/* Minimal Top-Left Brand + Title Pill */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-3 left-3 z-20 h-10 px-3 rounded-xl bg-white/95 backdrop-blur-md border border-[#e4e4e0] shadow-sm flex items-center gap-2.5 max-w-[calc(100vw-160px)]"
+        className="miro-island fixed top-3 left-3 z-20 h-10 px-3 rounded-xl bg-white/95 backdrop-blur-md border border-[#e4e4e0] shadow-sm flex items-center gap-2 max-w-[calc(100vw-160px)]"
       >
         <MiroBrandLogo size="sm" showWordmark={false} />
         <span className="text-xs sm:text-[13px] font-semibold text-[#1c1c1e] truncate">
           {board.title}
         </span>
+        {focusLabel && (
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-[#3859ff]/12 text-[#3859ff] text-[10.5px] font-semibold truncate max-w-[140px]">
+            {focusLabel}
+          </span>
+        )}
       </div>
 
       {/* Top-Right Open in Memo CTA */}
       <Link
-        href={`/board/${board.id}`}
+        href={`/board/${board.id}${
+          focusFrameId
+            ? `?frame=${encodeURIComponent(focusFrameId)}`
+            : focusWidgetId
+              ? `?widget=${encodeURIComponent(focusWidgetId)}`
+              : ""
+        }`}
         target="_blank"
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-3 right-3 z-20 h-10 px-3.5 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"
+        className={`fixed top-3 right-3 z-20 h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition ${
+          theme.isDark
+            ? "bg-white hover:bg-[#f2f2ef] text-[#111216]"
+            : "bg-[#1c1c1e] hover:bg-black text-white"
+        }`}
       >
         <span>Open in Memo</span>
         <ExternalLink className="w-3.5 h-3.5" />
@@ -369,7 +401,7 @@ export default function BoardEmbedPlayer({
       {/* Bottom-Right Minimal Pan/Zoom Controls */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed bottom-3 right-3 z-20 h-9 px-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-[#e4e4e0] shadow-sm flex items-center gap-0.5 text-xs text-[#1c1c1e]"
+        className="miro-island fixed bottom-3 right-3 z-20 h-9 px-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-[#e4e4e0] shadow-sm flex items-center gap-0.5 text-xs text-[#1c1c1e]"
       >
         <button
           type="button"

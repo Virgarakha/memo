@@ -17,9 +17,13 @@ import NotificationBell from "@/components/notifications/NotificationBell";
 import TeamMembersModal from "@/components/dashboard/TeamMembersModal";
 import McpAgentsModal, { AntigravityMark } from "@/components/mcp/McpAgentsModal";
 import WorkspaceBackupAndPwa from "@/components/dashboard/WorkspaceBackupAndPwa";
+import ThumbnailCropModal from "@/components/dashboard/ThumbnailCropModal";
+import ProfileSettingsModal from "@/components/dashboard/ProfileSettingsModal";
+import { loadUserPreferences } from "@/lib/user-preferences";
 import type {
   Board,
   CanvasWidget,
+  DashboardInboxItem,
   MarketplaceTemplate,
   Profile,
   Space,
@@ -27,25 +31,31 @@ import type {
 } from "@/types/memo";
 import {
   ArchiveRestore,
+  AtSign,
   Building2,
   Check,
+  CheckSquare,
   ChevronDown,
   Command,
   Copy,
   Download,
+  ExternalLink,
   FolderPlus,
   Globe,
   Home,
   ImagePlus,
+  Inbox,
   LayoutTemplate,
   Loader2,
   LogOut,
   Menu,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Share2,
   Star,
   Trash2,
@@ -61,6 +71,7 @@ interface DashboardClientProps {
   initialBoards: Board[];
   initialGuestBoards: Board[];
   initialStarredIds: string[];
+  initialInboxItems?: DashboardInboxItem[];
   initialMarketplaceTemplates: MarketplaceTemplate[];
   initialPurchasedTemplateIds?: string[];
   highlightedTemplateId?: string | null;
@@ -68,6 +79,7 @@ interface DashboardClientProps {
 
 type NavFilter =
   | { type: "home" }
+  | { type: "inbox" }
   | { type: "templates" }
   | { type: "starred" }
   | { type: "shared" }
@@ -170,6 +182,7 @@ export default function DashboardClient({
   initialBoards,
   initialGuestBoards,
   initialStarredIds,
+  initialInboxItems = [],
   initialMarketplaceTemplates,
   initialPurchasedTemplateIds,
   highlightedTemplateId,
@@ -227,6 +240,8 @@ export default function DashboardClient({
   const [newSpaceIcon, setNewSpaceIcon] = useState("#");
 
   const [showNewTeamModal, setShowNewTeamModal] = useState(false);
+  const [showProfileSettingsModal, setShowProfileSettingsModal] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState<"all" | "mentions" | "tasks" | "comments">("all");
   const [newTeamName, setNewTeamName] = useState("");
   const [showTeamMembersModal, setShowTeamMembersModal] = useState(false);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -237,6 +252,11 @@ export default function DashboardClient({
   const [uploadingThumbnailBoardId, setUploadingThumbnailBoardId] = useState<
     string | null
   >(null);
+  const [cropDraft, setCropDraft] = useState<{
+    boardId: string;
+    boardTitle: string;
+    file: File;
+  } | null>(null);
   const [previewRevision, setPreviewRevision] = useState<number>(1);
   const thumbnailTargetBoardIdRef = useRef<string | null>(null);
   const thumbnailFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -266,50 +286,28 @@ export default function DashboardClient({
     }
   }
 
-  async function compressThumbnailImage(
-    file: File
-  ): Promise<{ blob: Blob; dataUrl: string }> {
-    const objectUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Invalid image file"));
-        el.src = objectUrl;
-      });
-      const maxW = 960;
-      const maxH = 600;
-      const scale = Math.min(1, maxW / (img.naturalWidth || 1), maxH / (img.naturalHeight || 1));
-      const w = Math.max(1, Math.round((img.naturalWidth || 640) * scale));
-      const h = Math.max(1, Math.round((img.naturalHeight || 360) * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Canvas unsupported");
-      ctx.drawImage(img, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.84);
-      const blob = await new Promise<Blob>((resolve) => {
-        canvas.toBlob(
-          (b) => resolve(b ?? file),
-          "image/webp",
-          0.84
-        );
-      });
-      return { blob, dataUrl };
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
-  }
-
-  async function handleUploadBoardThumbnail(boardId: string, file: File) {
+  function handleSelectThumbnailFile(boardId: string, file: File) {
     if (!file.type.startsWith("image/")) {
       showToast("Please select a valid image file (PNG, JPG, WebP).");
       return;
     }
+    const targetBoard =
+      boards.find((b) => b.id === boardId) ??
+      guestBoards.find((b) => b.id === boardId);
+    setCropDraft({
+      boardId,
+      boardTitle: targetBoard?.title || "Board",
+      file,
+    });
+  }
+
+  async function handleSaveCroppedBoardThumbnail(
+    boardId: string,
+    cropped: { blob: Blob; dataUrl: string }
+  ) {
     setUploadingThumbnailBoardId(boardId);
     try {
-      const { blob, dataUrl } = await compressThumbnailImage(file);
+      const { blob, dataUrl } = cropped;
       let finalUrl = dataUrl;
       const ext = blob.type === "image/webp" ? "webp" : "jpg";
       const storagePath = `thumbnails/${boardId}-${generateUuid().slice(0, 8)}.${ext}`;
@@ -347,6 +345,7 @@ export default function DashboardClient({
           b.id === boardId ? { ...b, thumbnail_url: finalUrl } : b
         )
       );
+      setCropDraft(null);
       showToast("Custom board thumbnail saved ✓");
     } catch (err) {
       showToast(
@@ -444,7 +443,13 @@ export default function DashboardClient({
         (b) => !b.is_archived && b.space_id === nav.spaceId
       );
     } else {
-      list = activeTeamBoards.filter((b) => !b.is_archived);
+      const ownBoards = activeTeamBoards.filter((b) => !b.is_archived);
+      const seen = new Set(ownBoards.map((b) => b.id));
+      const sharedBoards = guestBoards.filter((b) => !seen.has(b.id));
+      list = [...ownBoards, ...sharedBoards].sort(
+        (a, b) =>
+          new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      );
     }
 
     if (searchQuery.trim()) {
@@ -515,6 +520,14 @@ export default function DashboardClient({
         BOARD_TEMPLATES[0];
       const title = tpl.key === "blank" ? "Untitled" : `${tpl.name}`;
 
+      const userPrefs = loadUserPreferences();
+      const defaultBgStyle =
+        userPrefs.defaultGrid === "lines"
+          ? "grid"
+          : userPrefs.defaultGrid === "none"
+            ? "blank"
+            : "dots";
+
       const { data: newBoard, error } = await supabase
         .from("boards")
         .insert({
@@ -525,7 +538,8 @@ export default function DashboardClient({
           description: tpl.description,
           template_key: tpl.key,
           thumbnail_accent: tpl.accent,
-          background_style: "grid",
+          background_style: defaultBgStyle,
+          canvas_theme: userPrefs.defaultTheme,
         })
         .select("*")
         .single();
@@ -1159,6 +1173,12 @@ export default function DashboardClient({
                   count: activeNonArchivedCount,
                 },
                 {
+                  id: "inbox",
+                  label: "My Tasks & Mentions",
+                  icon: Inbox,
+                  count: initialInboxItems.length,
+                },
+                {
                   id: "templates",
                   label: "Templates",
                   icon: LayoutTemplate,
@@ -1314,15 +1334,24 @@ export default function DashboardClient({
 
         {/* Bottom Account Row */}
         <div className="p-3.5 border-t border-[#ecece9]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setShowProfileSettingsModal(true);
+              }}
+              title="Edit profile, avatar & canvas preferences"
+              className="flex items-center gap-2 min-w-0 flex-1 text-left rounded-[7px] p-1 -ml-1 hover:bg-[#f4f4f1] transition cursor-pointer"
+            >
               {profile.avatar_url ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={profile.avatar_url}
                   alt={profile.full_name || "Profile"}
                   referrerPolicy="no-referrer"
-                  className="w-7 h-7 rounded-full object-cover border border-[#e4e4e0] shrink-0"
+                  className="w-7 h-7 rounded-full object-cover border shrink-0"
+                  style={{ borderColor: profile.avatar_color || "#e4e4e0" }}
                 />
               ) : (
                 <div
@@ -1337,10 +1366,21 @@ export default function DashboardClient({
                   {profile.full_name || "Creator"}
                 </p>
                 <p className="text-[11px] text-[#6e6e73] truncate">
-                  {profile.email}
+                  {profile.role_title || profile.email}
                 </p>
               </div>
-            </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setShowProfileSettingsModal(true);
+              }}
+              title="Account & canvas preferences"
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8e8e93] hover:text-[#1c1c1e] hover:bg-[#f2f2f0] transition cursor-pointer shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -1463,7 +1503,147 @@ export default function DashboardClient({
             </div>
           )}
 
-          {nav.type === "templates" ? (
+          {nav.type === "inbox" ? (
+            <div className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-semibold text-[#1c1c1e]">
+                    My Tasks &amp; Mentions
+                  </h1>
+                  <p className="text-[13px] text-[#656871] mt-0.5">
+                    Unresolved @mentions, open comments, and active board action items across all your boards.
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center p-1 rounded-lg bg-[#f2f2ef] border border-[#e4e4e0] self-start">
+                  {(
+                    [
+                      { key: "all", label: "All" },
+                      { key: "mentions", label: "@Mentions" },
+                      { key: "tasks", label: "Action Items" },
+                      { key: "comments", label: "Comments" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setInboxFilter(tab.key)}
+                      className={`h-7 px-2.5 rounded-md text-[12px] font-medium transition cursor-pointer ${
+                        inboxFilter === tab.key
+                          ? "bg-white text-[#1c1c1e] shadow-2xs"
+                          : "text-[#656871] hover:text-[#1c1c1e]"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(() => {
+                const q = searchQuery.trim().toLowerCase();
+                const visibleInbox = initialInboxItems.filter((item) => {
+                  if (inboxFilter === "mentions" && item.kind !== "mention")
+                    return false;
+                  if (
+                    inboxFilter === "tasks" &&
+                    item.kind !== "kanban" &&
+                    item.kind !== "table" &&
+                    item.kind !== "checklist"
+                  )
+                    return false;
+                  if (inboxFilter === "comments" && item.kind !== "comment")
+                    return false;
+                  if (!q) return true;
+                  return (
+                    item.title.toLowerCase().includes(q) ||
+                    item.preview.toLowerCase().includes(q) ||
+                    item.boardTitle.toLowerCase().includes(q)
+                  );
+                });
+
+                if (visibleInbox.length === 0) {
+                  return (
+                    <div className="rounded-[10px] border border-dashed border-[#dcdcd8] bg-white py-14 px-6 text-center">
+                      <p className="font-medium text-[13.5px] text-[#1c1c1e]">
+                        All caught up
+                      </p>
+                      <p className="text-xs text-[#6e6e73] mt-1 max-w-sm mx-auto">
+                        Mentions in board comments, Kanban cards, Table tasks, and Doc checklists will automatically appear here.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="rounded-[12px] border border-[#e4e4e0] bg-white divide-y divide-[#ecece9] overflow-hidden">
+                    {visibleInbox.map((item) => {
+                      const targetHref = `/board/${item.boardId}${
+                        item.widgetId
+                          ? `?widget=${encodeURIComponent(item.widgetId)}`
+                          : item.commentId
+                            ? `?comment=${encodeURIComponent(item.commentId)}`
+                            : ""
+                      }`;
+                      const Icon =
+                        item.kind === "mention"
+                          ? AtSign
+                          : item.kind === "comment"
+                            ? MessageSquare
+                            : CheckSquare;
+                      return (
+                        <Link
+                          key={item.id}
+                          href={targetHref}
+                          className="flex items-start sm:items-center justify-between gap-3 px-4 py-3 hover:bg-[#fafaf8] transition group"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                item.kind === "mention"
+                                  ? "bg-[#eef2ff] text-[#3859ff]"
+                                  : item.kind === "comment"
+                                    ? "bg-amber-50 text-amber-700"
+                                    : "bg-emerald-50 text-emerald-700"
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[13px] font-semibold text-[#1c1c1e] truncate max-w-[320px] sm:max-w-[460px]">
+                                  {item.title}
+                                </span>
+                                {item.badge && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#f2f2ef] text-[10.5px] font-medium text-[#555861]">
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[12px] text-[#656871] truncate mt-0.5">
+                                {item.preview}
+                              </p>
+                              <p className="text-[11px] text-[#8e8e93] mt-0.5">
+                                {item.boardTitle} ·{" "}
+                                {new Date(item.updatedAt).toLocaleDateString(
+                                  "en-US",
+                                  { month: "short", day: "numeric" }
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#3859ff] opacity-80 group-hover:opacity-100 shrink-0">
+                            <span className="hidden sm:inline">Jump to board</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : nav.type === "templates" ? (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1719,7 +1899,7 @@ export default function DashboardClient({
                         const file = e.target.files?.[0];
                         const targetId = thumbnailTargetBoardIdRef.current;
                         if (file && targetId) {
-                          void handleUploadBoardThumbnail(targetId, file);
+                          handleSelectThumbnailFile(targetId, file);
                         }
                       }}
                     />
@@ -1781,6 +1961,16 @@ export default function DashboardClient({
                                 {board.is_archived && (
                                   <span className="px-1.5 py-0.5 rounded-[4px] bg-[#1c1c1e]/80 text-white text-[10px] font-medium">
                                     Archived
+                                  </span>
+                                )}
+
+                                {isGuestBoard && (
+                                  <span
+                                    title="Shared with you"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#eef2ff]/95 border border-[#4262ff]/25 text-[#4262ff] text-[10px] font-semibold"
+                                  >
+                                    <Users className="w-2.5 h-2.5" />
+                                    Shared
                                   </span>
                                 )}
 
@@ -2085,6 +2275,20 @@ export default function DashboardClient({
           )}
         </div>
       </main>
+
+      <AnimatePresence>
+        {cropDraft && (
+          <ThumbnailCropModal
+            file={cropDraft.file}
+            boardTitle={cropDraft.boardTitle}
+            saving={uploadingThumbnailBoardId === cropDraft.boardId}
+            onConfirm={(cropped) =>
+              void handleSaveCroppedBoardThumbnail(cropDraft.boardId, cropped)
+            }
+            onCancel={() => setCropDraft(null)}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {publishModalTarget && (
@@ -2465,6 +2669,19 @@ export default function DashboardClient({
         open={showMcpModal}
         onClose={() => setShowMcpModal(false)}
       />
+
+      <AnimatePresence>
+        {showProfileSettingsModal && (
+          <ProfileSettingsModal
+            profile={profile}
+            onClose={() => setShowProfileSettingsModal(false)}
+            onProfileUpdated={(updated) => {
+              setProfile(updated);
+              showToast("Profile & preferences updated");
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

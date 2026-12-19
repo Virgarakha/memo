@@ -556,6 +556,7 @@ export type Database = {
       boards: {
         Row: {
           background_style: string
+          camera_views: NonNullable<Json>
           canvas_theme: string
           created_at: string
           description: string
@@ -579,6 +580,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           background_style?: string
+          camera_views?: NonNullable<Json>
           canvas_theme?: string
           created_at?: string
           description?: string
@@ -601,6 +603,7 @@ export type Database = {
         }
         Update: {
           background_style?: string
+          camera_views?: NonNullable<Json>
           canvas_theme?: string
           created_at?: string
           description?: string
@@ -1403,6 +1406,33 @@ export type Database = {
             columns: ["team_id"]
             isOneToOne: false
             referencedRelation: "teams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_recent_boards: {
+        Row: {
+          board_id: string
+          last_visited_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          board_id: string
+          last_visited_at?: string
+          user_id: string
+        }
+        Update: {
+          board_id?: string
+          last_visited_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_recent_boards_board_id_fkey"
+            columns: ["board_id"]
+            isOneToOne: false
+            referencedRelation: "boards"
             referencedColumns: ["id"]
           },
         ]

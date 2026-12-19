@@ -1,17 +1,12 @@
 import type { Metadata } from "next";
 import { getSupabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
-import MiroLandingNavbar from "@/components/landing/MiroLandingNavbar";
-import MiroHeroStage from "@/components/landing/MiroHeroStage";
-import MiroUseCaseTabs from "@/components/landing/MiroUseCaseTabs";
-import MiroImpactAndCanvasSections from "@/components/landing/MiroImpactAndCanvasSections";
-import MiroLandingFooter from "@/components/landing/MiroLandingFooter";
-import "./miro-landing.css";
+import MemoLandingPage from "@/components/landing/MemoLandingPage";
 
 export const metadata: Metadata = {
-  title: "AI Innovation Workspace | Memo",
+  title: "Memo — Open-Source Visual Workspace for Teams & AI Agents",
   description:
-    "Speed up product development from ideation to launch. Align teams, break tool silos, and ship what customers need in one AI-powered visual platform.",
+    "Infinite multiplayer whiteboard, diagrams, tables, keynote presentations, and a native MCP server for coding agents. Free and open source.",
 };
 
 export default async function LandingPage() {
@@ -28,17 +23,5 @@ export default async function LandingPage() {
     }
   }
 
-  return (
-    <div className="miro-landing-root min-h-screen flex flex-col selection:bg-[#fde050] selection:text-[#191812]">
-      <MiroLandingNavbar isLoggedIn={isLoggedIn} />
-
-      <main className="flex-1 flex flex-col">
-        <MiroHeroStage isLoggedIn={isLoggedIn} />
-        <MiroUseCaseTabs isLoggedIn={isLoggedIn} />
-        <MiroImpactAndCanvasSections isLoggedIn={isLoggedIn} />
-      </main>
-
-      <MiroLandingFooter />
-    </div>
-  );
+  return <MemoLandingPage isLoggedIn={isLoggedIn} />;
 }

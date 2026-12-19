@@ -26,6 +26,9 @@ export default async function BoardPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{
     moveToWidget?: string;
+    widget?: string;
+    frame?: string;
+    view?: string;
     comment?: string;
     embedMode?: string;
     mode?: string;
@@ -110,6 +113,20 @@ export default async function BoardPage({
     return <BoardNotFoundView />;
   }
 
+  // Persist opened/shared board to the signed-in user's recent boards so it stays saved on their Dashboard
+  if (userId) {
+    await supabase
+      .from("user_recent_boards")
+      .upsert(
+        {
+          user_id: userId,
+          board_id: board.id,
+          last_visited_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,board_id" }
+      );
+  }
+
   // Fetch contextual Team, Space, sibling boards, Share lists, and Community Templates
   const [
     teamRes,
@@ -188,7 +205,8 @@ export default async function BoardPage({
       initialPurchasedTemplateIds={(purchasesRes.data ?? []).map(
         (p) => p.template_id
       )}
-      focusWidgetId={query.moveToWidget ?? null}
+      focusWidgetId={query.moveToWidget ?? query.widget ?? query.frame ?? null}
+      focusViewId={query.view ?? null}
       focusCommentId={query.comment ?? null}
       embedViewOnly={query.embedMode === "view_only_without_ui"}
       initialPrototypeMode={query.mode === "prototype"}

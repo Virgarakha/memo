@@ -269,6 +269,7 @@ export interface BoardContextMenuProps {
   onCut: () => void;
   onDuplicate: () => void;
   onCopyWidgetLink: (widgetId: string) => void;
+  onCopyEmbedSnippet?: (widgetId: string, kind: "frame" | "widget") => void;
   onBringToFront: () => void;
   onSendToBack: () => void;
   onToggleLock: () => void;
@@ -362,6 +363,7 @@ export default function BoardContextMenu({
   onCut,
   onDuplicate,
   onCopyWidgetLink,
+  onCopyEmbedSnippet,
   onBringToFront,
   onSendToBack,
   onToggleLock,
@@ -612,6 +614,18 @@ export default function BoardContextMenu({
                   label="Copy presentation link"
                   onClick={() =>
                     runAndClose(() => onCopyPresentationLink(targetWidget.id))
+                  }
+                />
+              )}
+
+              {onCopyEmbedSnippet && (
+                <MenuRow
+                  icon={<Code2 className="w-3.5 h-3.5 text-[#555861]" />}
+                  label="Embed this frame only"
+                  onClick={() =>
+                    runAndClose(() =>
+                      onCopyEmbedSnippet(targetWidget.id, "frame")
+                    )
                   }
                 />
               )}
@@ -1317,6 +1331,18 @@ export default function BoardContextMenu({
                 runAndClose(() => onCopyWidgetLink(targetWidget.id))
               }
             />
+
+            {onCopyEmbedSnippet && targetWidget.type !== "frame" && (
+              <MenuRow
+                icon={<Code2 className="w-3.5 h-3.5 text-slate-500" />}
+                label="Copy embed code"
+                onClick={() =>
+                  runAndClose(() =>
+                    onCopyEmbedSnippet(targetWidget.id, "widget")
+                  )
+                }
+              />
+            )}
           </div>
 
           {/* Z-Order Layering */}
